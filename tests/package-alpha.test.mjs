@@ -15,7 +15,7 @@ import { EXE as STUDIO_EXE, POSTING_EXE, START_EXE } from '../app/studio/tools/b
 import { changelogExcerpt, keepZipFor, releaseInfo, studioQmlFiles } from '../tools/package/build-alpha.mjs';
 import { KILL_SOUNDS, KILL_SOUND_META, OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
 import { peInfo } from '../tools/package/pe.mjs';
-import { clipMakerNote, importOpen, installedSpec, nodeOk, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
+import { clipMakerNote, importOpen, installedSpec, nodeOk, pidRunning, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
 import { CLIP_MAKER_FIX, clipTools } from '../services/studio-ui/record-clips.mjs';
 import { extractEntry, readZip, writeZip } from '../tools/package/zip.mjs';
 
@@ -627,11 +627,24 @@ test('launcher logs: the newest 10 launcher-*.log files are kept, other files un
   try {
     for (let i = 0; i < 13; i++) writeFileSync(path.join(d, `launcher-2026-11-${String(i + 1).padStart(2, '0')}T10-00-00-p${100 + i}.log`), 'x');
     writeFileSync(path.join(d, 'host-2026-11-01T10-00-00.log'), 'x');
-    const removed = pruneLaunchLogs(d);
+    const asked = [];
+    const removed = pruneLaunchLogs(d, 10, { running: (pid) => { asked.push(pid); return false; } }); // no launcher runs
     assert.deepEqual(removed, ['launcher-2026-11-01T10-00-00-p100.log', 'launcher-2026-11-02T10-00-00-p101.log', 'launcher-2026-11-03T10-00-00-p102.log']);
+    assert.deepEqual(asked, [100, 101, 102], 'only the logs past the newest 10 are checked, by the pid in their name');
     assert.equal(readdirSync(d).filter((n) => n.startsWith('launcher-')).length, 10);
     assert.ok(existsSync(path.join(d, 'host-2026-11-01T10-00-00.log')));
     assert.deepEqual(pruneLaunchLogs(path.join(d, 'none')), []);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('launcher logs: an old log whose -p<pid> is a running launcher is kept (D540 M1: it still writes it)', () => {
+  const d = tmp('launchlogs-run');
+  try {
+    for (let i = 0; i < 12; i++) writeFileSync(path.join(d, `launcher-2026-11-${String(i + 1).padStart(2, '0')}T10-00-00-p${100 + i}.log`), 'x');
+    assert.deepEqual(pruneLaunchLogs(d, 10, { running: (pid) => pid === 100 }), ['launcher-2026-11-02T10-00-00-p101.log']);
+    assert.ok(existsSync(path.join(d, 'launcher-2026-11-01T10-00-00-p100.log')), 'the running launcher\'s log stays');
+    assert.equal(pidRunning(process.pid), true, 'this process runs');
+    assert.deepEqual(pruneLaunchLogs(d, 10, { running: () => false }), ['launcher-2026-11-01T10-00-00-p100.log'], 'removed once it ended');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

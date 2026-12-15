@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Test fixture (tests/posting-monitor-detach.test.mjs): stands in for the studio's UI server. The fake launcher
-// (launcher.mjs) runs it from a swapped-in release folder (<data>\live\releases\...), another folder than the install,
-// like a UI server after a service swap. It starts one plain worker child (as the server's own children), asks its
+// (launcher.mjs) runs it from a swapped-in release folder (staged as <data>\live\releases\ui-1\services\studio-ui\
+// cli.mjs), another folder than the install, like a UI server after a service swap. It starts one plain worker child (as the server's own children), asks its
 // launcher over the IPC channel to apply "Keep posting when Ujwalam is closed" (monitor-autostart.mjs
 // keepPostingClient, the module loaded from the repo given as argument), writes the answer and the worker's pid, then
 // waits to be ended with its process tree. It and its worker also end when <dir> is gone, and after

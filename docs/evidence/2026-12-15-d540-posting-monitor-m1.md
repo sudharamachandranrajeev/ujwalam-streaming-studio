@@ -332,6 +332,40 @@ same with the stub of the installed copy (read only, copied to scratch): `EPERM`
   `studio-launch-d327`; the rebuilt studio, the final code): 1002 tests, 1001 pass, 1 skip (the full package build),
   0 fail.
 
+## Sixth review fixes (same reviewer; after the merge of `ci/load-rework`, the CI rework renumbered D530 -> D539)
+
+Merge `02ab7097` (`ci/load-rework` b72098b0 into this branch): 4 conflicts, each resolved by keeping both sides
+(`clip_common.py run_tool` parameters, `auto-chain.mjs withScheduleLock` options, the decisions file, the handover).
+Lint after the merge: one `wallclock-test` finding in `tests/py/test_clip_pipeline_reliability.py` (a D531 test the CI
+rework never saw), fixed by asserting the busy reason instead of "< 10 s". Python tests `test_render_watch` (30),
+`test_caption_gpu_hang` (7), `test_clip_pipeline_reliability` (4): all pass.
+
+- 1, 5: `tests/posting-monitor-detach.test.mjs` passes (1 test, about 5 s). Two controls with a temporary copy (not
+  committed): (a) it fails right after the tray and monitor start: the clean-up ends the launcher (quit file), the
+  monitor (stop file) and the tray; (b) the same with the stop-file step switched off: the forced end targeted
+  `ujwalam-posting.exe` and the staged `node.exe` (the monitor) by pid and creation time. Both times no
+  `ujwalam-posting.exe`, no node under the temp folder and no `ujw-pdetach-*` folder were left.
+- 3: `tests/posting-keep-posting.test.mjs`: with a fake clock, a UI server whose launcher never answers still waits at
+  `KEEP_POSTING_ANSWER_MS - 1` ms and answers `no-answer` at `KEEP_POSTING_ANSWER_MS`; that is at least two of the
+  longest apply; reg.exe gets `REG_TIMEOUT_MS`.
+- 4: `tests/package-alpha.test.mjs`: the old logs past the newest 10 are checked by the pid in their name; the one of
+  a running launcher stays, and goes once it ended.
+- 6: every test in `tests/posting-keep-posting.test.mjs` carries the Windows-only skip.
+- 7: `spawnUiServer` through a fake spawn, for the install and a swapped-in release folder: node with that folder's
+  `services\studio-ui\cli.mjs`, hidden, the parent pipe and IPC channel, the base environment plus the marker plus the
+  extras; the UI server's change is answered by the launcher's queue with the install root, never the release folder.
+  Control (the serve call taken out for one run, restored): the test fails with `no-answer`.
+
+- `npm run lint` (with `wallclock-test`): 0 findings.
+- `node tools/run-tests.mjs` (D539 lanes, BelowNormal, headless) on 64 files: every `tests/posting-*`, the
+  `studio-ui-posting*` files, `studio-qml-posting`, `kill-tree`, `parent-pipe`, the launcher tests
+  (`service-swap-launcher`, `service-swap-ui-worker`, `studio-swap-launcher`, `studio-launch-d327`,
+  `live-install-launcher`, `live-updates-launcher`), `package-alpha`, `run-tests`, `lint`: 41 light files 546 tests,
+  546 pass; 23 heavy files 382 tests, 381 pass, 1 skip (the full package build); 0 fail.
+- Seen in a worktree only, not a regression: `tests/ci.test.mjs` "build step recompiles a touched source" fails here
+  because `app/spike/build` is a junction to the main checkout's build, which compiles the main checkout's
+  `scenes.cpp`, not this worktree's.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).

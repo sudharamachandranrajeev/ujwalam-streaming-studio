@@ -3,10 +3,11 @@
 // loop. So (1) nothing reachable from serveKeepPosting waits on another program (reg.exe with execFile, the tray with
 // spawn: a sync spawn would freeze the launcher), (2) changes are applied one at a time, in order, and only the newest
 // waiting one is kept, so the Run value always ends as the switch's last position even when reg.exe answers out of
-// order, and (3) launch.mjs wires every UI server process to one queue with the launcher's own install root and gives
-// it the launcher-link marker the UI server checks.
+// order, and (3) launch.mjs spawnUiServer starts every UI server process with the launcher-link marker and serves it
+// from one queue with the launcher's own install root (round 7: its behaviour through a fake spawn, not its source).
 // node:child_process is imported only to replace its functions with fakes for one test (no process is started; the
-// file is classed heavy by tools/run-tests.mjs for that import). Nothing is written to this PC's registry.
+// file is classed heavy by tools/run-tests.mjs for that import). Nothing is written to this PC's registry. Windows only
+// (reg.exe and the Run key, like the product).
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -15,11 +16,12 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
-import { LAUNCHER_LINK_ENV, RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, keepPostingClient, keepPostingQueue, runCommand, serveKeepPosting } from '../services/posting/monitor-autostart.mjs';
-import { uiKeepPosting, uiServerEnv } from '../services/studio-ui/launch.mjs';
+import { mock, test } from 'node:test';
+import { APPLY_WORST_MS, KEEP_POSTING_ANSWER_MS, LAUNCHER_LINK_ENV, REG_TIMEOUT_MS, RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, keepPostingClient, keepPostingQueue, runCommand, serveKeepPosting } from '../services/posting/monitor-autostart.mjs';
+import { spawnUiServer, uiKeepPosting } from '../services/studio-ui/launch.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WIN = { skip: process.platform !== 'win32' && 'Windows only (reg.exe, the Run key)' };
 const flush = () => new Promise((r) => setImmediate(r));
 const mk = (t) => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-keep-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 const queryOut = (v) => (v ? `\r\nHKEY_CURRENT_USER\\${RUN_KEY.slice(5)}\r\n    ${RUN_VALUE}    REG_SZ    ${v}\r\n` : '');
@@ -51,7 +53,7 @@ function slowRegistry() {
   return { state, reg, open, stats: () => ({ calls, mostOpen }) };
 }
 
-test('round 6: the toggle\'s changes are applied one at a time; the Run value ends as the switch\'s last position, also when reg.exe answers out of order', async (t) => {
+test('round 6: the toggle\'s changes are applied one at a time; the Run value ends as the switch\'s last position, also when reg.exe answers out of order', WIN, async (t) => {
   for (const flips of [[true, false, true, false], [true, false, true], [false, true], [true, true, false, true]]) {
     const root = mk(t); writeFileSync(path.join(root, TRAY_EXE), '');
     const r = slowRegistry();
@@ -74,7 +76,7 @@ test('round 6: the toggle\'s changes are applied one at a time; the Run value en
   }
 });
 
-test('round 6: a change that fails does not stop the next one', async () => {
+test('round 6: a change that fails does not stop the next one', WIN, async () => {
   let n = 0;
   const queue = keepPostingQueue({ root: 'C:\\X', dataDir: 'C:\\D', apply: async ({ on }) => { if (n++ === 0) throw new Error('reg'); return { applied: true, registered: on, handedOver: on }; } });
   const a = queue.submit(true); const b = queue.submit(true);
@@ -82,7 +84,7 @@ test('round 6: a change that fails does not stop the next one', async () => {
   assert.equal((await b).code, 'handed-over');
 });
 
-test('round 6: nothing reachable from serveKeepPosting waits on another program (sync spawns replaced by throwing fakes)', async (t) => {
+test('round 6: nothing reachable from serveKeepPosting waits on another program (sync spawns replaced by throwing fakes)', WIN, async (t) => {
   const root = mk(t); const data = mk(t); writeFileSync(path.join(root, TRAY_EXE), '');
   const real = { ...childProcess };
   const used = { sync: [], execFile: [], spawn: [] };
@@ -119,32 +121,50 @@ test('round 6: nothing reachable from serveKeepPosting waits on another program 
   for (const c of used.execFile) {
     assert.equal(c.exe.toLowerCase(), path.join(process.env.SystemRoot, 'System32', 'reg.exe').toLowerCase(), 'reg.exe by its System32 path');
     assert.equal(c.opts.windowsHide, true);
-    assert.equal(c.opts.timeout, 15000);
+    assert.equal(c.opts.timeout, REG_TIMEOUT_MS);
   }
   assert.equal(used.spawn.length, 1);
   assert.equal(used.spawn[0].exe, path.join(root, TRAY_EXE));
   assert.equal(used.spawn[0].opts.detached, true);
 });
 
-test('round 6: launch.mjs gives every UI server process the launcher-link marker and one queue with the launcher\'s install root', async () => {
+test('round 7: launch.mjs spawnUiServer starts each UI server process (the first and one swapped in) with the launcher-link marker and serves it from the one queue of the launcher\'s install root', WIN, async () => {
   const asked = [];
   const applied = [];
-  const queue = uiKeepPosting({ dataDir: 'C:\\D', installed: (repo) => { asked.push(repo); return 'C:\\Install'; }, apply: async (a) => { applied.push(a); return { applied: true, registered: true, handedOver: true }; } });
+  const keepPosting = uiKeepPosting({ dataDir: 'C:\\D', installed: (repo) => { asked.push(repo); return 'C:\\Install'; }, apply: async (a) => { applied.push(a); return { applied: true, registered: true, handedOver: true }; } });
   assert.deepEqual(asked, [path.resolve(REPO)], 'installedRoot of the launcher\'s own folder');
-  assert.equal(queue.root, 'C:\\Install');
-  // Two UI server processes (the first and one swapped in): each gets uiServerEnv and is served by the same queue.
-  for (const env of [uiServerEnv({ PATH: 'p' }, { UJWALAM_HOST_TOKEN: 't' }), uiServerEnv({}, {})]) {
-    assert.equal(env[LAUNCHER_LINK_ENV], '1');
+  const spawned = [];
+  for (const root of [REPO, path.join('C:\\Data', 'live', 'releases', 'ui-2')]) {
     const { server, child } = ipcPair();
-    serveKeepPosting(child, { queue });
-    assert.equal((await keepPostingClient({ proc: server, env }).apply({ on: true })).code, 'handed-over');
+    const c = spawnUiServer({ root, args: ['--x'], extraEnv: { UJWALAM_HOST_TOKEN: 't' }, keepPosting, base: { PATH: 'p' },
+      spawnImpl: (exe, argv, opts) => { spawned.push({ exe, argv, opts }); return child; } });
+    assert.equal(c, child, 'the UI server process is returned');
+    const { exe, argv, opts } = spawned.at(-1);
+    assert.equal(exe, process.execPath);
+    assert.deepEqual(argv, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), '--x'], 'the UI server of that folder');
+    assert.equal(opts.windowsHide, true);
+    assert.deepEqual(opts.stdio, ['pipe', 'pipe', 'inherit', 'ipc'], 'the parent pipe and the IPC channel');
+    assert.deepEqual(opts.env, { PATH: 'p', [LAUNCHER_LINK_ENV]: '1', UJWALAM_HOST_TOKEN: 't' }, 'the base, the marker, the extras');
+    // The UI server's side, with the environment it was given: its change is answered by the launcher's queue.
+    const answer = await keepPostingClient({ proc: server, env: opts.env }).apply({ on: true });
+    assert.equal(answer.code, 'handed-over');
   }
-  assert.deepEqual(applied, [{ on: true, dataDir: 'C:\\D', root: 'C:\\Install' }, { on: true, dataDir: 'C:\\D', root: 'C:\\Install' }]);
-  assert.equal(uiServerEnv({ PATH: 'p' }, { X: '1' }).PATH, 'p');
-  // spawnUi itself uses these two (its process spawn is not faked here; the source line is the wiring).
-  const src = (await import('node:fs')).readFileSync(path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), 'utf8');
-  const spawnUi = src.slice(src.indexOf('const spawnUi = (root) => {'), src.indexOf('return c;', src.indexOf('const spawnUi = (root) => {')));
-  assert.match(spawnUi, /env: uiServerEnv\(process\.env, \{/);
-  assert.match(spawnUi, /serveKeepPosting\(c, \{ queue: keepPosting \}\)/);
-  assert.match(src, /const keepPosting = uiKeepPosting\(\{ dataDir \}\);/);
+  assert.deepEqual(applied, [{ on: true, dataDir: 'C:\\D', root: 'C:\\Install' }, { on: true, dataDir: 'C:\\D', root: 'C:\\Install' }], 'both with the launcher\'s install root, never the release folder');
+});
+
+test('round 7: a UI server waits KEEP_POSTING_ANSWER_MS for the launcher, at least two of the longest apply (one running, then its own); REG_TIMEOUT_MS sets both', WIN, async () => {
+  assert.equal(APPLY_WORST_MS, 2 * REG_TIMEOUT_MS, 'off: query, then delete');
+  assert.ok(KEEP_POSTING_ANSWER_MS >= 2 * APPLY_WORST_MS);
+  mock.timers.enable({ apis: ['setTimeout'] }); // a fake clock: nothing waits for real
+  try {
+    const silent = new EventEmitter(); silent.connected = true; silent.send = () => true; // a launcher that never answers
+    let got = null;
+    keepPostingClient({ proc: silent, env: { [LAUNCHER_LINK_ENV]: '1' } }).apply({ on: true }).then((r) => { got = r; });
+    mock.timers.tick(KEEP_POSTING_ANSWER_MS - 1);
+    await flush();
+    assert.equal(got, null, 'still waiting just before the default');
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(got?.code, 'no-answer', 'no answer at the default');
+  } finally { mock.timers.reset(); }
 });

@@ -6,15 +6,16 @@
 // running. A second start while a tray of the same data folder runs waits for it (its mutex) and takes over only after
 // the first monitor ended.
 // Heavy file: real processes in a staged temp folder: a fake launcher as its own Node process
-// (tests/fixtures/posting-detach/launcher.mjs: the real serveKeepPosting, keepPostingQueue, applyKeepPosting and tray
-// start, launch.mjs uiServerEnv, a fake registry: nothing is written on this PC), a fake UI server with one worker child
-// run from a swapped-in release folder <data>\live\releases\ui-1 (server.mjs), the real
-// out/studio/build/ujwalam-posting.exe, and a fake monitor in place of monitor.mjs (monitor.mjs); headless (no tray
-// icon), data root in the temp folder. Processes are identified by pid AND creation time AND program path from the
-// process list, never by a bare pid. Each wait is for a file or a process-list state (a signal), polled with a cap. The
-// fixtures end on the test's signals (quit or stop file, or the temp folder removed); their orphan guard
-// (GUARD_MS) is far above the sum of every cap here (WORST_MS, checked below). Skipped when the studio is not built or
-// off Windows.
+// (tests/fixtures/posting-detach/launcher.mjs: launch.mjs spawnUiServer with the real serveKeepPosting,
+// keepPostingQueue, applyKeepPosting and tray start; a fake registry: nothing is written on this PC), a fake UI server
+// with one worker child run from a swapped-in release folder <data>\live\releases\ui-1 (server.mjs, staged there as
+// services\studio-ui\cli.mjs), the real out/studio/build/ujwalam-posting.exe, and a fake monitor in place of monitor.mjs
+// (monitor.mjs); headless (no tray icon), data root in the temp folder. Processes are identified by pid AND creation
+// time AND program path from the process list, never by a bare pid. Each wait is for a file or a process-list state (a
+// signal); its cap only turns a missing signal into a named failure, and is at least a minute (FILE_POLLS,
+// PROC_POLLS). The test as a whole is bounded by its own timeout (TEST_TIMEOUT_MS, node:test). The fixtures end on
+// the test's signals (quit or stop file, or the temp folder removed); their orphan guard (GUARD_MS) is above the test's
+// timeout plus its clean-up. Skipped when the studio is not built or off Windows.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,19 +32,19 @@ import { startTrayDetached, trayEnv } from '../services/posting/start-detached.m
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(REPO, 'tests', 'fixtures', 'posting-detach');
 const TRAY = path.join(REPO, 'out', 'studio', 'build', 'ujwalam-posting.exe');
-/** Each file wait: at most FILE_POLLS looks, 50 ms apart (about 10 s). */
-const FILE_POLLS = 200;
-/** Each process-list wait: at most LOOKS PowerShell calls, each stopped after LOOK_TIMEOUT_MS (about 1 s normally). */
-const LOOKS = 6;
-const LOOK_TIMEOUT_MS = 4_000;
-/** The waits this test can make: 7 file waits + 3 in the clean-up; 5 process-list waits + 1 in the clean-up. */
-const FILE_WAITS = 10;
-const PROC_WAITS = 6;
-/** The longest this test can wait in total (all caps reached): 10 x 10 s + 6 x 6 x 4.05 s = about 246 s. */
-const WORST_MS = FILE_WAITS * FILE_POLLS * 50 + PROC_WAITS * LOOKS * (LOOK_TIMEOUT_MS + 50);
-/** The fixtures' orphan guard (UJWALAM_FIXTURE_GUARD_MS): they end by themselves only after this. */
+/** Each file wait: at most FILE_POLLS looks, 50 ms apart: at least 60 s before it fails. */
+const FILE_POLLS = 1200;
+/** Each process-list wait: at most PROC_POLLS process lists, PROC_GAP_MS apart: at least 60 s before it fails. One list
+ *  (a PowerShell call, about 1 s) is stopped after LOOK_TIMEOUT_MS and then reads as no list. */
+const PROC_POLLS = 240;
+const PROC_GAP_MS = 250;
+const LOOK_TIMEOUT_MS = 20_000;
+/** The whole test, clean-up excluded (node:test timeout): the bound on all the waits above together. */
+const TEST_TIMEOUT_MS = 300_000;
+/** The fixtures' orphan guard (UJWALAM_FIXTURE_GUARD_MS): they end by themselves only after this; above the test's
+ *  timeout plus its clean-up (two file waits and two process lists). */
 const GUARD_MS = 10 * 60_000;
-assert.ok(WORST_MS * 2 <= GUARD_MS, 'the orphan guard is far above every wait of this test');
+assert.ok(GUARD_MS >= 2 * TEST_TIMEOUT_MS, 'the orphan guard is above the test\'s timeout and its clean-up');
 
 /** Every process: { pid, ppid, created (ms), exe }, or null when the list cannot be read. UTF-8 output (a path with
  *  any letter reads right). */
@@ -59,16 +60,26 @@ function processList() {
   }
   return out.length ? out : null;
 }
-/** Checks check() until it gives a truthy value; fails after `polls` checks (only a cap). */
-async function until(what, check, polls = FILE_POLLS) {
+/** Checks check() until it gives a truthy value; fails after `polls` checks (only a cap: a missing signal fails by name). */
+async function until(what, check, { polls = FILE_POLLS, gapMs = 50 } = {}) {
   for (let i = 0; i < polls; i++) {
     const v = check();
     if (v) return v;
-    await delay(50);
+    await delay(gapMs);
   }
   throw new Error(`${what}: not within the cap`);
 }
-const untilProcs = (what, check) => until(what, () => { const s = processList(); return s && check(s); }, LOOKS);
+const untilProcs = (what, check) => until(what, () => { const s = processList(); return s && check(s); }, { polls: PROC_POLLS, gapMs: PROC_GAP_MS });
+/** Ends every listed process whose program is inside dir, each only while its pid still has the listed creation time
+ *  (checked in the same PowerShell call that ends it). -> the { pid, created, exe } it targeted. */
+function endEverythingUnder(dir) {
+  const targets = (processList() ?? []).filter((x) => under(x.exe, dir) && Number.isFinite(x.created));
+  if (!targets.length) return [];
+  const list = targets.map((x) => `@(${x.pid},${x.created})`).join(',');
+  const cmd = `foreach ($x in @(${list})) { $q = Get-CimInstance Win32_Process -Filter "ProcessId=$($x[0])"; if ($q -and $q.CreationDate -and ([DateTimeOffset]$q.CreationDate).ToUnixTimeMilliseconds() -eq $x[1]) { Stop-Process -Id $x[0] -Force -ErrorAction SilentlyContinue } }`;
+  spawnSync(systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd], { windowsHide: true, timeout: LOOK_TIMEOUT_MS });
+  return targets;
+}
 const lines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const fileOf = (f) => existsSync(f) && f;
 const lower = (p) => path.resolve(p).toLowerCase();
@@ -86,38 +97,41 @@ function stage() {
   const node = path.join(r, 'runtime', 'node', 'node.exe');
   try { linkSync(process.execPath, node); } catch { copyFileSync(process.execPath, node); }
   copyFileSync(path.join(FIX, 'monitor.mjs'), path.join(r, 'services', 'posting', 'monitor.mjs'));
-  const rel = path.join(r, 'data', 'live', 'releases', 'ui-1');
-  mkdirSync(rel, { recursive: true });
-  copyFileSync(path.join(FIX, 'server.mjs'), path.join(rel, 'server.mjs'));
+  const ui = path.join(r, 'data', 'live', 'releases', 'ui-1', 'services', 'studio-ui');
+  mkdirSync(ui, { recursive: true });
+  copyFileSync(path.join(FIX, 'server.mjs'), path.join(ui, 'cli.mjs')); // where launch.mjs spawnUiServer starts it
   return r;
 }
 
 test('round 6: the tray the launcher starts for a swapped-in UI server outlives the launcher (it ends its UI server\'s tree, then exits); a second start waits and takes over after the first monitor ended',
-  { skip: (process.platform !== 'win32' && 'Windows only') || (!existsSync(TRAY) && 'the studio is not built (out/studio/build/ujwalam-posting.exe)') }, async (t) => {
+  { timeout: TEST_TIMEOUT_MS, skip: (process.platform !== 'win32' && 'Windows only') || (!existsSync(TRAY) && 'the studio is not built (out/studio/build/ujwalam-posting.exe)') }, async (t) => {
     const r = stage();
     const sig = path.join(r, 'sig');
     const evf = path.join(sig, 'events.jsonl');
     const env = { ...process.env, UJWALAM_DATA_ROOT: path.join(r, 'data'), UJWALAM_HEADLESS: '1', UJWALAM_FIXTURE_GUARD_MS: String(GUARD_MS) };
     const exe = path.join(r, 'ujwalam-posting.exe');
-    const ours = []; // { pid, created } of every tray and monitor this test caused (from the process list)
     const launcher = spawn(process.execPath, [path.join(FIX, 'launcher.mjs'), r, REPO], { cwd: r, env, stdio: 'ignore', windowsHide: true });
     let launcherExit = null;
     launcher.once('exit', (code) => { launcherExit = { code }; });
     t.after(async () => {
-      if (launcherExit === null) writeFileSync(path.join(sig, 'quit'), '1'); // it ends its UI server's tree and exits
-      // Ask every monitor still running to end (the stop file), a capped number of times; each one ends its tray.
-      for (let i = 0; i < 3; i++) {
+      try {
+        // The launcher, when still running, ends its UI server's tree and exits on the quit file.
+        if (launcherExit === null) {
+          writeFileSync(path.join(sig, 'quit'), '1');
+          await until('the launcher exits', () => launcherExit).catch(() => {});
+        }
+        // A monitor still running ends on the stop file (and its tray with it).
         const ev = lines(evf);
-        if (!ev.some((e) => e.ev === 'start' && !ev.some((x) => x.ev === 'end' && x.pid === e.pid))) break;
-        writeFileSync(path.join(sig, 'stop'), '1');
-        await until('a monitor takes the stop file', () => !existsSync(path.join(sig, 'stop'))).catch(() => {});
-      }
-      await untilProcs('our trays and monitors end', (s) => ours.every((p) => !same(s, p))).catch(() => {});
-      // Last resort: end only what is provably ours (the same pid and creation time, a program inside the stage).
-      const s = processList() ?? [];
-      for (const p of ours) { const x = same(s, p); if (x && under(x.exe, r)) killChildTree({ pid: x.pid, exitCode: null, signalCode: null, kill() {} }); }
-      killChildTree(launcher); // a ChildProcess this test holds (already exited: nothing is targeted)
-      rmSync(r, { recursive: true, force: true, maxRetries: 5 }); // the fixtures left also end on this
+        if (ev.some((e) => e.ev === 'start' && !ev.some((x) => x.ev === 'end' && x.pid === e.pid))) {
+          writeFileSync(path.join(sig, 'stop'), '1');
+          await until('a monitor takes the stop file', () => !existsSync(path.join(sig, 'stop'))).catch(() => {});
+        }
+      } catch { /* the forced end below still runs */ }
+      // Whatever is left with a program inside the stage (trays, monitors as runtime\node\node.exe), by pid and
+      // creation time; the launcher this test holds by its ChildProcess (already exited: nothing is targeted).
+      endEverythingUnder(r);
+      if (launcherExit === null) killChildTree(launcher);
+      try { rmSync(r, { recursive: true, force: true, maxRetries: 5 }); } catch { /* a file still held: the fixtures left end once their folder is gone */ }
     });
 
     // 1. The fake launcher started the UI server from the release folder; the server asked over IPC; the launcher
@@ -138,7 +152,6 @@ test('round 6: the tray the launcher starts for a swapped-in UI server outlives 
     const tray1 = before.find((x) => x.pid === first.ppid);
     const mon1 = before.find((x) => x.pid === first.pid);
     assert.ok(L && S && W && tray1 && mon1, 'launcher, UI server, worker, tray and monitor listed');
-    ours.push(tray1, mon1);
     assert.equal(lower(tray1.exe), lower(exe));
     assert.equal(tray1.ppid, L.pid, 'the tray is the launcher\'s child, not the UI server\'s');
 
@@ -169,7 +182,6 @@ test('round 6: the tray the launcher starts for a swapped-in UI server outlives 
     const tray2 = listed.find((x) => x.pid === second.ppid);
     const mon2 = listed.find((x) => x.pid === second.pid);
     assert.ok(tray2 && mon2 && under(tray2.exe, r));
-    ours.push(tray2, mon2);
     await untilProcs('the first tray ends', (s) => !same(s, tray1));
 
     // 4. The second monitor ends with 0 on the stop file: its tray ends too.

@@ -6194,6 +6194,23 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
        the test checks that each monitor ended on its stop.
     4. `ujwalam-start.exe` opens the launcher log with `FILE_SHARE_DELETE`, so a later start's log tidy can remove an
        old log that a running launcher still writes.
+  - **Sixth review fixes (same reviewer, 2026-12-15; after `ci/load-rework` was merged in, CI rework renumbered D539):**
+    1. The detach test follows `docs/procedures/test-rules.md` (D539): each wait is for a signal and fails by name only
+       after at least a minute (file waits) or a minute of process lists (each list stopped after 20 s); the whole test
+       is bounded by its node:test timeout (300 s); the fixtures' 10 min orphan guard stays above that plus the
+       clean-up.
+    2. (none: the list given for this round has no item 2)
+    3. One constant sets the toggle's waits: `REG_TIMEOUT_MS` (15 s per reg.exe call); the longest apply is two calls;
+       a UI server waits 3 times that for the launcher's answer (one apply running, then its own, plus the IPC).
+    4. The launcher log tidy (`run-installed.mjs pruneLaunchLogs`) keeps an old log whose `-p<pid>` is a running
+       process (that launcher still writes it).
+    5. The detach test's clean-up ends every listed process whose program is inside its temp folder, each only while
+       its pid still has the listed creation time (checked in the same PowerShell call), and removes the folder
+       without throwing.
+    6. `tests/posting-keep-posting.test.mjs` is skipped off Windows (reg.exe, the Run key).
+    7. `launch.mjs spawnUiServer` starts a UI server process with the launcher-link marker and serves its toggle from
+       the launcher's queue; `spawnUi` and the detach test's fake launcher both use it; its test checks what it does
+       through a fake spawn (the source-text check is gone).
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
     `tests/posting-monitor-detach.test.mjs` (the real tray program, started by the launcher for a swapped-in UI server,
     outlives the tree kill of that server, while the server's other child ends; a second start waits for the first

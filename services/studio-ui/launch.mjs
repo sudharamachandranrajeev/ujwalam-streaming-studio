@@ -339,7 +339,7 @@ export const headlessLoginScript = (env = process.env) => typeof env.UJWALAM_BRO
 const PARENT_PIPE = Object.freeze({ [LAUNCHER_LINK_ENV]: '1' });
 
 /** A UI server process's environment: the base, the launcher-link marker (D234, D540 M1 round 6), then extra. */
-export const uiServerEnv = (base, extra = {}) => ({ ...base, ...PARENT_PIPE, ...extra });
+const uiServerEnv = (base, extra = {}) => ({ ...base, ...PARENT_PIPE, ...extra });
 
 /**
  * D540 M1 round 6: the launcher's queue for "Keep posting when Ujwalam is closed", made once per launcher: the Run
@@ -347,6 +347,24 @@ export const uiServerEnv = (base, extra = {}) => ({ ...base, ...PARENT_PIPE, ...
  * in from <data>\live\releases\ runs from another). installed, apply: the seams for tests.
  */
 export const uiKeepPosting = ({ dataDir, repo = REPO, installed = installedRoot, apply }) => keepPostingQueue({ root: installed(repo), dataDir, ...(apply ? { apply } : {}) });
+
+/**
+ * D540 M1 round 7: starts one UI server process (root\services\studio-ui\cli.mjs: the install, or a release swapped in
+ * from <data>\live\releases\) with the launcher-link marker and an IPC channel, and serves its "Keep posting" changes
+ * through the launcher's one queue (keepPosting, from uiKeepPosting). -> the ChildProcess. spawnUi adds the go-live
+ * authority and the updates on the same channel. spawnImpl, base: the seams for tests.
+ */
+export function spawnUiServer({ root, args = [], extraEnv = {}, keepPosting, base = process.env, spawnImpl = spawn }) {
+  const c = spawnImpl(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...args], {
+    stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303) and the toggle
+    env: uiServerEnv(base, extraEnv),
+  });
+  // "Keep posting when Ujwalam is closed" is applied by the launcher for every UI server process: the Run value and the
+  // tray program of this launcher's install, the tray started detached as the launcher's child, so it is in no tree
+  // that is ended (the UI server's is).
+  serveKeepPosting(c, { queue: keepPosting });
+  return c;
+}
 
 export function coreEnv({ coreTokens, hostMarkersToken, base = process.env }) {
   const env = { ...base, UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: coreTokens.system, UJWALAM_HOST_MARKERS_TOKEN: hostMarkersToken };
@@ -2299,14 +2317,10 @@ export async function main(argv = process.argv.slice(2)) {
   const keepPosting = uiKeepPosting({ dataDir }); // root null in a checkout: nothing is registered or started
   const spawnUi = (root) => {
     const first = uiSpawned++ === 0;
-    const c = spawn(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...uiArgs.slice(1)], {
-      stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303)
-      env: uiServerEnv(process.env, { [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' }),
+    const c = spawnUiServer({
+      root, args: uiArgs.slice(1), keepPosting,
+      extraEnv: { [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' },
     });
-    // D540 M1 round 5: "Keep posting when Ujwalam is closed" is applied here, for every UI server process (also one
-    // swapped in from <data>\live\releases\): the Run value and the tray program of this launcher's install, the
-    // tray started detached as this launcher's child, so it is in no tree that is ended (the UI server's is).
-    serveKeepPosting(c, { queue: keepPosting });
     // Every UI server process serves the one authority; only the exit of the current one closes it (LU3).
     serveAuthority(c, authority, { isOwner: (x) => !uiSlot || x === uiSlot.child(), gate: startGate });
     serveUpdates(c, updates); // LU7: an Apply now click on the control page or in the studio

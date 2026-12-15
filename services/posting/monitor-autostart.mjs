@@ -47,16 +47,27 @@ export const trayExeOf = (root) => path.join(root, TRAY_EXE);
 /** The Run value's data for a root. */
 export const runCommand = (root) => `"${path.join(root, TRAY_EXE)}"`;
 
+/** The longest one reg.exe call may take before it is stopped (its status then reads null). */
+export const REG_TIMEOUT_MS = 15_000;
+/** The most reg.exe calls one applyKeepPosting makes (off: query, then delete; on: add). The tray start waits on no
+ *  program: spawn answers with its spawn or error event. */
+const REG_CALLS_PER_APPLY = 2;
+/** The longest one applyKeepPosting can take. */
+export const APPLY_WORST_MS = REG_CALLS_PER_APPLY * REG_TIMEOUT_MS;
+/** How long a UI server waits for the launcher's answer: a change waits for at most the apply that runs, then runs its
+ *  own (2 x APPLY_WORST_MS, keepPostingQueue); one more APPLY_WORST_MS covers the IPC and a busy launcher loop. */
+export const KEEP_POSTING_ANSWER_MS = 3 * APPLY_WORST_MS;
+
 /**
  * reg.exe (System32), hidden, without blocking. -> Promise of { status, stdout }; status: its exit code, null when it
- * could not run or was stopped after 15 s. Never rejects.
+ * could not run or was stopped after REG_TIMEOUT_MS. Never rejects.
  */
 export function regExe(args, { execFileImpl = execFile } = {}) {
   return new Promise((resolve) => {
     let exe;
     try { exe = systemTool('reg.exe'); } catch { resolve({ status: null, stdout: '' }); return; }
     try {
-      execFileImpl(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 15000 }, (err, stdout) => {
+      execFileImpl(exe, args, { encoding: 'utf8', windowsHide: true, timeout: REG_TIMEOUT_MS }, (err, stdout) => {
         resolve({ status: !err ? 0 : Number.isInteger(err.code) && !err.killed ? err.code : null, stdout: String(stdout ?? '') });
       });
     } catch { resolve({ status: null, stdout: '' }); }
@@ -160,10 +171,10 @@ export const LAUNCHER_LINK_ENV = 'UJWALAM_PARENT_PIPE';
 /**
  * UI server: the toggle applied by the launcher over this process's IPC channel. -> { apply({ on }) -> Promise of the
  * launcher's answer }; without a launcher link (no LAUNCHER_LINK_ENV marker, or no open channel: a UI server run
- * alone) apply answers { applied: false, why: 'no-launcher' }. Never rejects; no answer within timeoutMs reads as
- * { applied: false, why: 'no-answer' }.
+ * alone) apply answers { applied: false, why: 'no-launcher' }. Never rejects; no answer within timeoutMs (default
+ * KEEP_POSTING_ANSWER_MS) reads as { applied: false, why: 'no-answer' }.
  */
-export function keepPostingClient({ proc = process, env = process.env, timeoutMs = 60_000 } = {}) {
+export function keepPostingClient({ proc = process, env = process.env, timeoutMs = KEEP_POSTING_ANSWER_MS } = {}) {
   const marked = env?.[LAUNCHER_LINK_ENV] === '1';
   const linked = () => marked && typeof proc.send === 'function' && proc.connected === true;
   let seq = 0;
