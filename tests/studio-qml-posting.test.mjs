@@ -241,6 +241,10 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     assert.ok(node(r.p, 'pstScheduleNow')?.visible);
     // lines with nothing to say keep their place (no layout jump when they fill)
     assert.ok(node(r.p, 'pstInfo')?.visible && node(r.p, 'pstClosed')?.visible);
+    // D540 M1: the posting monitor's line (no monitor runs in a test) and its toggle, on by default
+    assert.equal(st.monitor, 'Posting monitor: not running, so posting runs only while Ujwalam is open. It starts again when you sign in to Windows.');
+    assert.equal(node(r.p, 'pstMonitor')?.text, st.monitor);
+    assert.ok(node(r.p, 'feature:posting-monitor')?.visible, 'the Keep posting when Ujwalam is closed switch');
     assert.equal(done(r.p)['ap-ytsource-save'], true);
     const save = settled(st, 'source');
     assert.equal(save.msg, 'Saved: YouTube gets the Instagram winners, 3 a day.');

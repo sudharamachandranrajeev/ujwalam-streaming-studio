@@ -7,7 +7,9 @@
 //   postingStatus(dataDir, { nowMs, timeZone?, rules?, igOn?, startedAt? }) -> { at, youtube, instagram, closedText }
 //   youtube:   { nextAt, line, nextText, heldText, sourceText, readText, readOk, waiting, uploading, failed }
 //   instagram: { on, nextAt, line, nextText, whyText, todayText, postedToday, allowedToday, waiting, behind, retry, failed }
-//   closedText: "Posting pauses while Ujwalam is closed ..." after a long close (studio-exits.jsonl), else ''.
+//   closedText: "Posting pauses while Ujwalam is closed ..." after a long close (studio-exits.jsonl), else ''; also ''
+//               when the posting monitor (D540 M1) has run since before that close.
+//   monitor:   { on, running, paused } and monitorText: the posting monitor in plain words (monitorView is the test seam).
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_WINNERS_PER_DAY, IG_DB_NAME, dayOf, openIgStore } from '../analytics/instagram.mjs';
@@ -16,6 +18,7 @@ import { QUEUE_NAME, createUploadQueue, reasonText, shownPublishAt } from './aut
 import { igJobReasonText, igNextTries, igReasonText, readIgPacing } from './instagram-queue.mjs';
 import { allowedOnDay, onDay } from './instagram-pacing.mjs';
 import { whenWords } from './posting-plan.mjs';
+import { monitorView as monitorViewOs } from './monitor-owner.mjs';
 import { localDayKey } from './schedule.mjs';
 
 const MIN = 60 * 1000;
@@ -170,11 +173,26 @@ export function closedLine(dataDir, { startedAt, nowMs, timeZone } = {}) {
   return `Posting pauses while Ujwalam is closed. It was closed for ${h} h${m ? ` ${m} min` : ''} (${whenWords(closed, nowMs, tz)} to ${whenWords(startedAt, nowMs, tz)}): uploads and Instagram posts waited until it opened again.`;
 }
 
-export function postingStatus(dataDir, { nowMs = Date.now(), timeZone, rules = null, igOn = true, startedAt = null, igCfg = null, seed = null } = {}) {
+/** D540 M1: the posting monitor's line on the card. */
+export function monitorLine({ on, running, paused }) {
+  if (running && paused) return 'Posting monitor: paused. Nothing is posted until you right-click the Ujwalam posting icon in the taskbar tray and click Resume posting.';
+  if (running) return 'Posting monitor: on. Posts go out on time also while Ujwalam is closed (Ujwalam posting icon in the taskbar tray).';
+  if (on) return 'Posting monitor: not running, so posting runs only while Ujwalam is open. It starts again when you sign in to Windows.';
+  return 'Keep posting when Ujwalam is closed is off: posting runs only while Ujwalam is open.';
+}
+
+export function postingStatus(dataDir, { nowMs = Date.now(), timeZone, rules = null, igOn = true, startedAt = null, igCfg = null, seed = null, monitorOn = true, monitorView = monitorViewOs } = {}) {
+  let mv = { running: false, paused: false, since: null };
+  try { mv = monitorView(dataDir, { nowMs }); } catch { /* shown as not running */ }
+  const closed = lastCloseBefore(dataDir, Number.isFinite(startedAt) ? startedAt : nowMs);
+  // The monitor posted through the close when it has run since before it.
+  const monitorCovered = mv.running && Number.isFinite(mv.since) && closed !== null && mv.since <= closed;
   return {
     at: iso(nowMs),
     youtube: youtubeStatus(dataDir, { nowMs, timeZone, rules }),
     instagram: instagramStatus(dataDir, { nowMs, timeZone, igOn, cfg: igCfg, seed }),
-    closedText: closedLine(dataDir, { startedAt, nowMs, timeZone }),
+    closedText: monitorCovered ? '' : closedLine(dataDir, { startedAt, nowMs, timeZone }),
+    monitor: { on: monitorOn === true, running: mv.running === true, paused: mv.paused === true },
+    monitorText: monitorLine({ on: monitorOn === true, running: mv.running === true, paused: mv.paused === true }),
   };
 }

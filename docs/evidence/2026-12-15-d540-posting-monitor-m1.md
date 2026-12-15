@@ -1,0 +1,118 @@
+# D540 M1 posting monitor: design measurements and tests, 2026-12-15
+
+Status:
+- Design, tests and memory measurement: done on the developer checkout (below).
+- **UNVERIFIED:** the first real run on the installed app. Setup registering the sign-in start, the tray icon after a
+  real sign-in, an update closing and restarting the monitor, the uninstall, and a real post made by the monitor
+  while the studio is closed. Nothing was registered on this PC and nothing was posted (fakes only).
+
+User request (2026-12-15): posting keeps running when the studio is closed. A memory-efficient posting monitor, part
+of Ujwalam, starts at Windows sign-in, with a tray icon (Open dashboard, Pause posting / Resume posting, Quit), under
+80 MB total working set (monitor + tray), measured and recorded. It is the only poster: no two posting loops, no
+double posts.
+
+## Memory method
+
+- Machine: the development laptop (i7-12650H, 32 GB), its normal background load. Node.js 26.12.1, the same version
+  as the bundled runtime of the installed build (`runtime\node\node.exe` product version 26.12.1, read only).
+- Each candidate ran at BelowNormal priority with a scratch data dir under `C:\AI\Claude\_data\Ujwalam\scratch\m1`
+  (empty posting state: the chain loads and ticks, nothing to post). No platform call, no post, no registry write.
+- Numbers: `Get-Process` `WorkingSet64` (working set) and `PrivateMemorySize64` (private bytes), and for the second
+  run the performance counter `WorkingSetPrivate` (what Task Manager's Memory column shows). MB = 2^20 bytes.
+- Scripts (scratch, not committed): `measure.mjs` (stages A-E), `measure2.mjs` (Node flags and the trim),
+  `ps-tray.ps1` (the PowerShell candidate).
+
+## Results
+
+Idle, steady state (samples at 20 s intervals after start-up, or 30/60/90 s for the flag runs):
+
+| Candidate | Working set | Private bytes | Private WS |
+|---|---|---|---|
+| A. node.exe, nothing loaded | 59.8 MB | 18.1 MB | - |
+| B. monitor, default heap | 71.1-71.4 MB | 29.6-30.1 MB | 22.8-23.3 MB |
+| C. monitor, `--max-semi-space-size=1` | 70.4-71.4 MB | 28.5-29.8 MB | 22.4-22.8 MB |
+| monitor, semi-space 1 + `--v8-pool-size=1` | 70.8-71.3 MB | 28.5-29.2 MB | 22.6-23.2 MB |
+| monitor, semi-space 1 + `--lite-mode` | 70.4-70.9 MB | 27.5-28.0 MB | 21.1-21.7 MB |
+| monitor, semi-space 1 + `--jitless` | 70.0-70.5 MB | 27.2-27.8 MB | 20.8-21.3 MB |
+| D. Win32 tray `ujwalam-posting.exe` (its monitor beside it) | 15.7 MB | 2.3-2.4 MB | - |
+| E. PowerShell `NotifyIcon` tray, no monitor | 88.3-88.9 MB | 68.5-68.9 MB | - |
+
+- Tray choice: the Win32 helper. PowerShell alone (88 MB) is over the whole budget before the monitor starts.
+- Node flags: at most 1.5 MB less (lite-mode, jitless), within the noise for semi-space and pool size; jitless and
+  lite-mode also slow every script. None is used.
+- Without help, tray + monitor = 15.7 + 71.1 MB = about 87 MB working set: over the 80 MB budget. Most of Node's
+  working set is shared start-up pages of the 80 MB node.exe image (private working set 23 MB).
+- Working-set trim (`SetProcessWorkingSetSize(h, -1, -1)`, what Windows does itself when memory runs short; pages in
+  use come back on the next touch):
+
+| Monitor (default heap) | Working set | Private bytes | Private WS |
+|---|---|---|---|
+| before the trim (90 s) | 71.4 MB | 30.0 MB | 23.3 MB |
+| right after | 4.8 MB | 30.0 MB | 3.2 MB |
+| 30 s after | 9.9 MB | 30.3 MB | 5.5 MB |
+| 120 s after | 11.8 MB | 29.4 MB | 6.4 MB |
+| 300 s after | 15.8 MB | 30.2 MB | 8.8 MB |
+
+- Design: the tray trims both processes 60 s after the start and every 10 minutes after.
+
+Tray + monitor with the trim, the built `ujwalam-posting.exe` in a staged one-folder root (its own node.exe copy):
+
+Run 1 (samples 50 s, 90 s, 3 min, 6 min, 10.5 min after the start; the first trim at 60 s):
+
+| After the start | Tray WS | Monitor WS | Total WS | Tray private | Monitor private |
+|---|---|---|---|---|---|
+| 50 s (before the trim) | 15.8 MB | 56.0 MB | 71.8 MB | 2.4 MB | 30.5 MB |
+| 90 s | 0.2 MB | 42.1 MB | 42.3 MB | 2.4 MB | 31.7 MB |
+| 3 min | 1.2 MB | 43.3 MB | 44.5 MB | 2.3 MB | 31.7 MB |
+| 6 min | 2.4 MB | 45.2 MB | 47.6 MB | 2.3 MB | 31.9 MB |
+| 10.5 min (just before the next trim) | 2.4 MB | 46.9 MB | 49.3 MB | 2.4 MB | 31.3 MB |
+
+Run 2 (the tray now logs the first trim): the log says `idle memory handed back: monitor working set 56 MB -> 0 MB`;
+samples 50 s / 90 s / 2 min / 3 min: total 71.8 / 41.1 / 42.4 / 43.6 MB.
+
+- Result: **tray + monitor stay at 41-49 MB working set after the first trim (budget 80 MB)**; private bytes stay
+  about 33 MB in all. Before the first trim (the first minute) the total is about 72 MB; without any trim it would
+  stay about 87 MB.
+- In the installed layout the monitor's working set comes back to about 41 MB within 30 s of the trim, while the
+  checkout runs above came back only to 10-16 MB. The cause is not known (UNVERIFIED: the bundled node.exe copy and
+  the installed-mode start-up are the differences). The budget holds either way.
+
+## Lifecycle checks in the same runs
+
+- B, C: the monitor started (`posting monitor: started`), printed `@tray state paused=0 Ujwalam posting: on`, and
+  ended with exit 0 and `@tray exit tray-closed` when its stdin closed; `monitor.json` was removed.
+- D: `taskkill /PID <tray>` (no /F, the polite close Setup uses) ended the tray with exit 0; the monitor logged
+  `posting monitor: stopped (quit)`; `monitor.json` was removed; afterwards no `node.exe` with `monitor.mjs` in its
+  command line was running (CIM query). The tray log went to `<data>\core\logs\posting-monitor-<time>-p<pid>.log` with
+  the monitor's own lines in it.
+- Found and fixed while measuring: started through a linked folder, the monitor did nothing (Node reports the main
+  module by its real path). The main check now compares real paths.
+- The installer script compiles with the new [Code] (ISCC 6 against a stub stage in scratch, removed after).
+
+## Tests
+
+- `tests/posting-monitor.test.mjs` (new, light: temp dirs, injected clock and timers, fake pid and start-time tables,
+  fake registry and spawn): the owner record (none, alive, ended pid, reused pid, unreadable start, old or future beat,
+  torn file, the start-check memo), the claim (second monitor refused, crashed and hung monitors taken over, the old
+  owner's heartbeat sees the loss), the studio side (posts itself with no monitor; defers, forwards at most every 2 s,
+  hands over clip jobs, Stop all pauses; takes over after STALE_MS or at once when the pid ended), the monitor
+  (interval of TICK_MS, heartbeat, pause and resume with a new chain, a pause that survives a restart, the studio's
+  pause, the quit request and an old leftover, the setting turned off, lost owner, tray Quit, the inbox and a busy
+  answer), the live hold (fresh forward, no host, a running host with no or an old forward, torn host.json, ended or
+  reused host pid, the tooltip), the pass lock (in-process and another live process; a Schedule now ask taken on a
+  refused pass is kept), the Settings toggle (a checkout is never registered; on adds the value and starts the tray;
+  off removes only this copy's value and asks the monitor to quit), the card line, Open dashboard, the log pruning.
+  41 tests, 41 pass (`node --test --test-concurrency=1 tests/posting-monitor.test.mjs`).
+- `tests/posting-status.test.mjs`: the toggle route calls the sign-in step (fake) and the card shows the monitor.
+- All posting test files serially (`tests/posting-*.test.mjs`, `tests/studio-ui-posting*.test.mjs`,
+  `tests/record-clips*.test.mjs`, 51 files): 821 tests, 821 pass.
+- `tests/flags.test.mjs`, `tests/feature-settings.test.mjs`, `tests/package-alpha.test.mjs`, `tests/install-root.test.mjs`,
+  `tests/taskbar-id.test.mjs`, `tests/lint.test.mjs`: pass (the full package build test skips without
+  UJWALAM_PACKAGE_E2E).
+- `tests/studio-qml-posting.test.mjs` (rebuilt studio; the monitor line and the switch on the status card): 19 tests, 19 pass.
+- `npm run lint`: 0 findings.
+
+## Not covered here
+
+- The first real run on the installed app (see Status).
+- The studio forwarding a real live status to a running monitor during a real stream.

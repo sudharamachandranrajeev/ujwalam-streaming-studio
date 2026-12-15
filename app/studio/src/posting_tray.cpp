@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-posting.exe: the posting monitor's tray icon (D540 M1, user 2026-12-15: posting keeps running when the studio
+// is closed). Started at Windows sign-in (this user's Run key, value "Ujwalam posting", written by the installer and by
+// Settings > Posting & growth > "Keep posting when Ujwalam is closed"). Win32 only: no Qt, static C++ runtime, as
+// ujwalam-start.exe (start_stub.cpp), whose install-root rules it shares (app/common/install_root.h).
+//
+//   - one copy per Windows session (a named mutex); a second start ends at once;
+//   - runs  node.exe <build>\services\posting\monitor.mjs  with CREATE_NO_WINDOW (D191), stdin and stdout as pipes (the
+//     line protocol in monitor.mjs), stderr to <data root>\core\logs\posting-monitor-<UTC time>-p<pid>.log;
+//   - the icon's menu: Open dashboard (M1: opens the studio, through the monitor), Pause posting / Resume posting, Quit;
+//     the tooltip says what the monitor does (on, paused, waiting while a stream is live);
+//   - Quit, a polite close (taskkill without /F, as Setup does before an update: WM_CLOSE to this hidden top-level
+//     window) and the end of the Windows session all send "quit" and wait up to 10 s for the monitor to end;
+//   - memory (budget: under 80 MB working set for both, docs/evidence/2026-12-15-d540-posting-monitor-m1.md): an idle
+//     Node.js keeps about 70 MB of start-up pages in its working set; 60 s after the start and every 10 minutes this
+//     program hands the pages neither process is using back to Windows (SetProcessWorkingSetSize -1, -1, as Windows
+//     itself does when memory runs short). Pages still in use come back at once; nothing is lost or slowed in use;
+//   - the monitor ending with exit 0 (quit, another monitor, the setting off, Setup busy) ends this program too; a
+//     crash (any other exit) is restarted after 30 s, at most 3 times in 10 minutes. With no monitor the studio posts.
+// No network, no registry, no message box, no visible window.
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#include <psapi.h>
+#include <shlobj.h>
+
+#include <string>
+
+#include "../../common/install_root.h"
+
+namespace {
+
+constexpr UINT WM_TRAY = WM_APP + 1;
+constexpr UINT WM_CHILD_LINE = WM_APP + 2; // lParam: std::string* (owned by the receiver)
+constexpr UINT WM_CHILD_EXIT = WM_APP + 3; // wParam: exit code
+constexpr UINT ID_OPEN = 1;
+constexpr UINT ID_PAUSE = 2;
+constexpr UINT ID_QUIT = 3;
+constexpr UINT_PTR TIMER_RESTART = 1;
+constexpr UINT_PTR TIMER_TRIM = 2;
+constexpr DWORD TRIM_FIRST_MS = 60 * 1000;
+constexpr DWORD TRIM_EVERY_MS = 10 * 60 * 1000;
+constexpr DWORD RESTART_DELAY_MS = 30 * 1000;
+constexpr int MAX_RESTARTS = 3;
+constexpr ULONGLONG RESTART_WINDOW_MS = 10 * 60 * 1000;
+constexpr DWORD QUIT_WAIT_MS = 10 * 1000;
+
+struct State {
+	HINSTANCE inst = nullptr;
+	HWND wnd = nullptr;
+	UINT taskbarCreated = 0;
+	NOTIFYICONDATAW nid{};
+	std::wstring build, nodeExe, script;
+	HANDLE log = INVALID_HANDLE_VALUE;
+	HANDLE child = nullptr;
+	HANDLE childIn = nullptr;
+	bool paused = false;
+	bool quitting = false;
+	bool trimLogged = false;
+	ULONGLONG restarts[MAX_RESTARTS] = {};
+	int restartCount = 0;
+} g;
+
+std::wstring dirOf(const std::wstring &p)
+{
+	const size_t cut = p.find_last_of(L"\\/");
+	return cut == std::wstring::npos ? std::wstring() : p.substr(0, cut);
+}
+
+bool isFile(const std::wstring &p)
+{
+	const DWORD a = GetFileAttributesW(p.c_str());
+	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::string utf8(const std::wstring &w)
+{
+	if (w.empty())
+		return {};
+	const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+	std::string s(size_t(n), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+	return s;
+}
+
+std::wstring wide(const std::string &s)
+{
+	if (s.empty())
+		return {};
+	const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+	std::wstring w(size_t(n), L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+	return w;
+}
+
+void say(const std::string &s)
+{
+	if (g.log == INVALID_HANDLE_VALUE)
+		return;
+	const std::string line = "[ujwalam-posting] " + s + "\n";
+	DWORD w = 0;
+	WriteFile(g.log, line.data(), DWORD(line.size()), &w, nullptr);
+}
+
+void copyInto(wchar_t *dst, size_t cap, const std::wstring &src)
+{
+	const size_t n = src.size() < cap - 1 ? src.size() : cap - 1;
+	for (size_t i = 0; i < n; i++)
+		dst[i] = src[i];
+	dst[n] = L'\0';
+}
+
+void setTip(const std::wstring &tip)
+{
+	g.nid.uFlags = NIF_TIP | NIF_SHOWTIP;
+	copyInto(g.nid.szTip, ARRAYSIZE(g.nid.szTip), tip);
+	Shell_NotifyIconW(NIM_MODIFY, &g.nid);
+}
+
+void notice(const std::wstring &text)
+{
+	g.nid.uFlags = NIF_INFO;
+	g.nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+	copyInto(g.nid.szInfoTitle, ARRAYSIZE(g.nid.szInfoTitle), L"Ujwalam posting");
+	copyInto(g.nid.szInfo, ARRAYSIZE(g.nid.szInfo), text);
+	Shell_NotifyIconW(NIM_MODIFY, &g.nid);
+}
+
+void addIcon()
+{
+	g.nid.cbSize = sizeof(g.nid);
+	g.nid.hWnd = g.wnd;
+	g.nid.uID = 1;
+	g.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+	g.nid.uCallbackMessage = WM_TRAY;
+	g.nid.hIcon = static_cast<HICON>(LoadImageW(g.inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+	if (!g.nid.hIcon)
+		g.nid.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512)); // IDI_APPLICATION
+	if (g.nid.szTip[0] == L'\0')
+		copyInto(g.nid.szTip, ARRAYSIZE(g.nid.szTip), L"Ujwalam posting: starting");
+	Shell_NotifyIconW(NIM_ADD, &g.nid);
+	g.nid.uVersion = NOTIFYICON_VERSION_4;
+	Shell_NotifyIconW(NIM_SETVERSION, &g.nid);
+}
+
+void send(const char *cmd)
+{
+	if (!g.childIn)
+		return;
+	const std::string line = std::string(cmd) + "\n";
+	DWORD w = 0;
+	WriteFile(g.childIn, line.data(), DWORD(line.size()), &w, nullptr);
+}
+
+struct ReaderArgs {
+	HANDLE out;
+	HANDLE proc;
+	HWND wnd;
+};
+
+// Reads the monitor's stdout lines ("@tray ..." only) until it ends, then reports its exit code.
+DWORD WINAPI reader(LPVOID p)
+{
+	ReaderArgs *a = static_cast<ReaderArgs *>(p);
+	std::string buf;
+	char chunk[1024];
+	DWORD got = 0;
+	while (ReadFile(a->out, chunk, sizeof(chunk), &got, nullptr) && got > 0) {
+		buf.append(chunk, got);
+		size_t nl;
+		while ((nl = buf.find('\n')) != std::string::npos) {
+			std::string line = buf.substr(0, nl);
+			buf.erase(0, nl + 1);
+			if (!line.empty() && line.back() == '\r')
+				line.pop_back();
+			if (line.rfind("@tray ", 0) == 0 && line.size() < 2048)
+				PostMessageW(a->wnd, WM_CHILD_LINE, 0, reinterpret_cast<LPARAM>(new std::string(line.substr(6))));
+		}
+		if (buf.size() > 8192)
+			buf.clear(); // a line without an end is not ours
+	}
+	WaitForSingleObject(a->proc, INFINITE);
+	DWORD code = 1;
+	GetExitCodeProcess(a->proc, &code);
+	CloseHandle(a->out);
+	PostMessageW(a->wnd, WM_CHILD_EXIT, code, 0);
+	delete a;
+	return 0;
+}
+
+bool startChild()
+{
+	SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+	HANDLE outR = nullptr, outW = nullptr, inR = nullptr, inW = nullptr;
+	if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) {
+		say("pipes could not be made (error " + std::to_string(GetLastError()) + ")");
+		return false;
+	}
+	SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+	SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+	STARTUPINFOW si{};
+	si.cb = sizeof(si);
+	si.dwFlags = STARTF_USESTDHANDLES;
+	si.hStdInput = inR;
+	si.hStdOutput = outW;
+	si.hStdError = g.log != INVALID_HANDLE_VALUE ? g.log : outW;
+	PROCESS_INFORMATION pi{};
+	std::wstring line = L"\"" + g.nodeExe + L"\" \"" + g.script + L"\"";
+	const BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS, nullptr,
+				       g.build.c_str(), &si, &pi);
+	CloseHandle(outW);
+	CloseHandle(inR);
+	if (!ok) {
+		say("Node.js could not be started (error " + std::to_string(GetLastError()) + ")");
+		CloseHandle(outR);
+		CloseHandle(inW);
+		return false;
+	}
+	CloseHandle(pi.hThread);
+	g.child = pi.hProcess;
+	g.childIn = inW;
+	say("monitor started (pid " + std::to_string(pi.dwProcessId) + ")");
+	SetTimer(g.wnd, TIMER_TRIM, TRIM_FIRST_MS, nullptr);
+	ReaderArgs *a = new ReaderArgs{outR, pi.hProcess, g.wnd};
+	HANDLE t = CreateThread(nullptr, 0, reader, a, 0, nullptr);
+	if (t)
+		CloseHandle(t);
+	return true;
+}
+
+void quit()
+{
+	if (g.quitting)
+		return;
+	g.quitting = true;
+	KillTimer(g.wnd, TIMER_RESTART);
+	KillTimer(g.wnd, TIMER_TRIM);
+	if (g.child) {
+		send("quit");
+		if (WaitForSingleObject(g.child, QUIT_WAIT_MS) != WAIT_OBJECT_0) {
+			say("the monitor did not end within 10 s; ended");
+			TerminateProcess(g.child, 1);
+		}
+	}
+	DestroyWindow(g.wnd);
+}
+
+void showMenu()
+{
+	HMENU m = CreatePopupMenu();
+	AppendMenuW(m, MF_STRING, ID_OPEN, L"Open dashboard");
+	AppendMenuW(m, MF_STRING | (g.child ? 0 : MF_GRAYED), ID_PAUSE, g.paused ? L"Resume posting" : L"Pause posting");
+	AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+	AppendMenuW(m, MF_STRING, ID_QUIT, L"Quit");
+	POINT pt;
+	GetCursorPos(&pt);
+	SetForegroundWindow(g.wnd); // the menu closes when the user clicks elsewhere
+	TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g.wnd, nullptr);
+	PostMessageW(g.wnd, WM_NULL, 0, 0);
+	DestroyMenu(m);
+}
+
+void onLine(const std::string &line)
+{
+	if (line.rfind("state paused=", 0) == 0 && line.size() >= 14) {
+		g.paused = line[13] == '1';
+		setTip(wide(line.size() > 15 ? line.substr(15) : std::string()));
+	} else if (line.rfind("notice ", 0) == 0) {
+		notice(wide(line.substr(7)));
+	} else if (line.rfind("exit ", 0) == 0) {
+		say("monitor: " + line);
+	}
+}
+
+void onExit(DWORD code)
+{
+	if (g.child) {
+		CloseHandle(g.child);
+		g.child = nullptr;
+	}
+	if (g.childIn) {
+		CloseHandle(g.childIn);
+		g.childIn = nullptr;
+	}
+	say("monitor ended (exit " + std::to_string(code) + ")");
+	if (g.quitting)
+		return;
+	if (code == 0) {
+		DestroyWindow(g.wnd);
+		return;
+	}
+	const ULONGLONG now = GetTickCount64();
+	int recent = 0;
+	for (int i = 0; i < g.restartCount; i++)
+		if (now - g.restarts[i] < RESTART_WINDOW_MS)
+			recent++;
+	if (recent >= MAX_RESTARTS) {
+		say("the monitor ended with an error 3 times in 10 minutes; not started again (Ujwalam posts while the studio is open)");
+		DestroyWindow(g.wnd);
+		return;
+	}
+	g.restarts[g.restartCount % MAX_RESTARTS] = now;
+	if (g.restartCount < MAX_RESTARTS)
+		g.restartCount++;
+	setTip(L"Ujwalam posting: restarting in 30 s after an error");
+	SetTimer(g.wnd, TIMER_RESTART, RESTART_DELAY_MS, nullptr);
+}
+
+LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+{
+	if (msg == g.taskbarCreated && g.taskbarCreated) {
+		addIcon(); // Explorer restarted
+		return 0;
+	}
+	switch (msg) {
+	case WM_TRAY:
+		switch (LOWORD(lp)) {
+		case WM_CONTEXTMENU:
+		case NIN_SELECT:
+		case NIN_KEYSELECT:
+			showMenu();
+			break;
+		default:
+			break;
+		}
+		return 0;
+	case WM_COMMAND:
+		switch (LOWORD(wp)) {
+		case ID_OPEN:
+			if (g.child)
+				send("open");
+			break;
+		case ID_PAUSE:
+			send(g.paused ? "resume" : "pause");
+			break;
+		case ID_QUIT:
+			quit();
+			break;
+		default:
+			break;
+		}
+		return 0;
+	case WM_CHILD_LINE: {
+		std::string *s = reinterpret_cast<std::string *>(lp);
+		onLine(*s);
+		delete s;
+		return 0;
+	}
+	case WM_CHILD_EXIT:
+		onExit(DWORD(wp));
+		return 0;
+	case WM_TIMER:
+		if (wp == TIMER_TRIM) {
+			// Idle pages back to Windows (they return on use): the monitor's and this program's own.
+			if (g.child) {
+				PROCESS_MEMORY_COUNTERS before{}, after{};
+				GetProcessMemoryInfo(g.child, &before, sizeof(before));
+				const BOOL ok = SetProcessWorkingSetSize(g.child, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+				const DWORD err = ok ? 0 : GetLastError();
+				GetProcessMemoryInfo(g.child, &after, sizeof(after));
+				if (!ok)
+					say("could not hand the monitor's idle memory back (error " + std::to_string(err) + ")");
+				else if (!g.trimLogged)
+					say("idle memory handed back: monitor working set " + std::to_string(before.WorkingSetSize >> 20) + " MB -> " + std::to_string(after.WorkingSetSize >> 20) + " MB");
+				g.trimLogged = g.trimLogged || ok;
+			}
+			SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+			SetTimer(w, TIMER_TRIM, TRIM_EVERY_MS, nullptr);
+		}
+		if (wp == TIMER_RESTART) {
+			KillTimer(w, TIMER_RESTART);
+			if (!g.quitting && !startChild())
+				DestroyWindow(w);
+		}
+		return 0;
+	case WM_CLOSE:
+		quit();
+		return 0;
+	case WM_ENDSESSION:
+		if (wp)
+			quit();
+		return 0;
+	case WM_DESTROY:
+		Shell_NotifyIconW(NIM_DELETE, &g.nid);
+		PostQuitMessage(0);
+		return 0;
+	default:
+		return DefWindowProcW(w, msg, wp, lp);
+	}
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+{
+	g.inst = inst;
+	HANDLE one = CreateMutexW(nullptr, TRUE, L"Local\\Ujwalam.PostingTray");
+	if (!one || GetLastError() == ERROR_ALREADY_EXISTS)
+		return 0; // one copy per Windows session
+
+	wchar_t self[MAX_PATH * 2];
+	const DWORD sn = GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
+	const std::wstring here = dirOf(std::wstring(self, sn));
+	SetCurrentDirectoryW(here.c_str()); // never a folder Setup renames (<root>\program)
+
+	const std::wstring dataRoot = ujwroot::dataRootFor(here);
+	if (!dataRoot.empty()) {
+		const std::wstring logs = dataRoot + L"\\core\\logs";
+		SHCreateDirectoryExW(nullptr, logs.c_str(), nullptr);
+		SYSTEMTIME t;
+		GetSystemTime(&t);
+		wchar_t name[96];
+		wsprintfW(name, L"\\posting-monitor-%04u-%02u-%02uT%02u-%02u-%02u-p%lu.log", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId());
+		SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE}; // inherited by node as its stderr
+		g.log = CreateFileW((logs + name).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	}
+
+	// A one-folder install root (1.0.4 on): <root>\program. Anything else (a version folder, an unzipped build): here.
+	g.build = ujwroot::isSingleRoot(here) ? here + L"\\" + ujwroot::kProgramDir : here;
+	g.script = g.build + L"\\services\\posting\\monitor.mjs";
+	g.nodeExe = g.build + L"\\runtime\\node\\node.exe";
+	if (!isFile(g.script) || !isFile(g.nodeExe)) {
+		say(utf8(g.script) + " or the build's Node.js is missing: run the Ujwalam setup again to repair it");
+		return 3;
+	}
+
+	WNDCLASSW wc{};
+	wc.lpfnWndProc = proc;
+	wc.hInstance = inst;
+	wc.lpszClassName = L"UjwalamPostingTray";
+	RegisterClassW(&wc);
+	// A hidden top-level window (not message-only), so a polite taskkill reaches it with WM_CLOSE.
+	g.wnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Ujwalam posting", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+	if (!g.wnd)
+		return 4;
+	g.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+	addIcon();
+	if (!startChild()) {
+		Shell_NotifyIconW(NIM_DELETE, &g.nid);
+		return 9;
+	}
+	MSG m;
+	while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+		TranslateMessage(&m);
+		DispatchMessageW(&m);
+	}
+	say("ended");
+	if (g.log != INVALID_HANDLE_VALUE)
+		CloseHandle(g.log);
+	ReleaseMutex(one);
+	CloseHandle(one);
+	return 0;
+}

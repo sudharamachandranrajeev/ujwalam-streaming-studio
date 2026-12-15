@@ -38,6 +38,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx', 'beatdrop-rife-slowmo', 'beatdrop
   'mission', 'mission-briefing', 'mission-briefing-first-kill', 'mission-debrief', 'mission-clock', 'mission-record',
   'mission-helmet', 'mission-compass', 'mission-feed-frame', 'mission-kill-fx', 'mission-death-fx', 'mission-chat', 'mission-keep-callsigns',
   'mission-sitrep', 'mission-sitrep-voice', // D500 SITREP lines and voice
+  // D540 M1: Keep posting when Ujwalam is closed (Settings > Posting & growth, the posting monitor)
+  'posting-monitor',
   'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue',
   // D493 + D504 live game effects (Settings > Game effects)
   'live-fx', 'live-fx-takeover', 'live-fx-replay', 'live-fx-voice-word', 'live-fx-hype', 'live-fx-fountain', 'live-fx-arcs',

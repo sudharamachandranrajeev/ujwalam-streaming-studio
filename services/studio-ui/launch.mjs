@@ -104,6 +104,7 @@ import { STORAGE_FLAG, createStorage } from './storage.mjs';
 const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer (user 2026-12-04: clear soon after posting)
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
+import { createPostingSwitch, passGuard as postingPassGuard } from '../posting/posting-switch.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
 import { clipsFolder, folderProblem, readSettings, replaysFolder, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
@@ -1972,11 +1973,14 @@ export async function main(argv = process.argv.slice(2)) {
       // User 2026-12-04: copies go as soon as their posts are out, and uploads happen between clip jobs, so the tidy
       // also runs hourly (off air only: autoTidy checks live and recording itself; a clip job keeps run folders).
       setInterval(() => { storageTidy.autoTidy('timer').catch(() => {}); }, STORAGE_TIDY_EVERY_MS).unref();
-      recordClips =createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
+      recordClips =createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), // D540 M1: the switch defers to the posting monitor while it runs (status forwarded, clip jobs handed over) and
+        // posts itself otherwise; every pass of either runs inside the pass lock (no two passes at a hand-over).
+        postChain: createPostingSwitch({ dataDir, log: (l) => console.log(`[studio] ${l}`), chain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
+        passGuard: postingPassGuard(dataDir),
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
         // and without it every package kept {handles.x}/{links.x} unfilled, so auto-post approved nothing.
-        profileFile: typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json') }),
+        profileFile: typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json') }) }),
         liveClipper: () => ({ ...lcView, flagOn: liveClipsFlag() }),
         // LL4 (D342): the after-stream game pack check, last in the clip queue, only with its flag on.
         trainFlag: () => flagIsOn('learning-train'),

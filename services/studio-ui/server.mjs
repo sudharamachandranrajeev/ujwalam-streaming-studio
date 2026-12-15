@@ -36,6 +36,7 @@ import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } fro
 import { createYoutubeAuth } from '../posting/oauth.mjs';
 import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
 import { postingStatus } from '../posting/posting-status.mjs';
+import { MONITOR_FLAG, applyKeepPosting } from '../posting/monitor-autostart.mjs';
 import { IG_FLAG } from '../posting/instagram.mjs';
 import { MAIN as MAIN_CHANNEL } from '../posting/accounts.mjs';
 import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, createRulesSource, describeMode, liveBlock, planAuto, rankerMinScore } from '../posting/auto-post.mjs';
@@ -2257,6 +2258,14 @@ export function createStudioServer(opts) {
     // Preview mouse editing switches at once (off is instant safety); previewSync re-checks on every poll anyway.
     if (id === PREVIEW_EDIT_FLAG && host.describe().kind === 'host') host.call('preview.setEditing', { enabled: on && !live }).catch(() => {});
     if (id === ELEMENTS_FLAG && !on && elementsRoutes) elementsRoutes.clearPreviewMode().catch(() => {});
+    // D540 M1 "Keep posting when Ujwalam is closed": the sign-in start and the monitor follow the toggle (installed
+    // copies only; opts.keepPosting is the test seam). The toggle is saved either way.
+    if (id === MONITOR_FLAG && typeof opts.dataDir === 'string') {
+      try {
+        const r = (opts.keepPosting ?? applyKeepPosting)({ on, dataDir: opts.dataDir });
+        log(`posting monitor ${on ? 'on' : 'off'}: ${r.applied ? (on ? `sign-in start ${r.registered ? 'added' : 'NOT added'}, started ${r.started ? 'now' : 'at the next sign-in'}` : `sign-in start ${r.removed ? 'removed' : 'not ours or absent'}, asked to quit`) : r.why}`);
+      } catch { /* the toggle is saved; the monitor checks it on its heartbeat */ }
+    }
     broadcast('flags', { flags: out });
     return out;
   }
@@ -2507,7 +2516,8 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       let rules = null; try { rules = rulesSrc.get(); } catch { rules = null; }
       try {
-        const s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG), startedAt: opts.startedAt ?? serverStartedAt });
+        const s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG), startedAt: opts.startedAt ?? serverStartedAt,
+          monitorOn: !flags || flags.isOn(MONITOR_FLAG), ...(opts.monitorView ? { monitorView: opts.monitorView } : {}) });
         return json(res, 200, { ...s, autoPostOn: !!flags && flags.isOn(AUTO_FLAG) });
       } catch { return json(res, 500, { error: 'status-unavailable' }); }
     }

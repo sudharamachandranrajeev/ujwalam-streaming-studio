@@ -11,7 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXE as STUDIO_EXE, START_EXE } from '../app/studio/tools/build.mjs';
+import { EXE as STUDIO_EXE, POSTING_EXE, START_EXE } from '../app/studio/tools/build.mjs';
 import { changelogExcerpt, keepZipFor, releaseInfo, studioQmlFiles } from '../tools/package/build-alpha.mjs';
 import { KILL_SOUNDS, KILL_SOUND_META, OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
 import { peInfo } from '../tools/package/pe.mjs';
@@ -639,12 +639,12 @@ test('app icon: .ico has all sizes as PNG entries, matches the generator, and sh
   assert.equal((ps.match(/\.IconLocation = \$iconLoc/g) ?? []).length, 3, 'the two start shortcuts and the setup shortcut (2026-11-18) set IconLocation');
   assert.match(readFileSync(path.join(REPO, 'tools', 'package', 'build-alpha.mjs'), 'utf8'), /put\('ujwalam\.ico'/);
   const cm = readFileSync(path.join(REPO, 'app', 'studio', 'CMakeLists.txt'), 'utf8');
-  assert.equal((cm.match(/res\/ujwalam\.rc/g) ?? []).length, 2, 'both exes get the .rc');
+  assert.equal((cm.match(/res\/ujwalam\.rc/g) ?? []).length, 3, 'the studio, start and posting tray (D540 M1) exes get the .rc');
 });
 
-test('app icon: the built studio and start exes carry an icon resource', (t) => {
-  const exes = [STUDIO_EXE, START_EXE].filter((f) => existsSync(f));
-  if (exes.length < 2) { t.skip('build the studio first (npm run build:studio)'); return; }
+test('app icon: the built studio, start and posting tray exes carry an icon resource', (t) => {
+  const exes = [STUDIO_EXE, START_EXE, POSTING_EXE].filter((f) => existsSync(f));
+  if (exes.length < 3) { t.skip('build the studio first (npm run build:studio)'); return; }
   for (const f of exes) {
     const ids = peResourceTypes(f);
     assert.ok(ids.includes(14) && ids.includes(3), `${path.basename(f)} has RT_GROUP_ICON and RT_ICON (types: ${ids})`);

@@ -867,6 +867,13 @@ Column {
         }
         // kept in place even when empty, so nothing below moves when it appears
         Quiet { objectName: "pstClosed"; text: ap.pst ? ap.pst.closedText : "" }
+        // D540 M1: the posting monitor (posts while the studio is closed) and its own toggle; kept in place when empty
+        StatusLine { objectName: "pstMonitor"; text: ap.pst && ap.pst.monitorText ? ap.pst.monitorText : ""; bad: !!ap.pst && !!ap.pst.monitor && ap.pst.monitor.paused === true }
+        FeatureSwitch {
+            box: ap.box; fid: "posting-monitor"
+            text: "Keep posting when Ujwalam is closed"
+            hint: "A small posting program starts when you sign in to Windows and posts on schedule while the studio is closed. Its icon in the taskbar tray has Open dashboard, Pause posting and Quit. Nothing is posted while you stream."
+        }
         ActionRow {
             name: "pstScheduleNow"
             st: ap.act("schedule")
@@ -1693,7 +1700,7 @@ Column {
                 status: igStatus, queue: igQueueText, redirectUri: ig.redirectUri || "", msg: igMsg, appIdTyped: igAppId, secretTyped: igSecret.length > 0 },
             socials: socBlock.probe(),
             status: { info: pstInfo, busy: pstBusy, msg: act(pstLast).msg, failed: act(pstLast).failed, last: pstLast, acts: JSON.parse(JSON.stringify(pstAct)), watch: pstWatch,
-                youtube: pst ? JSON.parse(JSON.stringify(pst.youtube)) : null, instagram: pst ? JSON.parse(JSON.stringify(pst.instagram)) : null, closed: pst ? pst.closedText : "",
+                youtube: pst ? JSON.parse(JSON.stringify(pst.youtube)) : null, instagram: pst ? JSON.parse(JSON.stringify(pst.instagram)) : null, closed: pst ? pst.closedText : "", monitor: pst && pst.monitorText ? pst.monitorText : "",
                 ytSource: ytSource, ytWinners: ytWinners, ytSourcePick: ytSourcePick, ytWinnersPick: ytWinnersPick, ytSourceDirty: ytSourceDirty },
             channels: { loaded: chLoaded, adding: chans.adding === true, error: chans.lastError || "", msg: chMsg, pool: chans.pool, full: chFull, labelTyped: chLabel,
                 list: chans.channels.map(c => ({ id: c.id, label: c.label, main: c.main, enabled: c.enabled, signedIn: c.signedIn, postsPerDay: c.postsPerDay, todayCap: c.todayCap, row: chRow(c) })) } };

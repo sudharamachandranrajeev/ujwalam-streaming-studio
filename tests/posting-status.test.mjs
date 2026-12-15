@@ -305,13 +305,13 @@ describe('D540 routes', () => {
   const KEY = 'k'.repeat(48);
   const servers = [];
   after(async () => { for (const s of servers) await s.close(); });
-  async function boot({ sinks = [], flagIds = ['posting', 'auto-post'] } = {}) {
+  async function boot({ sinks = [], flagIds = ['posting', 'auto-post'], extra = {} } = {}) {
     const dataDir = mk();
     const flags = createFlags({ dataDir });
     for (const id of flagIds) flags.set(id, true);
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost(), launchKey: KEY, dataDir, flags, feedbackDir: mk(), now: () => NOW,
-      youtube: { auth: { status: async () => ({ signedIn: false, hasClient: true }) }, outputsStatus: async () => ({ sinks }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
+      youtube: { auth: { status: async () => ({ signedIn: false, hasClient: true }) }, outputsStatus: async () => ({ sinks }), fetchImpl: async () => { throw new Error('no network in tests'); } }, ...extra });
     servers.push(srv);
     const { port } = await srv.listen();
     const cookie = (await raw(port, { url: `/login?k=${KEY}` })).headers['set-cookie'][0].split(';')[0];
@@ -320,6 +320,18 @@ describe('D540 routes', () => {
     const post = (u, b) => raw(port, { method: 'POST', url: u, body: JSON.stringify(b), headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
     return { dataDir, get, post };
   }
+
+  test('D540 M1: the Keep posting when Ujwalam is closed switch applies the sign-in start (fake), and the card shows the monitor', async () => {
+    const calls = [];
+    const c = await boot({ extra: { keepPosting: (a) => { calls.push([a.on, typeof a.dataDir]); return { applied: false, why: 'not-installed' }; },
+      monitorView: () => ({ running: true, paused: true, since: NOW - HOUR }) } });
+    const r = await c.post('/ui/api/flags/set', { id: 'posting-monitor', on: false });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(calls, [[false, 'string']]);
+    const s = (await c.get('/ui/api/posts/posting-status')).json();
+    assert.deepEqual(s.monitor, { on: false, running: true, paused: true });
+    assert.match(s.monitorText, /^Posting monitor: paused\./);
+  });
 
   test('GET posting-status answers both platforms from the files', async () => {
     const c = await boot();

@@ -52,7 +52,6 @@
 // D409 (second Codex review, 2026-11-21): this chain is the only sender. Every upload goes through sendGated (budget
 // gate + quotaExceeded record) inside one schedule-lock hold per pass; every new session is preceded by a complete
 // channel read in that hold and the 60-min check. The studio's Upload button and `cli.mjs youtube upload` only queue.
-import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
@@ -90,6 +89,7 @@ import { collectInstagram } from '../analytics/instagram.mjs';
 import { GROWTH_FLAG, collect as collectGrowth } from '../analytics/index.mjs';
 import { MAIN, accountOf, dayCap, dealPool, doneToday, nextUtcMidnight, pausedNow, readAccounts, readChannelState, refreshTargetFor, utcDay, waitingOf, writeChannelState } from './accounts.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
+import { osProcStart } from './monitor-owner.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const QUEUE_NAME = 'upload-queue.json';
@@ -213,6 +213,11 @@ export function retryFailedUploads(dataDir, nowMs = Date.now(), { rules = null }
  * fn gets { held(), signal }: held() is false once the file is no longer this hold's, so the holder stops before it sends.
  */
 export const LOCK_NAME = 'schedule.lock';
+/** D540 M1: the whole-pass lock (createPostChain opts.passGuard; posting-switch.mjs, monitor.mjs). The same machinery
+ *  as schedule.lock (withScheduleLock lockName), held around each chain pass, so the studio and the posting monitor never
+ *  run a pass (Instagram included, which runs outside schedule.lock) at the same time, also at a hand-over. */
+export const PASS_LOCK_NAME = 'pass.lock';
+const LOCK_NAMES = [LOCK_NAME, PASS_LOCK_NAME];
 const pidAlive = (pid) => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
 /** Third Codex review (D409): the whole hold is capped (a pass never blocks posting for longer); past it the hold is
  *  given up (held() false, hold.signal aborted, the file released) and withScheduleLock rejects with
@@ -227,16 +232,7 @@ const claimFileOf = (f, token) => `${f}.${String(token).replace(/[^A-Za-z0-9-]/g
 /** This process's start time (ms), written into the lock and the claim. */
 const MY_START = Math.round(performance.timeOrigin);
 const START_SLACK_MS = 5000; // the OS start time and Node's timeOrigin differ by the Node start-up, far below this
-/** Another process's start time (ms) or null (unknown). Windows: one hidden PowerShell call (D191); elsewhere null. */
-function osProcStart(pid) {
-  if (process.platform !== 'win32') return null;
-  try {
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`],
-      { windowsHide: true, encoding: 'utf8', timeout: 10000 });
-    const t = Date.parse(String(r.stdout ?? '').trim());
-    return r.status === 0 && Number.isFinite(t) ? t : null;
-  } catch { return null; }
-}
+// osProcStart (another process's start time, ms or null): monitor-owner.mjs, shared with the posting monitor (D540 M1).
 /**
  * 'dead' | 'alive' | 'unknown' for a recorded owner { pid, start? }. Dead = the pid is gone, or the pid now belongs to a
  * process that started at another time (pid reused). A live pid with no recorded start (an older claim that holds only
@@ -269,7 +265,14 @@ const claimsOf = (f) => { try { const base = path.basename(f); return readdirSyn
 export const TORN_DEAD_MS = 60 * 1000;
 const tornState = (file, nowMs = Date.now()) => { try { return nowMs - statSync(file).mtimeMs > TORN_DEAD_MS ? 'dead' : 'alive'; } catch { return 'alive'; } };
 export function stuckLock(dataDir, { procStart = osProcStart } = {}) {
-  const f = path.resolve(dataDir, 'posting', LOCK_NAME);
+  // D540 M1: schedule.lock first, then the pass lock (the same rules; one click clears the one shown).
+  for (const name of LOCK_NAMES) {
+    const s = stuckLockAt(path.resolve(dataDir, 'posting', name), procStart);
+    if (s) return s;
+  }
+  return null;
+}
+function stuckLockAt(f, procStart) {
   const lockRaw = readRaw(f); const lock = lockRaw === null ? null : parseOr(lockRaw);
   const lockOk = lock && typeof lock === 'object' && typeof lock.token === 'string' && Number.isInteger(lock.pid);
   // Seventh Codex review: general rule, no token matching. Stuck = EVERY claim's claimant dead, and the lock absent or
@@ -323,7 +326,9 @@ export function removeStaleLockTemps(dataDir, nowMs = Date.now()) {
  * -> { cleared: true } | { cleared: false, code }.
  */
 export async function clearStuckLock(dataDir, id, opts = {}) {
-  const f = path.resolve(dataDir, 'posting', LOCK_NAME);
+  // The mutex of the lock file the id names (schedule.lock or the pass lock, D540 M1); re-checked inside.
+  const named = stuckLock(dataDir, opts);
+  const f = named?.id === id ? named.lockFile : path.resolve(dataDir, 'posting', LOCK_NAME);
   let endMutex;
   try { endMutex = await takeMutex(f, opts.waitMs ?? 5000); } catch { return { cleared: false, code: 'busy' }; }
   try {
@@ -377,8 +382,9 @@ function createLock(f, body) {
   } finally { try { rmSync(claim, { force: true }); } catch { /* a leftover claim names a lock that no longer exists */ } }
 }
 
-export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS } = {}) {
-  const f = path.resolve(dataDir, 'posting', LOCK_NAME);
+export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, lockName = LOCK_NAME } = {}) {
+  if (!LOCK_NAMES.includes(lockName)) throw new Error(`unknown posting lock ${lockName}`);
+  const f = path.resolve(dataDir, 'posting', lockName);
   mkdirSync(path.dirname(f), { recursive: true });
   // 1. In-process mutex.
   const endMutex = await takeMutex(f, waitMs);
@@ -1568,7 +1574,9 @@ export function createPostChain(opts) {
   async function guarded(fn) {
     if (busy) return { skipped: 'busy' };
     busy = true;
-    try { return await fn(); } catch (e) { log(`posting: chain error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); return { skipped: 'error' }; } finally { busy = false; }
+    // D540 M1: opts.passGuard(fn) runs the pass inside the cross-process pass lock (posting-switch.mjs passGuard), or
+    // answers { skipped: 'other-sender' } without running it when the other posting process is in a pass.
+    try { return await (opts.passGuard ? opts.passGuard(fn) : fn()); } catch (e) { log(`posting: chain error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); return { skipped: 'error' }; } finally { busy = false; }
   }
 
   return {
@@ -1612,6 +1620,8 @@ export function createPostChain(opts) {
       if (runNow) { lastScan = -Infinity; log(`posting: auto-post pass started by ${runNow.fill ? 'Schedule now' : 'Run auto-post now'}`); }
       if (!runNow && nowMs() - lastTick < (opts.tickEveryMs ?? TICK_EVERY_MS)) return Promise.resolve({ skipped: 'throttled' });
       lastTick = nowMs();
+      // D540 M1: a request taken on a tick whose pass the pass lock refused is kept for the next tick.
+      const keep = (r) => { if (runNow && r?.skipped === 'other-sender') requestRunNow(dataDir, nowMs(), { fill: runNow.fill }); return r; };
       if (runNow?.fill) {
         // D540 Schedule now: clips waiting on a read, a sign-in or a busy lock are due now; the pass gives them free times
         // (every rule still applies: the gap, the quota, the day's caps, the live check)
@@ -1619,9 +1629,9 @@ export function createPostChain(opts) {
           const n = fillWaiting(queue, nowMs());
           if (n) log(`posting: Schedule now: ${n} waiting clip(s) get their free times in this pass`);
           return step();
-        });
+        }).then(keep);
       }
-      return guarded(step);
+      return guarded(step).then(keep);
     },
   };
 }

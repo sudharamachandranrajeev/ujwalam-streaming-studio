@@ -6028,3 +6028,39 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   YouTube on an injected clock: read waits end, two uploads 60 minutes apart, the day cap holds, a second fill sends
   nothing; a quota wait is not ended by a fill); `tests/studio-qml-posting.test.mjs` (card lines, per-button results,
   the cooldown on its own row); updated reason codes in `tests/posting-auto-d375.test.mjs`.
+- **M1 posting monitor (user 2026-12-15: posting keeps running when the studio is closed; one poster only):**
+  - **What:** a small posting monitor, part of Ujwalam, that starts at Windows sign-in. "Keep posting when Ujwalam is
+    closed" (`posting-monitor`, Settings > Posting & growth) is ON by default. It runs the same posting chain as the
+    studio (`createPostChain`, unchanged) on its own 5 s timer: `services/posting/monitor.mjs` under the installed
+    Node.js runtime. Its tray program `ujwalam-posting.exe` (`app/studio/src/posting_tray.cpp`, Win32, static C++
+    runtime) starts it with no console window. The tray menu has "Open dashboard" (M1: opens the studio), "Pause
+    posting" / "Resume posting" and "Quit". The tooltip says on, paused, or waiting while a stream is live.
+  - **One poster:** the monitor writes `posting/monitor.json` with pid, process start time, token and a heartbeat every
+    30 s (`monitor-owner.mjs`). The record is alive only with a live pid, a matching start time (a reused pid is never
+    trusted) and a beat younger than 90 s. While it is alive, the studio's chain does not run (`posting-switch.mjs`).
+    The studio forwards its host outputs status (`studio-outputs.json`, at most every 2 s) and hands over finished clip
+    jobs (`monitor-inbox/`). Stop all pauses the monitor. A crashed or hung monitor goes stale and the studio posts
+    again; a second monitor is refused. Both processes run each pass inside `posting/pass.lock`, so a hand-over never
+    overlaps two passes (Instagram included). A Schedule now / Run auto-post now ask taken on a refused pass is kept.
+  - **Live hold:** the monitor posts only with a fresh forward (no live sink) or with no studio host running. A running
+    host with no fresh forward, or an unreadable `host.json`, reads as unreadable and the chain holds (fail closed).
+  - **Buttons:** Schedule now, Retry failed and Check the channel again already work through files and queue rows, so
+    they reach whichever process runs the chain. The status card shows a "Posting monitor:" line, and the closed line
+    is dropped when the monitor ran through the close.
+  - **Start at sign-in:** this user's Run value "Ujwalam posting" = `"<root>\ujwalam-posting.exe"`. It is written by
+    Setup on a fresh install, and on an update that found it; an update of a copy whose user turned the setting off
+    leaves it off. The toggle writes or removes it (`monitor-autostart.mjs`; a checkout is never registered) and asks a
+    running monitor to quit. The uninstall closes the monitor and removes the value when it starts this copy. Setup
+    closes the monitor without asking before it installs (a polite close: the tray asks the monitor to stop) and
+    starts it again after a good install.
+  - **Memory (measured, `docs/evidence/2026-12-15-d540-posting-monitor-m1.md`):** budget under 80 MB working set
+    for both. Idle Node.js with the monitor loaded holds about 71 MB of working set (23 MB private); the Win32 tray
+    adds 16 MB (2.4 MB private). The PowerShell NotifyIcon tray alone was 88 MB (69 MB private), so it was not used.
+    Node flags (`--max-semi-space-size=1`, `--v8-pool-size=1`, `--lite-mode`, `--jitless`) saved at most 1.5 MB and are
+    not used. Without help the pair is about 87 MB, so the tray hands idle pages back to Windows 60 s after the start
+    and every 10 minutes after (`SetProcessWorkingSetSize -1, -1`): measured 41-49 MB for both over 10 minutes in the
+    installed layout (about 72 MB in the first minute), private bytes about 33 MB.
+  - **M2 later:** the dashboard adds its 127.0.0.1 server (with a token) to the same process. M1 opens no network
+    listener.
+  - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
+    `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.
