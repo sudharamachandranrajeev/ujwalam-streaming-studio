@@ -26,6 +26,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { systemTool } from '../event-core/config.mjs';
 
 /** The provider table. restricted: true = every tool of the CLI is off (no file read, shell, write or web fetch; from its --help); false = not proven. */
 export const PROVIDERS = Object.freeze([
@@ -103,13 +104,76 @@ export function killTree(child, { spawnImpl = spawn } = {}) {
   tk.on('exit', plain);
 }
 
+// Windows: every running process as "pid ppid creation-time". -ErrorAction Stop: a failed or cancelled CIM query exits
+// non-zero and reads as "list unknown" (null), never as "nothing running".
+const PS_LIST = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().ToString('o') } }";
+
+/** Windows: [{ pid, ppid, created (ms) }] of every running process, or null when the list could not be read. Async. */
+export function listWinProcesses({ spawnImpl = spawn, timeoutMs = 30000 } = {}) {
+  return new Promise((resolve) => {
+    let ps;
+    try {
+      ps = spawnImpl(systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', PS_LIST], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch { resolve(null); return; }
+    let out = ''; let settled = false;
+    const done = (v) => { if (!settled) { settled = true; clearTimeout(t); resolve(v); } };
+    const t = setTimeout(() => { try { ps.kill(); } catch { /* gone */ } done(null); }, timeoutMs);
+    ps.stdout?.on('data', (d) => { out += d; });
+    ps.on('error', () => done(null));
+    ps.on('close', (code) => {
+      if (code !== 0) { done(null); return; }
+      const list = [];
+      for (const line of out.split(/\r?\n/)) {
+        const m = /^(\d+) (\d+) (\S+)$/.exec(line.trim());
+        if (m) list.push({ pid: Number(m[1]), ppid: Number(m[2]), created: Date.parse(m[3]) });
+      }
+      done(list.length ? list : null);
+    });
+  });
+}
+
+/** Async taskkill /T /F of one pid; resolves when taskkill has ended (any result: the next list shows what is left). */
+function taskkillAsync(pid, { spawnImpl = spawn } = {}) {
+  return new Promise((resolve) => {
+    let tk;
+    try { tk = spawnImpl(systemTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { resolve(); return; }
+    tk.on('error', () => resolve());
+    tk.on('close', () => resolve());
+  });
+}
+
+/**
+ * After the tool was stopped and has exited: end every process it started that taskkill /T did not reach. taskkill /T
+ * walks the tree once and then kills; a tool that starts a child between that walk and its own end leaves the late child
+ * running with no parent (D530 review 2026-12-15). Windows keeps the dead parent's pid as the orphan's ParentProcessId,
+ * so the list is read again and every process whose parent is the tool (or one ended here) is killed with its tree,
+ * until a list shows none left. Only processes created after the tool was started count (sinceMs), so a process that
+ * got a reused pid is never touched. Returns true when a list shows none left, false when the list could not be read
+ * or processes were still there after `rounds` lists.
+ * opts: { list: () => Promise<[{ pid, ppid, created }]|null>, kill: (pid) => Promise, rounds }
+ */
+export async function sweepLateChildren(rootPid, sinceMs, { list = listWinProcesses, kill = taskkillAsync, rounds = 5 } = {}) {
+  const ended = new Set();
+  for (let i = 0; i < rounds; i++) {
+    const procs = await list();
+    if (!procs) return false;
+    const left = procs.filter((p) => p.pid !== rootPid && p.created >= sinceMs && (p.ppid === rootPid || ended.has(p.ppid) || ended.has(p.pid)));
+    if (!left.length) return true;
+    for (const p of left) { ended.add(p.pid); await kill(p.pid); }
+  }
+  return false;
+}
+
 /**
  * Run one CLI. -> { ok, code, out, err, reason: null|'timeout'|'cancelled'|'too-big'|'spawn'|'exit' }.
- * opts: { exe, args, stdin, cwd, env, timeoutMs, maxBytes, signal, spawnImpl, lowPriority }
+ * opts: { exe, args, stdin, cwd, env, timeoutMs, maxBytes, signal, spawnImpl, lowPriority, killImpl, sweepImpl }
+ * When runCli stopped the tool (timeout, cancel, too-big) on Windows, it resolves only after sweepLateChildren has ended
+ * any child the tool started too late for the tree kill to see.
  */
-export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, signal = null, spawnImpl = spawn, lowPriority = true }) {
+export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, signal = null, spawnImpl = spawn, lowPriority = true, killImpl = killTree, sweepImpl = sweepLateChildren }) {
   return new Promise((resolve) => {
     let child;
+    const startedAt = Date.now(); // before the spawn: every process the tool starts is created after this
     try {
       child = spawnImpl(exe, args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { resolve({ ok: false, code: null, out: '', err: String(e.message), reason: 'spawn' }); return; }
@@ -121,7 +185,8 @@ export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeout
       const text = out.toString('utf8');
       resolve({ ok: reason === null && code === 0, code, out: text, err: err.slice(-4000), reason: reason ?? (code === 0 ? null : 'exit') });
     };
-    const stop = (why) => { if (reason === null) reason = why; killTree(child); };
+    let stopped = false;
+    const stop = (why) => { if (reason === null) reason = why; stopped = true; killImpl(child); };
     const onAbort = () => stop('cancelled');
     const timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
@@ -132,7 +197,15 @@ export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeout
     });
     child.stderr?.on('data', (d) => { err = (err + d.toString('utf8')).slice(-8000); });
     child.on('error', (e) => { if (reason === null) reason = 'spawn'; err += String(e.message); finish(null); });
-    child.on('close', (code) => finish(code));
+    child.on('close', (code) => {
+      // Stopped by us: the tree kill may have missed a child started during it; end those before reporting.
+      if (stopped && process.platform === 'win32' && child.pid) {
+        clearTimeout(timer);
+        Promise.resolve().then(() => sweepImpl(child.pid, startedAt)).catch(() => false).then(() => finish(code));
+        return;
+      }
+      finish(code);
+    });
     if (child.stdin) {
       child.stdin.on('error', () => { /* the tool closed its input early */ });
       child.stdin.end(stdin ?? '');

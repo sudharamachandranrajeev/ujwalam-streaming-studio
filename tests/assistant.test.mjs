@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { PROVIDERS, childEnv, defaultProvider, detectProviders, findOnPath, providerArgs, runCli } from '../services/assistant/providers.mjs';
+import { PROVIDERS, childEnv, defaultProvider, detectProviders, findOnPath, providerArgs, runCli, sweepLateChildren } from '../services/assistant/providers.mjs';
 import { buildPrompt, makeScrubber, scrubObject, scrubberFor } from '../services/assistant/context.mjs';
 import { APPLY_ROUTES, parseAnswer, suggestionProblems } from '../services/assistant/suggest.mjs';
 import { createAssistant } from '../services/assistant/assistant.mjs';
@@ -20,6 +20,10 @@ after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-assist-')); dirs.push(d); return d; };
 const USER_NAME = path.basename(os.homedir()); // this PC's own home folder, so no user path is written here
 const HOME_LOG = path.join(os.homedir(), 'x.log');
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const gcPidIn = (f) => { try { const n = Number(readFileSync(f, 'utf8')); return Number.isInteger(n) && n > 0 ? n : 0; } catch { return 0; } };
+// Waits for a signal (a file, a pid written to a file); the test timeout is the only bound.
+const waitFor = async (f) => { let v = f(); while (!v) { await new Promise((res) => setTimeout(res, 20)); v = f(); } return v; };
 const fence = (o) => '```ujwalam-suggestion\n' + JSON.stringify(o) + '\n```';
 function fakeRes() {
   const r = { code: 0, body: null, writeHead(c) { r.code = c; }, end(s) { r.body = JSON.parse(s); } };
@@ -85,17 +89,13 @@ describe('providers', () => {
     writeFileSync(parent, `import { spawn } from 'node:child_process'; import { writeFileSync } from 'node:fs';
 const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
 writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 1000);`);
-    // The stop comes once the grandchild exists (its pid is in the file). A fixed time limit raced the below-normal parent
-    // under full CI load: it spawned the grandchild only as taskkill /T walked the tree, so the late grandchild was missed
-    // (800 ms seen 2026-12-12, then 3 s failed too). The time limit and cancel share stop() -> killTree; the time limit
-    // itself is proven by the test above.
+    // The stop comes once the grandchild exists (its pid is in the file). A grandchild started while the tree kill runs
+    // is the next test.
     const ac = new AbortController();
-    const gcPid = () => { try { const n = Number(readFileSync(pidFile, 'utf8')); return Number.isInteger(n) && n > 0 ? n : 0; } catch { return 0; } };
-    const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     let gc = 0; let aliveAfterAbort = null;
     const watch = setInterval(() => {
       if (gc) return;
-      gc = gcPid();
+      gc = gcPidIn(pidFile);
       if (!gc) return;
       ac.abort();
       // The server is not blocked (D530: order, not a tick ratio): abort() returned while the tree still runs, so the
@@ -106,10 +106,62 @@ writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 
     clearInterval(watch);
     assert.equal(r.reason, 'cancelled');
     assert.equal(aliveAfterAbort, true, 'abort() returned before the tree was killed: the kill runs async');
-    // The grandchild ends when taskkill reaches it; wait for that (the test timeout is the only bound).
-    let alive = true;
-    while (alive) { alive = isAlive(gc); if (alive) await new Promise((res) => setTimeout(res, 100)); }
-    assert.equal(alive, false, 'the grandchild was killed with the tree');
+    // runCli resolves only after a process list shows no child of the tool left (sweepLateChildren).
+    assert.equal(isAlive(gc), false, 'the grandchild was killed with the tree before runCli resolved');
+  });
+  test('runCli: a grandchild started while the tree kill runs is ended too', { skip: process.platform !== 'win32' && 'process list is Windows only' }, async (t) => {
+    let gc = 0;
+    t.after(() => { if (gc && isAlive(gc)) try { process.kill(gc); } catch { /* gone */ } }); // a failure leaves no orphan
+    // D530 review 2026-12-15: taskkill /T walks the tree once, then kills. A tool that starts a child between that walk
+    // and its own end left the late child running with no parent. Made deterministic: the parent starts its child only
+    // once the go file exists; the stop is issued before that, and the kill below stands in for a tree walk that saw the
+    // parent alone (go file written, grandchild started, then only the parent killed). The real process list and real
+    // taskkill in the product must then end the grandchild before runCli resolves. The grandchild is started detached:
+    // a Node parent puts its plain children in a kill-on-close job, which ends them with it and would hide the race; a
+    // real tool (a Rust or Go exe) has no such job.
+    const d = tmp();
+    const go = path.join(d, 'go'); const pidFile = path.join(d, 'gc.pid'); const ready = path.join(d, 'ready');
+    const parent = path.join(d, 'parent.mjs');
+    writeFileSync(parent, `import { spawn } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(ready)}, '1');
+const t = setInterval(() => { if (!existsSync(${JSON.stringify(go)})) return; clearInterval(t);
+  const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore', detached: true });
+  writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); }, 20);
+setInterval(() => {}, 1000);`);
+    const order = [];
+    const killImpl = (child) => {
+      order.push('stop');
+      (async () => {
+        writeFileSync(go, '1'); // the parent starts its child only now, after the stop
+        gc = await waitFor(() => gcPidIn(pidFile));
+        order.push('grandchild started');
+        process.kill(child.pid); // the walk saw the parent alone: only it is ended
+      })();
+    };
+    const ac = new AbortController();
+    const run = runCli({ exe: process.execPath, args: [parent], cwd: d, timeoutMs: 120000, signal: ac.signal, killImpl });
+    await waitFor(() => existsSync(ready));
+    ac.abort();
+    const r = await run;
+    assert.equal(r.reason, 'cancelled');
+    assert.deepEqual(order, ['stop', 'grandchild started']);
+    assert.ok(gc > 0);
+    assert.equal(isAlive(gc), false, 'the late grandchild was ended before runCli resolved');
+  });
+  test('sweepLateChildren: ends late children and their children, skips older processes and the reused pid; no list = false', async () => {
+    const lists = [
+      [{ pid: 10, ppid: 5, created: 200 }, { pid: 11, ppid: 5, created: 50 }, { pid: 5, ppid: 1, created: 300 }, { pid: 99, ppid: 1, created: 300 }],
+      [{ pid: 10, ppid: 5, created: 200 }, { pid: 12, ppid: 10, created: 250 }],
+      [{ pid: 11, ppid: 5, created: 50 }],
+    ];
+    const killed = [];
+    const ok = await sweepLateChildren(5, 100, { list: async () => lists.shift(), kill: async (pid) => { killed.push(pid); } });
+    assert.equal(ok, true);
+    // 10: late child; 11: older than the tool (a reused parent pid), never touched; 5: the tool's own pid, now reused,
+    // never touched; 99: not ours; 12: started by 10 before it ended; 10 again: still listed, so killed again.
+    assert.deepEqual(killed, [10, 10, 12]);
+    assert.equal(await sweepLateChildren(5, 100, { list: async () => null, kill: async () => {} }), false, 'an unread list is not "none left"');
+    assert.equal(await sweepLateChildren(5, 100, { list: async () => [{ pid: 7, ppid: 5, created: 200 }], kill: async () => {}, rounds: 2 }), false);
   });
 });
 
