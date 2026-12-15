@@ -4,14 +4,16 @@ import assert from 'node:assert/strict';
 assert.ok(Date.now() - t0 < 1000); // finding
 assert.ok(performance.now() - start < 50, 'fast'); // finding
 const ms = Date.now() - t0; assert.ok(ms < 2000); // finding
-assert.ok(heldMs >= 300); // finding
+assert.ok(heldMs >= 300);
 assert.ok( // finding
   Date.now() - t1 < 900,
 );
 await sleep(500); // finding
 await new Promise((r) => setTimeout(r, 1500)); // finding
 await setTimeout(2_000); // finding
-t.assert.ok(took_ms > 40); // finding
+t.assert.ok(took_ms > 40);
+const waitedMs = Math.round(performance.now() - w0);
+t.assert.ok(waitedMs > 40); // finding
 assert.ok(x, `took ${Date.now() - t0} ms`);
 assert.equal(make({ atMs: Date.now() }).ok, true);
 assert.ok(token.expiresAt > Date.now() - 1);

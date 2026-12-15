@@ -391,7 +391,7 @@ async function wallclockRun(files, allow) {
 }
 const marked = (text, mark) => text.split('\n').flatMap((l, i) => (l.endsWith(mark) ? [i + 1] : []));
 
-test('wallclock-test (JS): clock differences and elapsed names in assertions, fixed sleeps >= 500 ms; not messages, values, constants, caps', async () => {
+test('wallclock-test (JS): clock differences and names assigned from them in assertions, fixed sleeps >= 500 ms; not messages, values, constants, caps', async () => {
   const text = fixture('wallclock-js.txt');
   const r = await wallclockRun({ 'tests/sample.test.mjs': text });
   assert.deepEqual(r.findings.map((f) => f.line), marked(text, '// finding'));

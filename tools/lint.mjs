@@ -374,9 +374,9 @@ export function checkHiddenWindow(rel, text, out) {
 // ---- wallclock-test: tests assert order, not milliseconds (D530, docs/procedures/test-rules.md) ----
 // In test files (tests/**/*.test.mjs, app/host/tests/*.test.mjs, tests/py/test_*.py) flags
 //   (a) an assertion that measures wall-clock time: a clock read minus a start (Date.now() - t0, performance.now(),
-//       process.hrtime; Python time.monotonic(), time.time(), time.perf_counter()), or a comparison of an elapsed-time
-//       name with a number other than 0 (a name assigned from such a difference in the file, or one with a part
-//       elapsed, took, waited or held: elapsedMs, heldMs, took_ms; UPPER_CASE constants never count);
+//       process.hrtime; Python time.monotonic(), time.time(), time.perf_counter()), or a comparison with a number other
+//       than 0 of a name assigned from such a difference in the same file (const ms = Date.now() - t0); a name merely
+//       called elapsed, held or waited is not enough (D530 review 2026-12-15); UPPER_CASE constants never count;
 //   (b) a fixed sleep of 500 ms or more: sleep(N) / delay(N), a promise sleep `new Promise((r) => setTimeout(r, N))`,
 //       `await setTimeout(N)` (timers/promises); Python sleep(N) / time.sleep(N) / asyncio.sleep(N) with N >= 0.5.
 //       A sleep inside Promise.race([...]) caps a wait for something else and is not flagged.
@@ -388,7 +388,6 @@ export function checkHiddenWindow(rel, text, out) {
 export const WALLCLOCK_ALLOW = 'tools/lint/wallclock-allow.json';
 export const isWallclockTest = (rel) => /^tests\/(?:.+\/)?[^/]+\.test\.mjs$/.test(rel) || /^app\/host\/tests\/[^/]+\.test\.mjs$/.test(rel)
   || /^tests\/py\/(?:.+\/)?test_[^/]+\.py$/.test(rel);
-const ELAPSED_PARTS = new Set(['elapsed', 'took', 'held', 'waited']);
 const NUM = String.raw`\d[\d_]*(?:\.\d+)?(?:e\d+)?`;
 const numOf = (s) => Number(s.replace(/_/g, ''));
 
@@ -433,10 +432,9 @@ export function blankStringsAndComments(src, lang) {
   return out.join('');
 }
 
-/** An elapsed-time name: assigned from a clock difference in this file (clockNames), or named so (a part elapsed,
- *  took, waited or held). UPPER_CASE names are product constants, never elapsed times. */
-const elapsedName = (id, clockNames) => !/^[A-Z][A-Z0-9_]*$/.test(id)
-  && (clockNames.has(id) || id.split(/_|(?<=[a-z0-9])(?=[A-Z])/).some((p) => ELAPSED_PARTS.has(p.toLowerCase())));
+/** An elapsed-time name: assigned from a clock difference in this file (clockNames). UPPER_CASE names are product
+ *  constants, never elapsed times. */
+const elapsedName = (id, clockNames) => !/^[A-Z][A-Z0-9_]*$/.test(id) && clockNames.has(id);
 /** True when code (strings blanked) compares a bare elapsed-time name with a number other than 0. */
 function comparesElapsed(code, clockNames) {
   const op = String.raw`(?:<=?|>=?)`;

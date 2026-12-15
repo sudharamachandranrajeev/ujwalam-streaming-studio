@@ -58,8 +58,9 @@ imports `node:child_process` or gets a mark added there. `npm test` prints the c
 `npm run lint` flags, in test files (`tests/**/*.test.mjs`, `app/host/tests/*.test.mjs`, `tests/py/test_*.py`):
 
 - a wall-clock assertion: an `assert` (or `self.assert*`) that measures a clock difference (`Date.now() - t0`,
-  `performance.now() - t0`, `time.monotonic() - t0`), or compares an elapsed-time name with a number (a name assigned
-  from such a difference in the file, or one named elapsed/took/waited/held);
+  `performance.now() - t0`, `time.monotonic() - t0`), or compares with a number a name assigned from such a
+  difference in the same file (`const ms = Date.now() - t0`); a name merely called elapsed/took/waited/held is not
+  enough;
 - a fixed sleep of 500 ms or more: `sleep(N)`, `delay(N)`, `new Promise((r) => setTimeout(r, N))`,
   `await setTimeout(N)`, Python `time.sleep(N)` with N >= 0.5. A sleep that only caps a `Promise.race` is not flagged.
 
