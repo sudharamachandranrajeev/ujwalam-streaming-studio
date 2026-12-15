@@ -77,7 +77,7 @@ import { backlogOrder, clipFacts } from './backlog-order.mjs';
 import { createQuotaBudget, exhaustedUntil, loadQuota, nextPacificMidnight, quotaFallback, recordQuotaExceeded } from './quota-budget.mjs';
 import { MIX_FLAG, appliedKindShares } from '../learning/mix.mjs';
 import { userKindShares } from './post-prefs.mjs';
-import { removeTaskFile, writeTaskFile } from '../studio-ui/tasks.mjs';
+import { SELF_OWNER, removeTaskFile, writeTaskFile } from '../studio-ui/tasks.mjs';
 import { PROOF_EVERY_MS, checkInstagramMedia, proofPass } from './post-proof.mjs';
 import { createInstagramAuth, loadIgConfig } from './instagram.mjs';
 import { createInstagramPoster } from './instagram-queue.mjs';
@@ -1158,7 +1158,8 @@ export function createPostChain(opts) {
       };
       // Task bar and tray (D311 proposed): an upload in progress is a task with its own progress (MB sent of MB).
       const task = { id: `upload-${String(item.id).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)}`, kind: 'upload', title: 'Uploading a clip to YouTube (scheduled)', startedAt: nowMs(),
-        stage: 'upload', stages: ['upload'], stageText: 'Uploading to YouTube', unit: 'MB' };
+        stage: 'upload', stages: ['upload'], stageText: 'Uploading to YouTube', unit: 'MB', owner: SELF_OWNER };
+      // owner: this process; a file it leaves behind (crash) is shown as ended, not "uploading" (tasks.mjs, D502)
       task.activeAt = task.startedAt;
       let progressAt = null; // last chunk sent (the task panel's stall warning, 2026-11-10)
       const taskSay = (p) => writeTaskFile(dataDir, { ...task, updatedAt: nowMs(), progressAt, ...p });

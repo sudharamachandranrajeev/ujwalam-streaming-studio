@@ -235,10 +235,17 @@ export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spaw
   };
 }
 
+/** The tray's "Open dashboard": a fresh dashboard link in the browser while the dashboard is up, otherwise the studio.
+ *  -> the tray notice (null: none). */
+export function openDashboardOr({ isUp, link, studio, open = openInBrowser }) {
+  return () => { try { if (isUp() && open(link())) return null; } catch { /* the studio instead */ } return studio(); };
+}
+
 /** "Open dashboard": the dashboard's one-time link in the default browser (no console window). -> true when started. */
 export function openInBrowser(url, { spawnImpl = spawn } = {}) {
   if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/open\?c=[a-f0-9]{32,64}$/.test(url)) return false;
-  try { spawnImpl('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
+  // explorer.exe hands an http URL to the default browser (no rundll32: a LOLBin that security tools flag)
+  try { spawnImpl('explorer.exe', [url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
 }
 
 function argsOf(argv) {
@@ -281,12 +288,12 @@ export async function main(argv = process.argv.slice(2)) {
   const { createPostChain } = await import('./auto-chain.mjs');
   const { passGuard } = await import('./posting-switch.mjs');
   const studio = studioOpener({ root, dataDir });
-  const opener = { dashboard: () => false };
+  let dash = null; let dashUp = false;
   if (!a.tray) log('posting monitor: no tray, so no process scan: posting holds (a stream may run elsewhere)');
   const monitor = createPostingMonitor({
     dataDir, log, isOn, tray: say,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
-    openStudio: () => (opener.dashboard() ? null : studio()),
+    openStudio: openDashboardOr({ isUp: () => dashUp, link: () => dash.link(), studio }),
   });
   const r = monitor.start();
   if (!r.started) { say(`exit ${r.reason}`); return 0; }
@@ -294,12 +301,10 @@ export async function main(argv = process.argv.slice(2)) {
   const { createDashboard } = await import('./dashboard.mjs');
   const { createRulesSource } = await import('./auto-post.mjs');
   const rulesSrc = createRulesSource({ dataDir });
-  const dash = createDashboard({ dataDir, log, view: monitor.view, liveStatus: monitor.liveStatus, flagOn: (n) => { try { return flags.isOn(n); } catch { return false; } },
+  dash = createDashboard({ dataDir, log, view: monitor.view, liveStatus: monitor.liveStatus, flagOn: (n) => { try { return flags.isOn(n); } catch { return false; } },
     rules: () => { try { return rulesSrc.get(); } catch { return null; } } });
-  let dashUp = false;
   try { await dash.start(); dashUp = true; } catch (e) { log(`posting monitor: the dashboard did not start (${String(e?.code ?? 'error')}); Open dashboard opens Ujwalam`); }
-  opener.dashboard = () => (dashUp ? openInBrowser(dash.link()) : false);
-  void monitor.done.then(() => dash.stop());
+  void monitor.done.then(() => { dashUp = false; return dash.stop(); });
   if (a.tray) {
     const rl = createInterface({ input: process.stdin });
     rl.on('line', (l) => { monitor.control(String(l).trim()); });

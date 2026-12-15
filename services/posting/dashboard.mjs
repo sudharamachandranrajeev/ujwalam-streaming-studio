@@ -6,12 +6,16 @@
 // studio's Posting status card. Write actions run only on the user's click (D332, no confirm) and, where the chain
 // forbids it, never while a stream is live or starting (fail closed).
 //
-// Security: bound to 127.0.0.1 on a random free port. A random token per monitor start, written with the port to
-// <data>/posting/dashboard.json (mode 0600; on Windows the data folder's own ACL keeps other users out). Every request
-// needs the token: header x-ujwalam-token, or the session cookie that the one-time link /open?c=<code> sets (HttpOnly,
-// SameSite=Strict); the code changes after each use. A Host header other than 127.0.0.1:<port> or localhost:<port> is
-// refused (DNS rebinding). No CORS headers at all. A POST also needs the header x-ujwalam-dash: 1 and a JSON body, and an
-// Origin, when sent, must be this page's own (CSRF). The token is never logged.
+// Security: bound to 127.0.0.1 on a random free port. A random token per monitor start, kept in memory only (never
+// written or logged). <data>/posting/dashboard.json holds the port, this pid and a one-time link code (the file is
+// written with mode 0600, which Windows ignores: it is protected only by the data folder's ACL, normally the user's
+// profile). The code works once and for at most CODE_TTL_MS; the monitor writes a fresh one every CODE_REFRESH_MS and
+// on each link request. /open?c=<code> starts a browser session: a random session id (never the token) in the cookie
+// ujw_dash_<port> (HttpOnly, SameSite=Strict; cookies ignore ports, so the name carries it). Every other request needs
+// the token (header x-ujwalam-token, tests and tools) or a live session id. A Host header other than 127.0.0.1:<port>
+// or localhost:<port> is refused (DNS rebinding); Sec-Fetch-Site, when sent, must be same-origin or none. No CORS
+// headers at all; any method but GET and POST gets 405. A POST also needs x-ujwalam-dash: 1, a JSON body of at most
+// 4 KB and, when sent, this page's own Origin (CSRF).
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync, fsyncSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -24,11 +28,21 @@ import { IG_QUEUE_NAME, createInstagramQueue, igNextTries, igReasonText, queueIn
 import { IG_FLAG } from './instagram.mjs';
 import { LEDGER_NAME, POSTING_FLAG, postId } from './index.mjs';
 import { postingStatus } from './posting-status.mjs';
+import { pidAliveOs, readOwner } from './monitor-owner.mjs';
+import { PRUNE_MS, cleanTask, reconcileTask } from '../studio-ui/tasks.mjs';
 
 export const DASH_NAME = 'dashboard.json';
 export const TOKEN_HEADER = 'x-ujwalam-token';
 export const POST_HEADER = 'x-ujwalam-dash';
+/** The session cookie is named per port: browsers do not separate cookies by port. */
 export const COOKIE = 'ujw_dash';
+export const cookieName = (port) => `${COOKIE}_${port}`;
+/** A link code works once and for at most this long; the monitor writes a fresh one this often. */
+export const CODE_TTL_MS = 2 * 60 * 1000;
+export const CODE_REFRESH_MS = 60 * 1000;
+export const SESSIONS_MAX = 8;
+export const MAX_CONNECTIONS = 16;
+export const MAX_HEADER_BYTES = 8192;
 /** The page polls its JSON at most this often (and not at all while its tab is hidden: poller.js). */
 export const POLL_MS = 5000;
 export const LIST_MAX = 50;
@@ -62,11 +76,14 @@ function writePrivate(file, obj) {
 
 /** For the studio (UI server) and the tray: the dashboard's one-time link, or null when no dashboard of a live
  *  process is up. pidAlive: the monitor process check (the studio side has no start-time check, as monitorView). */
-export function readDashboardLink(dataDir, { pidAlive } = {}) {
+export function readDashboardLink(dataDir, { pidAlive = pidAliveOs, nowMs = Date.now() } = {}) {
   let j;
   try { j = JSON.parse(readFileSync(dashboardFile(dataDir), 'utf8')); } catch { return null; }
   if (!isPlain(j) || !Number.isInteger(j.port) || j.port <= 0 || j.port > 65535 || typeof j.code !== 'string' || !/^[a-f0-9]{32,64}$/.test(j.code)) return null;
-  if (pidAlive && !pidAlive(j.pid)) return null;
+  // only the posting monitor's own file: its pid is the owner record's, alive, and its code is still valid
+  let owner = null; try { owner = readOwner(dataDir)?.rec ?? null; } catch { owner = null; }
+  if (!Number.isInteger(j.pid) || owner?.pid !== j.pid || !pidAlive(j.pid)) return null;
+  if (!Number.isFinite(j.codeAt) || nowMs - j.codeAt > CODE_TTL_MS || nowMs < j.codeAt - CODE_TTL_MS) return null;
   return { url: `http://127.0.0.1:${j.port}/open?c=${j.code}`, port: j.port };
 }
 
@@ -75,13 +92,14 @@ const same = (a, b) => {
   const x = Buffer.from(a); const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
-function cookieOf(req) {
-  const raw = String(req.headers.cookie ?? '');
-  for (const part of raw.split(';')) {
+/** Every value of the cookie with this name (a browser may send more than one). */
+function cookiesOf(req, name) {
+  const out = [];
+  for (const part of String(req.headers.cookie ?? '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+    if (i > 0 && part.slice(0, i).trim() === name) out.push(part.slice(i + 1).trim());
   }
-  return null;
+  return out;
 }
 
 // ---------------------------------------------------------------- what the page shows
@@ -110,25 +128,40 @@ function createTitles(dataDir, nowMs) {
   };
 }
 
-/** Upload tasks in progress (the chain's task files, read only: nothing is pruned here). */
-function uploadTasks(dataDir) {
+/** Upload tasks in progress (the chain's task files, read only: nothing is pruned here). A file whose owner process is
+ *  gone is not shown (tasks.mjs reconcileTask, D502); one with no owner (an older writer) only while it is fresh. */
+export function uploadTasks(dataDir, nowMs = Date.now(), alive = pidAliveOs) {
   const dir = path.join(dataDir, 'tasks');
   let names; try { names = readdirSync(dir); } catch { return []; }
   const out = [];
   for (const n of names) {
     if (!/^upload-[A-Za-z0-9._-]+\.json$/.test(n)) continue;
-    let t; try { t = JSON.parse(readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
-    if (!isPlain(t) || t.state !== 'running') continue;
-    out.push(t);
+    let t; try { t = cleanTask(JSON.parse(readFileSync(path.join(dir, n), 'utf8')), n.slice(0, -5)); } catch { continue; }
+    if (!t) continue;
+    if (t.owner) t = reconcileTask(t, nowMs, alive);
+    else if (nowMs - (t.updatedAt ?? t.startedAt ?? 0) > PRUNE_MS) continue;
+    if (t.state === 'running') out.push(t);
   }
   return out;
+}
+/** Plain words for a write refused by the live check (also shown beside the disabled buttons). */
+export const LIVE_TEXT = Object.freeze({
+  'stream-live': 'A stream is live or starting; posting waits until it ends.',
+  'output-state-unreadable': 'Could not confirm that no stream is live, so posting waits.',
+});
+/** The time left from the first sample of an upload: null until 3 s of progress, 0 when done. */
+export function etaOf(first, p, nowMs) {
+  if (!first || !Number.isFinite(p) || p < first.p) return null;
+  if (p >= 1) return 0;
+  const dt = nowMs - first.at; const dp = p - first.p;
+  return dt >= 3000 && dp > 0 ? Math.round(dt * (1 - p) / dp) : null;
 }
 
 /**
  * The JSON the page polls. view: the monitor's own state ({ paused, tip, passes }); flagOn(name): the feature flags.
  * timing: { first: Map } keeps the first progress sample per upload for the time left (as the studio's task panel).
  */
-export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn = () => true, title = () => null, timing = new Map() } = {}) {
+export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn = () => true, title = () => null, timing = new Map(), blocked = null, alive = pidAliveOs } = {}) {
   let s = null;
   try { s = postingStatus(dataDir, { nowMs, igOn: flagOn(IG_FLAG), monitorOn: true }); } catch { s = null; }
   const yq = createUploadQueue(path.join(dataDir, 'posting', QUEUE_NAME), () => nowMs);
@@ -153,13 +186,16 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
     ...iItems.filter((i) => i.state === 'failed').map((i) => row('instagram', i, { at: i.failedAt ?? i.updatedAt ?? null, text: igReasonText(i.reason) })),
   ].sort((a, b) => (ms(b.at) ?? 0) - (ms(a.at) ?? 0)).slice(0, LIST_MAX);
 
-  const uploads = uploadTasks(dataDir).map((t) => {
+  const tasks = uploadTasks(dataDir, nowMs, alive);
+  const ids = new Set(tasks.map((t) => t.id));
+  for (const k of [...timing.keys()]) if (!ids.has(k)) timing.delete(k); // an upload that ended leaves no sample behind
+  const uploads = tasks.map((t) => {
     const p = Number.isFinite(t.total) && t.total > 0 && Number.isFinite(t.done) ? Math.min(1, Math.max(0, t.done / t.total)) : null;
     let etaMs = null;
     if (p !== null) {
       const first = timing.get(t.id);
       if (!first || p < first.p) timing.set(t.id, { p, at: nowMs });
-      else { const dt = nowMs - first.at; const dp = p - first.p; if (dt >= 3000 && dp > 0 && p < 1) etaMs = Math.round(dt * (1 - p) / dp); }
+      else etaMs = etaOf(first, p, nowMs);
     }
     return { title: typeof t.title === 'string' ? t.title.slice(0, 120) : 'Uploading', note: typeof t.note === 'string' ? t.note.slice(0, 120) : '', progress: p, etaMs };
   });
@@ -169,6 +205,8 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
     now: {
       doing: tip, paused: view.paused === true, held: /^waiting/.test(tip) || view.paused === true, passes: Number.isInteger(view.passes) ? view.passes : 0,
       autoPostOn: flagOn(POSTING_FLAG) && flagOn(AUTO_FLAG),
+      // why the write buttons are off right now (null: they work); Clear always works
+      blocked: !flagOn(POSTING_FLAG) ? { code: 'posting-off', text: 'Posting is off (Ujwalam Settings > Features).' } : blocked ? { code: blocked, text: LIVE_TEXT[blocked] ?? LIVE_TEXT['output-state-unreadable'] } : null,
       youtube: s ? { line: s.youtube.line, next: s.youtube.nextText, nextAt: s.youtube.nextAt, read: s.youtube.readText, source: s.youtube.sourceText } : null,
       instagram: s ? { line: s.instagram.line, next: s.instagram.nextText, nextAt: s.instagram.nextAt, today: s.instagram.todayText } : null,
       uploads,
@@ -181,21 +219,26 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
 // ---------------------------------------------------------------- the server
 
 /**
- * createDashboard({ dataDir, view, liveStatus, flagOn, rules?, nowMs?, log?, random?, staticDir? })
+ * createDashboard({ dataDir, view, liveStatus, flagOn, rules?, nowMs?, log?, random?, staticDir?, timers?, alive? })
  *   view(): the monitor's state for the Now view; liveStatus(): the outputs status the chain itself uses (async; the
  *   monitor's liveView) for the live check of write actions; flagOn(name); rules(): the rules in use or null.
- * -> { start() -> Promise<{ port }>, stop() -> Promise, handler(req, res), link() (the one-time link), token, port }
+ * timers: { setInterval, clearInterval } (the code refresh; tests: fakes). alive(pid): the upload task owner check.
+ * -> { start() -> Promise<{ port }>, stop() -> Promise, handler(req, res), link() (a fresh one-time link), token, port,
+ *      refreshCode() (what the timer runs) }
  */
-export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR }) {
+export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
+  timers = globalThis, alive = pidAliveOs }) {
   const token = random(32).toString('hex');
-  let code = random(16).toString('hex');
-  let server = null; let port = null;
+  let code = random(16).toString('hex'); let codeAt = nowMs();
+  const sessions = []; // browser session ids, oldest first (at most SESSIONS_MAX)
+  let server = null; let port = null; let refresh = null;
   const title = createTitles(dataDir, nowMs);
   const timing = new Map();
   const statics = new Map();
 
-  const save = () => { if (port !== null) writePrivate(dashboardFile(dataDir), { pid: process.pid, port, code, atMs: nowMs() }); };
-  const rotate = () => { code = random(16).toString('hex'); try { save(); } catch (e) { log(`posting dashboard: could not save the link (${String(e?.code ?? 'error')})`); } };
+  const save = () => { if (port !== null) writePrivate(dashboardFile(dataDir), { pid: process.pid, port, code, codeAt }); };
+  const rotate = () => { code = random(16).toString('hex'); codeAt = nowMs(); try { save(); } catch (e) { log(`posting dashboard: could not save the link (${String(e?.code ?? 'error')})`); } };
+  const codeOk = (c) => same(c, code) && nowMs() - codeAt <= CODE_TTL_MS && nowMs() >= codeAt - CODE_TTL_MS;
 
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -204,19 +247,25 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
   };
   const json = (res, status, body) => send(res, status, body);
   const hostOk = (req) => { const h = String(req.headers.host ?? ''); return port !== null && (h === `127.0.0.1:${port}` || h === `localhost:${port}`); };
-  const authed = (req) => same(String(req.headers[TOKEN_HEADER] ?? ''), token) || same(cookieOf(req) ?? '', token);
+  const authed = (req) => same(String(req.headers[TOKEN_HEADER] ?? ''), token) || cookiesOf(req, cookieName(port)).some((v) => sessions.some((sid) => same(v, sid)));
+  const fetchSiteOk = (req) => { const f = req.headers['sec-fetch-site']; return f === undefined || f === 'same-origin' || f === 'none'; };
   const origins = () => [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
 
+  /** -> the parsed body, null (not JSON) or 'over' (more than BODY_MAX bytes; the rest is not read). Always settles. */
   function readBody(req) {
     return new Promise((resolve) => {
-      let n = 0; const parts = []; let over = false;
-      req.on('data', (c) => { n += c.length; if (n > BODY_MAX) { over = true; req.destroy(); } else parts.push(c); });
-      req.on('end', () => { if (over) return resolve(null); try { const t = Buffer.concat(parts).toString('utf8'); resolve(t ? JSON.parse(t) : {}); } catch { resolve(null); } });
-      req.on('error', () => resolve(null));
+      let n = 0; const parts = []; let done = false;
+      const end = (v) => { if (!done) { done = true; resolve(v); } };
+      req.on('data', (c) => { if (done) return; n += c.length; if (n > BODY_MAX) { end('over'); req.pause(); } else parts.push(c); });
+      req.on('end', () => { try { const t = Buffer.concat(parts).toString('utf8'); end(t ? JSON.parse(t) : {}); } catch { end(null); } });
+      req.on('error', () => end(null));
+      req.on('close', () => end(null));
     });
   }
+  const tooBig = (res) => send(res, 413, { error: 'too-large' }, 'application/json; charset=utf-8', { connection: 'close' });
   const live = async () => liveBlock(streamOnly(async () => liveStatus()));
-  const liveRefusal = (b) => ({ error: b === 'output-live' ? 'stream-live' : b, text: b === 'output-live' ? 'A stream is live or starting; posting waits until it ends.' : 'Could not confirm that no stream is live, so nothing was changed.' });
+  const liveCode = (b) => (b === null ? null : b === 'output-live' ? 'stream-live' : 'output-state-unreadable');
+  const liveRefusal = (b) => ({ error: liveCode(b), text: LIVE_TEXT[liveCode(b)] });
 
   async function action(route, body, res) {
     const keys = Object.keys(body);
@@ -240,6 +289,8 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
     }
     if (route === '/api/retry' || route === '/api/clear') {
       if (keys.some((k) => k !== 'platform' && k !== 'id') || !ID.test(String(body.id ?? '')) || (body.platform !== 'youtube' && body.platform !== 'instagram')) return json(res, 400, { error: 'bad-params' });
+      // Retry: the live check first; from here on no await, so the row is read, checked and changed in one go.
+      if (route === '/api/retry') { const b = await live(); if (b) return json(res, 409, liveRefusal(b)); }
       const yt = body.platform === 'youtube';
       const q = yt ? createUploadQueue(path.join(dataDir, 'posting', QUEUE_NAME), () => nowMs()) : createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME), () => nowMs());
       const cur = q.get(body.id);
@@ -251,7 +302,6 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
         q.patch(body.id, { state: 'dropped', reason: 'dropped-by-user', nextAt: null });
         return json(res, 200, { ok: true, text: 'Cleared.' });
       }
-      const b = await live(); if (b) return json(res, 409, liveRefusal(b));
       if (yt) return q.retryNow(body.id) ? json(res, 200, { ok: true, text: 'Queued again; it goes out in its turn.' }) : json(res, 409, { error: 'not-retryable', text: 'That upload cannot be retried.' });
       queueInstagramNow(dataDir, body.id, nowMs());
       return json(res, 200, { ok: true, text: 'Queued again; it goes out in its turn.' });
@@ -281,25 +331,33 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
     try {
       if (!hostOk(req)) return send(res, 421, 'Wrong host.', 'text/plain; charset=utf-8');
       if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { error: 'method' }); // no CORS preflight answer, ever
+      if (!fetchSiteOk(req)) return send(res, 403, 'Not from another site.', 'text/plain; charset=utf-8');
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       const route = url.pathname;
       if (req.method === 'GET' && route === '/open') {
         // The one-time link: a right code sets the session cookie and goes to the page; the code is then replaced.
-        if (!same(url.searchParams.get('c') ?? '', code)) return send(res, 403, 'This link was already used. Open the dashboard again from the Ujwalam posting icon or Ujwalam Settings.', 'text/plain; charset=utf-8');
+        if (!codeOk(url.searchParams.get('c') ?? '')) return send(res, 403, 'This link was already used or is too old. Open the dashboard again from the Ujwalam posting icon or Ujwalam Settings.', 'text/plain; charset=utf-8');
         rotate();
-        return send(res, 303, '', 'text/plain; charset=utf-8', { location: '/', 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/` });
+        const sid = random(32).toString('hex');
+        sessions.push(sid); while (sessions.length > SESSIONS_MAX) sessions.shift();
+        const v = url.searchParams.get('v'); // the view to open (only the four names)
+        return send(res, 303, '', 'text/plain; charset=utf-8', { location: ['now', 'queue', 'posted', 'errors'].includes(v) ? `/#${v}` : '/', 'set-cookie': `${cookieName(port)}=${sid}; HttpOnly; SameSite=Strict; Path=/` });
       }
       if (!authed(req)) return send(res, 401, 'Open the dashboard from the Ujwalam posting icon in the taskbar tray, or from Ujwalam Settings > Posting & growth.', 'text/plain; charset=utf-8');
       if (req.method === 'GET' && Object.hasOwn(STATIC, route)) return send(res, 200, staticFile(route), STATIC[route][1]);
       if (req.method === 'GET' && route === '/tokens.css') return send(res, 200, await tokensCss(), 'text/css; charset=utf-8');
       if (req.method === 'GET' && route === '/api/state') {
         let v = {}; try { v = view() ?? {}; } catch { v = {}; }
-        try { return json(res, 200, dashboardState(dataDir, { nowMs: nowMs(), view: v, flagOn, title, timing })); } catch { return json(res, 500, { error: 'state-unavailable' }); }
+        const blocked = liveCode(await live());
+        try { return json(res, 200, dashboardState(dataDir, { nowMs: nowMs(), view: v, flagOn, title, timing, blocked, alive })); } catch { return json(res, 500, { error: 'state-unavailable' }); }
       }
       if (req.method === 'POST' && route.startsWith('/api/')) {
         const origin = req.headers.origin;
         if (req.headers[POST_HEADER] !== '1' || (origin !== undefined && !origins().includes(origin)) || !/^application\/json\b/.test(String(req.headers['content-type'] ?? ''))) return json(res, 403, { error: 'forbidden' });
+        const declared = Number(req.headers['content-length']);
+        if (Number.isFinite(declared) && declared > BODY_MAX) return tooBig(res);
         const body = await readBody(req);
+        if (body === 'over') return tooBig(res);
         if (!isPlain(body)) return json(res, 400, { error: 'bad-params' });
         return await action(route, body, res);
       }
@@ -314,22 +372,35 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
     handler,
     get token() { return token; },
     get port() { return port; },
-    /** The current one-time link (the tray's "Open dashboard"), or null before start. */
-    link: () => (port === null ? null : `http://127.0.0.1:${port}/open?c=${code}`),
+    /** The http server while started (its limits, for tests). */
+    get server() { return server; },
+    /** A fresh one-time link (the tray's "Open dashboard"), or null before start. */
+    link: () => { if (port === null) return null; rotate(); return `http://127.0.0.1:${port}/open?c=${code}`; },
+    refreshCode: () => { if (port !== null && nowMs() - codeAt >= CODE_REFRESH_MS) rotate(); },
     start() {
+      // a file left by an earlier monitor (crash) is removed before this one listens
+      try { rmSync(dashboardFile(dataDir), { force: true }); } catch { /* replaced below */ }
       return new Promise((resolve, reject) => {
-        server = createServer((req, res) => { void handler(req, res); });
+        server = createServer({ maxHeaderSize: MAX_HEADER_BYTES }, (req, res) => { void handler(req, res); });
         server.keepAliveTimeout = 2000;
+        server.headersTimeout = 5_000;
+        server.requestTimeout = 10_000;
+        server.maxConnections = MAX_CONNECTIONS;
+        server.on('clientError', (_e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else sock.destroy(); });
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
+          server.off('error', reject);
+          server.on('error', (e) => log(`posting dashboard: server error (${String(e?.code ?? 'error').slice(0, 40)})`));
           port = server.address().port;
-          try { save(); } catch (e) { log(`posting dashboard: could not save the link (${String(e?.code ?? 'error')})`); }
+          rotate();
+          refresh = timers.setInterval(() => { try { if (nowMs() - codeAt >= CODE_REFRESH_MS) rotate(); } catch { /* next time */ } }, CODE_REFRESH_MS);
           log(`posting dashboard: listening on 127.0.0.1:${port}`);
           resolve({ port });
         });
       });
     },
     stop() {
+      if (refresh !== null) { timers.clearInterval(refresh); refresh = null; }
       try { rmSync(dashboardFile(dataDir), { force: true }); } catch { /* left: its pid is dead, so it is ignored */ }
       if (!server) return Promise.resolve();
       const s = server; server = null;

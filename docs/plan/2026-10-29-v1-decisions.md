@@ -6224,14 +6224,18 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     now" (its 5-minute cooldown) and "Retry failed" at the top. Plain scripts, safe DOM, no CDN, the studio's theme
     colours. The page refreshes at most every 5 s and not while its tab is hidden.
   - **Security:** 127.0.0.1 on a random free port; a random token per monitor start, never written or logged. The
-    one-time link `/open?c=<code>` (code in `posting/dashboard.json` with the port; replaced after each use) sets an
-    HttpOnly SameSite=Strict cookie. Every request needs the token or that cookie; another Host gets 421 (DNS
-    rebinding); no CORS; a POST needs `x-ujwalam-dash: 1`, JSON and its own Origin. Strict CSP.
+    one-time link `/open?c=<code>` (code in `posting/dashboard.json` with the port and pid; used once, at most 2
+    minutes old; handed out only when the pid is the monitor owner's and running) sets a random session id (never
+    the token) in the HttpOnly SameSite=Strict cookie `ujw_dash_<port>`. Every request needs the token or a session;
+    another Host gets 421 (DNS rebinding); Sec-Fetch-Site must be same-origin or none; no CORS; a POST needs
+    `x-ujwalam-dash: 1`, JSON (at most 4 KB, else 413) and its own Origin. Strict CSP; the studio server's
+    timeouts and a 16-connection cap. Hardened after the security review of the first M2 commit (same day).
   - **Writes:** only on a click (D332). All are refused with posting off. Schedule now, Retry failed and Retry are
-    refused while a stream is live or the state is unreadable (the monitor's own live view). Clear takes a failed
+    refused while a stream is live or the state is unreadable (the monitor's own live view); the page then shows them
+    disabled with the reason as text. Clear takes a failed
     post out of its queue and is not live-gated, as the studio's Remove.
-  - **Open dashboard:** the tray's menu item opens the one-time link in the default browser (the studio when the
-    dashboard is not up). Settings > Posting & growth has an "Open dashboard" row; the UI server hands it the link
+  - **Open dashboard:** the tray's menu item opens a fresh one-time link in the default browser (`explorer.exe`; the
+    studio when the dashboard is not up). Settings > Posting & growth has an "Open dashboard" row; the UI server hands it the link
     (`GET ui/api/posts/dashboard-link`) only while the monitor runs.
-  - **Evidence:** `tests/posting-dashboard.test.mjs`; memory and UNVERIFIED items (no screenshots: no headless
-    browser in the repo) in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.
+  - **Evidence:** `tests/posting-dashboard.test.mjs`; memory, screenshots (headless Edge, kept in scratch) and
+    UNVERIFIED items in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.

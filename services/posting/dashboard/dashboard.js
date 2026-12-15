@@ -121,12 +121,15 @@
     var v = document.getElementById('view-errors'); clear(v);
     var c = card('Posts that failed');
     if (!s.errors.length) empty(c, 'Nothing failed.');
+    var stop = s.now.blocked;
+    if (stop && s.errors.length) line(c, 'Retry is off: ' + stop.text + ' Clear still works.', 'line warn');
     var ul = el('ul', 'list');
     s.errors.forEach(function (it) {
       var r = rowOf(it, when(it.at));
       r.appendChild(el('p', 'reason', it.text));
       var btns = el('div', 'row-actions');
       var retry = el('button', 'small primary', 'Retry'); retry.type = 'button';
+      if (stop) { retry.disabled = true; retry.title = stop.text; }
       retry.addEventListener('click', function () { act('/api/retry', { platform: it.platform, id: it.id }, retry, 'Retrying...'); });
       var clr = el('button', 'small', 'Clear'); clr.type = 'button';
       clr.title = 'Takes this post out of its queue. Nothing is deleted.';
@@ -145,6 +148,13 @@
     var ec = document.getElementById('errorCount');
     ec.textContent = s.errors.length ? String(s.errors.length) : '';
     renderNow(s); renderQueue(s); renderPosted(s); renderErrors(s);
+    // Write buttons are off, with the reason as text, while the chain would refuse them (live, unknown, posting off).
+    var stop = s.now.blocked;
+    var snWhy = stop ? stop.text : s.now.autoPostOn ? '' : 'Auto post is off (Ujwalam Settings > Features).';
+    gate(sn, snWhy); gate(rf, stop ? stop.text : '');
+    var b = document.getElementById('blocked');
+    b.textContent = stop ? 'Schedule now and Retry are off: ' + stop.text : '';
+    b.hidden = !stop;
     document.getElementById('updated').textContent = 'Updated ' + new Date(s.at).toLocaleTimeString() + ' · refreshes every ' + Math.round(s.pollMs / 1000) + ' s while this tab is open';
   }
 
@@ -164,15 +174,22 @@
     });
   }
 
+  function gate(button, why) {
+    button.setAttribute('data-why', why);
+    if (button.getAttribute('data-busy') !== '1') button.disabled = !!why;
+    button.title = why || button.getAttribute('data-title') || button.title;
+  }
+
   function act(path, body, button, busyText) {
     if (button.disabled) return;
     var label = button.textContent;
+    button.setAttribute('data-busy', '1');
     button.disabled = true; button.textContent = busyText;
     fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-ujwalam-dash': '1' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, b: b }; }); })
       .then(function (x) { showResult(x.b && x.b.text ? x.b.text : x.ok ? 'Done.' : 'Not done: ' + ((x.b && x.b.error) || 'no answer') + '.', !x.ok); })
       .catch(function () { showResult('Not done: the posting monitor did not answer. Click again to retry.', true); })
-      .then(function () { button.disabled = false; button.textContent = label; return load(); });
+      .then(function () { button.removeAttribute('data-busy'); button.disabled = !!button.getAttribute('data-why'); button.textContent = label; return load(); });
   }
 
   function show(view) {
@@ -193,6 +210,7 @@
   var sn = document.getElementById('scheduleNow');
   sn.addEventListener('click', function () { act('/api/schedule-now', {}, sn, 'Scheduling...'); });
   var rf = document.getElementById('retryFailed');
+  sn.setAttribute('data-title', sn.title); rf.setAttribute('data-title', rf.title);
   rf.addEventListener('click', function () { act('/api/retry-failed', {}, rf, 'Retrying...'); });
 
   var poller = createPoller({

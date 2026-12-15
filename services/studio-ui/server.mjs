@@ -2531,7 +2531,7 @@ export function createStudioServer(opts) {
       // the monitor runs. The link is handed to the page and never logged. Files only.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       let running = false; try { running = (opts.monitorView ?? monitorView)(opts.dataDir, { nowMs: now() }).running === true; } catch { running = false; }
-      const link = running ? readDashboardLink(opts.dataDir, opts.dashboardPidAlive ? { pidAlive: opts.dashboardPidAlive } : {}) : null;
+      const link = running ? readDashboardLink(opts.dataDir, { nowMs: now(), ...(opts.dashboardPidAlive ? { pidAlive: opts.dashboardPidAlive } : {}) }) : null;
       return link ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
