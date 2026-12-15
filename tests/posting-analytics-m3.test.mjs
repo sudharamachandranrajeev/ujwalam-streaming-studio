@@ -248,39 +248,67 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal((await raw(p2, { url: '/api/analytics', headers: { 'x-ujwalam-token': off.token } })).status, 404);
   });
 
-  test('studio: GET ui/api/posts/analytics reads the monitor file read only; Connect again runs the sign-in on the click only', async () => {
-    const KEY = 'k'.repeat(48);
+  const KEY = 'k'.repeat(48);
+  /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
+   *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
+    if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
     const db = openAnalyticsDb(path.join(dataDir, 'posting', DB_NAME));
     db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing' });
     db.close();
-    assert.equal(byP(readAnalyticsView(dataDir)).youtube.state, 'needs-reconnect');
-    let signIns = 0; let release;
-    const gate = new Promise((r) => { release = r; });
-    const auth = { signIn: async () => { signIns += 1; await gate; return { port: 1 }; } };
+    const saved = { value: 'old-refresh-placeholder', sets: 0, get: async () => saved.value, set: async (v) => { saved.sets += 1; saved.value = v; } };
+    const calls = { signIns: 0, reads: 0 };
+    const makeAuth = (mem) => ({ signIn: async () => { calls.signIns += 1; if (gate) await gate; await mem.set('new-refresh-placeholder'); return { port: 1 }; }, accessToken: async () => 'tok-placeholder' });
+    const fetchImpl = async (url) => { calls.reads += 1; assert.match(String(url), /\/channels\?part=id&mine=true$/); return channelId ? res(200, { items: [{ id: channelId }] }) : res(500, {}); };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => NOW,
-      analyticsReconnect: { auth }, youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
+      analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl },
+      youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
-    try {
-      const cookie = (await raw(port, { url: `/login?k=${KEY}` })).headers['set-cookie'][0].split(';')[0];
-      const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).json().csrf;
-      const get = () => raw(port, { url: '/ui/api/posts/analytics', headers: { cookie } }).then((r) => r.json());
-      const post = () => raw(port, { method: 'POST', url: '/ui/api/posts/analytics/reconnect-youtube', body: '{}', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
-      let v = await get();
-      assert.equal(v.platforms.find((p) => p.platform === 'youtube').state, 'needs-reconnect');
-      assert.equal(signIns, 0, 'reading never signs in');
-      const a = await post();
-      assert.equal(a.status, 202); assert.match(a.json().text, /Google opened/);
-      assert.equal(signIns, 1);
-      assert.equal((await post()).status, 409, 'one sign-in at a time');
-      assert.equal((await get()).reconnect.running, true);
-      release();
-      await gate;
-      v = await get();
-      for (let i = 0; i < 20 && v.reconnect.running; i += 1) { await new Promise((r) => setImmediate(r)); v = await get(); }
-      assert.equal(v.reconnect.running, false); assert.equal(v.reconnect.error, null); assert.equal(v.reconnect.doneAt, new Date(NOW).toISOString());
-    } finally { await srv.close(); }
+    t.after(() => srv.close());
+    const cookie = (await raw(port, { url: `/login?k=${KEY}` })).headers['set-cookie'][0].split(';')[0];
+    const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).json().csrf;
+    const get = () => raw(port, { url: '/ui/api/posts/analytics', headers: { cookie } }).then((r) => r.json());
+    const post = () => raw(port, { method: 'POST', url: '/ui/api/posts/analytics/reconnect-youtube', body: '{}', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    /** Waits (event turns, no clock) until the sign-in in progress has settled. */
+    const settled = async () => { let v = await get(); for (let k = 0; k < 50 && v.reconnect.running; k += 1) { await new Promise((r) => setImmediate(r)); v = await get(); } return v; };
+    return { dataDir, saved, calls, get, post, settled };
+  }
+
+  test('studio: GET ui/api/posts/analytics reads the monitor file read only; never signs in by itself; one sign-in at a time', async (t) => {
+    let release; const gate = new Promise((r) => { release = r; });
+    const s = await studio(t, { gate });
+    assert.equal(byP(readAnalyticsView(s.dataDir)).youtube.state, 'needs-reconnect');
+    assert.equal((await s.get()).platforms.find((p) => p.platform === 'youtube').state, 'needs-reconnect');
+    assert.equal(s.calls.signIns, 0, 'reading never signs in');
+    const a = await s.post();
+    assert.equal(a.status, 202); assert.match(a.json().text, /Google opened/);
+    assert.equal((await s.post()).status, 409, 'one sign-in at a time');
+    release();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, null); assert.equal(v.reconnect.doneAt, new Date(NOW).toISOString());
   });
+
+  test('Connect again: the same channel replaces the saved main sign-in', async (t) => {
+    const s = await studio(t);
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, null); assert.match(v.reconnect.text, /Connected again/);
+    assert.equal(s.saved.value, 'new-refresh-placeholder'); assert.equal(s.saved.sets, 1);
+  });
+
+  for (const [name, o] of [['a different channel', { channelId: 'UCplaceholderOther0000001' }], ['an unknown main channel', { mainId: null, channelId: 'UCplaceholderOther0000001' }],
+    ['a failed channel read', { channelId: null }]]) {
+    test(`Connect again: ${name} keeps the old sign-in and says so in plain words`, async (t) => {
+      const s = await studio(t, o);
+      await s.post();
+      const v = await s.settled();
+      assert.equal(v.reconnect.error, 'reconnect-other-channel');
+      assert.equal(v.reconnect.text, 'That Google account is a different channel; nothing changed. Sign in with the posting channel.');
+      assert.equal(s.saved.value, 'old-refresh-placeholder'); assert.equal(s.saved.sets, 0, 'the saved sign-in is never written');
+      assert.ok(!JSON.stringify(v).includes('UCplaceholder'), 'no channel id in the answer');
+    });
+  }
 });

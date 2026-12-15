@@ -651,7 +651,12 @@ Column {
             pst = b;
             pstInfo = b.autoPostOn === false ? "Auto post is off (Settings > Features), so nothing is scheduled by itself." : "";
         });
-        Api.get("ui/api/posts/analytics", (ok, b) => { if (g === gen && ok && b) anl = b });
+        Api.get("ui/api/posts/analytics", (ok, b) => {
+            if (g !== gen || !ok || !b) return;
+            anl = b;
+            // D540 M3: the Connect again result (a different channel is refused in plain words)
+            if (b.reconnect && b.reconnect.text && !act("reconnect").busy) setAct("reconnect", false, b.reconnect.text, !!b.reconnect.error);
+        });
     }
     function pstWhy(b, err) {
         const e = (b && b.error) ? b.error : err;
