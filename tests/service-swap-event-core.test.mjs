@@ -199,7 +199,7 @@ test('processes: 20 swaps under numbered chat, 0 lost, 0 duplicated, one client 
   assert.equal(status.live.liveState, 'live');
   assert.deepEqual(unexpected, []);
   assert.equal(front.stats().forcedCuts, 0);
-  t.diagnostic(`swaps 20, chat sent ${sent}, received ${client.st.seqs.length}, rpc ok ${rpc.ok}, held ${front.stats().held}`);
+  t.diagnostic(`swaps 20, chat sent ${sent}, received ${client.st.seqs.length}, rpc ok ${rpc.ok}, held ${front.stats().held}, slowest swap ${Math.max(...slot.history().map((h) => h.ms))} ms`);
 });
 
 test('processes: a crashing new build is rolled back; the old core keeps serving with no event lost', async (t) => {
@@ -215,7 +215,11 @@ test('processes: a crashing new build is rolled back; the old core keeps serving
   const fport = await front.listen();
   t.after(() => front.close());
   const unexpected = [];
-  const slot = createEventCoreSlot({ front, root: REPO, spawn: r.spawnFor(mock, fport), systemToken: r.tokens.system, onLine: (l) => r.lines.push(l), onUnexpectedExit: (c, code) => unexpected.push(code), timeouts: { check: 2000 } });
+  // The slot keeps the product's own deadlines. Full CI run 2 (2026-12-15, "kept-old" for the good build): the short
+  // check was set on the slot, so the good build's real check (standby API up and Streamer.bot connected) raced 2 s
+  // under load. Only the hung build's swap gets the short check now: it never becomes healthy, so its timeout is the
+  // reason asserted (test-rules rule 4), and no real start races it.
+  const slot = createEventCoreSlot({ front, root: REPO, spawn: r.spawnFor(mock, fport), systemToken: r.tokens.system, onLine: (l) => r.lines.push(l), onUnexpectedExit: (c, code) => unexpected.push(code) });
   const port0 = await slot.start();
   for (let i = 0; i < 100 && !(mock.clientCount() > 0 && mock.subscriptions().some((s) => s.length)); i++) await sleep(50);
   const client = sse(fport, r.tokens.api);
@@ -224,19 +228,22 @@ test('processes: a crashing new build is rolled back; the old core keeps serving
   let sent = 0;
   const emitter = setInterval(() => { mock.emit(chat(++sent)); }, 5);
   const a = await slot.swap(crash);
-  const b = await slot.swap(hang);
-  const c = await slot.swap(REPO); // a good build still swaps afterwards
+  const b = await slot.swap(hang, { timeouts: { check: 2000 } });
+  const c = await slot.swap(REPO); // a good build still swaps afterwards, on the product's deadlines
   await sleep(300);
   clearInterval(emitter);
-  await sleep(500);
+  // The last chat sent reached the client (events arrive in order): wait for it, not for a fixed time.
+  await until(() => client.st.seqs.includes(sent), `chat ${sent}`, Infinity);
   await slot.stop();
   await mock.close();
-  assert.equal(a.result, 'kept-old');
+  const why = (s) => JSON.stringify(s.history);
+  assert.equal(a.result, 'kept-old', why(a));
   assert.match(a.history.find((h) => !h.ok).error, /exited \(3\)/);
-  assert.equal(b.result, 'kept-old');
-  assert.match(b.history.find((h) => !h.ok).error, /timed out/);
-  assert.equal(c.result, 'swapped');
+  assert.equal(b.result, 'kept-old', why(b));
+  assert.match(b.history.find((h) => !h.ok).error, /check timed out after 2000 ms/, 'the per-swap check deadline applied');
+  assert.equal(c.result, 'swapped', why(c));
   assert.notEqual(front.backendPort(), port0);
+  t.diagnostic(`good swap steps: ${c.history.map((h) => `${h.action} ${h.ms} ms`).join(', ')}`);
   const { missing, dup } = checkSeqs(client.st.seqs, sent);
   assert.deepEqual({ missing: missing.length, dup: dup.length, connections: client.st.connections }, { missing: 0, dup: 0, connections: 1 });
   assert.deepEqual(unexpected, []);

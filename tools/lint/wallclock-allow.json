@@ -70,7 +70,7 @@
   "tests/py/test_render_watch.py": 1,
   "tests/rareui-slice1.test.mjs": 1,
   "tests/rareui-slice2.test.mjs": 1,
-  "tests/service-swap-event-core.test.mjs": 4,
+  "tests/service-swap-event-core.test.mjs": 3,
   "tests/service-swap-front.test.mjs": 1,
   "tests/service-swap-ui-worker.test.mjs": 2,
   "tests/stall-tracer-service.test.mjs": 1,

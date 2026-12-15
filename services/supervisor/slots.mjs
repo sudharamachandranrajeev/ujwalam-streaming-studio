@@ -128,7 +128,8 @@ const SWAP_RE = /^\[swap\] (handed-off|active|failed) ?(.*)$/;
 /**
  * opts: { front, root, spawn(root, { standby }) -> ChildProcess (stdin and stdout pipes; argv/env are the caller's,
  * --swap-control and --public-port included), systemToken, onLine?(line), onUnexpectedExit?, onSpawn?, onGone?, log?,
- * timeouts? }. start() -> port; swap(root) -> runSwap result.
+ * timeouts? }. start() -> port; swap(root, { timeouts? }) -> runSwap result. The per-swap timeouts go over the slot's
+ * own for that one swap only (a test proving a hung build with a short check keeps the real deadline for the next).
  */
 export function createEventCoreSlot(opts) {
   const st = slotBase({ ...opts, name: 'event-core' });
@@ -164,7 +165,7 @@ export function createEventCoreSlot(opts) {
     root: () => st.root,
     busy: () => st.busy,
     history: () => [...st.swaps],
-    async swap(root) {
+    async swap(root, { timeouts } = {}) {
       const old = st.current;
       if (!old) return { result: 'refused', reason: 'not started' };
       let neu = null;
@@ -233,7 +234,7 @@ export function createEventCoreSlot(opts) {
           front.setBackend(st.current.port);
           return { port: st.current.port };
         },
-      }, opts.timeouts);
+      }, { ...opts.timeouts, ...timeouts });
       return r;
     },
     async stop() {
