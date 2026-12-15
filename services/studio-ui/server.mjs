@@ -517,7 +517,7 @@ export function createStudioServer(opts) {
   const updatesLink = opts.updates !== undefined ? opts.updates
     : liveSession && process.env.UJWALAM_PARENT_PIPE === '1' ? updatesClient() : null;
   // D540 M1 round 5: the launcher applies "Keep posting when Ujwalam is closed" (no launcher link: nothing applied).
-  const keepPostingLink = keepPostingClient(process.env.UJWALAM_PARENT_PIPE === '1' ? {} : { proc: {} });
+  const keepPostingLink = keepPostingClient();
   const updatesState = () => (opts.updatesStatus ? opts.updatesStatus() : typeof opts.dataDir === 'string' ? readUpdatesStatus(opts.dataDir, liveSession) : null);
   // Idle load (2026-11-18): the status tick reads settings.json, clips/status.json and the recovery status again only
   // when the file changed (services/common/stat-cache.mjs); dataDir must be a string to call these.

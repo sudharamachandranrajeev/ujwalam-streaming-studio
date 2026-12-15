@@ -105,7 +105,7 @@ const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createPostingSwitch, passGuard as postingPassGuard } from '../posting/posting-switch.mjs';
-import { installedRoot, serveKeepPosting } from '../posting/monitor-autostart.mjs';
+import { LAUNCHER_LINK_ENV, installedRoot, keepPostingQueue, serveKeepPosting } from '../posting/monitor-autostart.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
 import { clipsFolder, folderProblem, readSettings, replaysFolder, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
@@ -336,7 +336,17 @@ export const headlessLoginScript = (env = process.env) => typeof env.UJWALAM_BRO
 // launcher plus this marker. When the launcher dies, even by a hard kill that sends no signal on Windows, the pipes
 // close and the children stop by themselves (the host only once no stream or recording runs) instead of being left
 // as orphans holding devices and ports. Nothing is ever written to the pipes.
-const PARENT_PIPE = Object.freeze({ UJWALAM_PARENT_PIPE: '1' });
+const PARENT_PIPE = Object.freeze({ [LAUNCHER_LINK_ENV]: '1' });
+
+/** A UI server process's environment: the base, the launcher-link marker (D234, D540 M1 round 6), then extra. */
+export const uiServerEnv = (base, extra = {}) => ({ ...base, ...PARENT_PIPE, ...extra });
+
+/**
+ * D540 M1 round 6: the launcher's queue for "Keep posting when Ujwalam is closed", made once per launcher: the Run
+ * value and the tray program of the install this launcher runs from (repo), never of a UI server's folder (one swapped
+ * in from <data>\live\releases\ runs from another). installed, apply: the seams for tests.
+ */
+export const uiKeepPosting = ({ dataDir, repo = REPO, installed = installedRoot, apply }) => keepPostingQueue({ root: installed(repo), dataDir, ...(apply ? { apply } : {}) });
 
 export function coreEnv({ coreTokens, hostMarkersToken, base = process.env }) {
   const env = { ...base, UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: coreTokens.system, UJWALAM_HOST_MARKERS_TOKEN: hostMarkersToken };
@@ -2286,17 +2296,17 @@ export async function main(argv = process.argv.slice(2)) {
   // key's state (used or not, its age, failures, lock) from the old process inside the front's switch (Codex review P2,
   // security), so a login URL already used can never log in again after a swap.
   let uiSpawned = 0;
-  const postingRoot = installedRoot(REPO); // null in a checkout: nothing is registered or started
+  const keepPosting = uiKeepPosting({ dataDir }); // root null in a checkout: nothing is registered or started
   const spawnUi = (root) => {
     const first = uiSpawned++ === 0;
     const c = spawn(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...uiArgs.slice(1)], {
       stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303)
-      env: { ...process.env, ...PARENT_PIPE, [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' },
+      env: uiServerEnv(process.env, { [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' }),
     });
     // D540 M1 round 5: "Keep posting when Ujwalam is closed" is applied here, for every UI server process (also one
     // swapped in from <data>\live\releases\): the Run value and the tray program of this launcher's install, the
     // tray started detached as this launcher's child, so it is in no tree that is ended (the UI server's is).
-    serveKeepPosting(c, { root: postingRoot, dataDir });
+    serveKeepPosting(c, { queue: keepPosting });
     // Every UI server process serves the one authority; only the exit of the current one closes it (LU3).
     serveAuthority(c, authority, { isOwner: (x) => !uiSlot || x === uiSlot.child(), gate: startGate });
     serveUpdates(c, updates); // LU7: an Apply now click on the control page or in the studio

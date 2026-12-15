@@ -6164,6 +6164,21 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
        server's worker ends. The stop file is written right after the second start; the second tray is read from the
        second monitor's parent; the fixtures' lifetime and every wait's cap come from one constant.
     5. A stale comment on the scan's time in `monitor-owner.mjs` is corrected.
+  - **Fifth review fixes (same reviewer, 2026-12-15):**
+    1. The launcher's event loop never waits on another program for the toggle: `reg.exe` runs with `execFile` (async,
+       System32 path, hidden, 15 s timeout), the tray with `spawn`. The launcher applies changes one at a time, in order
+       (one queue per launcher, shared by every UI server process); while one runs only the newest waiting change is
+       kept, and the changes it replaced are answered `superseded`. So the Run value always ends as the switch's last
+       position.
+    2. A fake launcher as its own process (the real queue and tray start) ends its UI server's tree and exits; the
+       tray and its monitor keep running. `launch.mjs` exports the two pieces `spawnUi` uses (`uiServerEnv`, the
+       launcher-link marker; `uiKeepPosting`, the queue with `installedRoot(REPO)`), and the UI server links only when
+       that marker is set.
+    3. The test fixtures end on the test's signal (stop or quit file, or the temp folder removed); an orphan guard of
+       10 min, far above the sum of every wait of the test (about 4 min), ends them otherwise and is logged as such;
+       the test checks that each monitor ended on its stop.
+    4. `ujwalam-start.exe` opens the launcher log with `FILE_SHARE_DELETE`, so a later start's log tidy can remove an
+       old log that a running launcher still writes.
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
     `tests/posting-monitor-detach.test.mjs` (the real tray program, started by the launcher for a swapped-in UI server,
     outlives the tree kill of that server, while the server's other child ends; a second start waits for the first

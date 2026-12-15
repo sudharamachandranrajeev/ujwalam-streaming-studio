@@ -298,6 +298,40 @@ test process as the launcher with a fake registry): 1 test, 1 pass (3.9 s).
   `studio-swap-launcher`, `studio-launch-d327`; the final code): 998 tests, 997 pass, 1 skip (the full package
   build), 0 fail.
 
+## Fifth review fixes (same reviewer; the list is in the D540 entry of the decisions file)
+
+`tests/posting-keep-posting.test.mjs` (new; 4 tests, 4 pass; classed heavy because it imports `node:child_process`
+to replace its functions, it starts no process):
+- 1: four quick switch sequences against a fake registry whose calls answer newest first: the Run value ends as the
+  last position each time, never two registry calls at once, the first and the newest change run, the ones between
+  are `superseded`. Control (a copy with a queue that runs every change at once, not committed): it fails at "the Run
+  value follows the last position (true,false,true,false)". A failing change does not stop the next one.
+- 1: `spawnSync`, `execSync` and `execFileSync` replaced by throwing fakes, `execFile` and `spawn` by fakes
+  (`syncBuiltinESMExports`): on and off through the real `serveKeepPosting`, queue, `applyKeepPosting`, `regExe` and
+  tray start: no sync call; reg.exe by its System32 path, hidden, 15 s timeout (`add`, then `query`, `delete`); the
+  tray spawned detached.
+- 2: `uiKeepPosting` asks `installedRoot` for the launcher's own folder; two UI server environments from
+  `uiServerEnv` carry the marker and are served by the one queue with that root; the `spawnUi` source uses both.
+`tests/posting-monitor.test.mjs` (68 tests, 68 pass): an open channel without the marker is no launcher.
+
+`tests/posting-monitor-detach.test.mjs` (heavy, rewritten; 1 test, 1 pass, 4.2 s): the fake launcher
+(`tests/fixtures/posting-detach/launcher.mjs`, its own Node process) starts the UI server from
+`<data>\live\releases\ui-1`; the tray's parent is the launcher; on the quit file the launcher ends the UI server's
+tree and exits 0; launcher, UI server and worker are gone (pid and creation time) while the tray and its monitor are
+the same processes and answer a ping; no monitor ended before the stop; both monitors ended with `why: "stop"`.
+Every wait is capped; the worst case of all caps is about 246 s (asserted to be at most half the 10 min guard). No
+tray, node or temp folder was left (process list and `%TEMP%`).
+
+`ujwalam-start.exe` (rebuilt, no warning), run from a scratch folder with `UJWALAM_DATA_ROOT` in scratch and a
+stand-in `run-installed.mjs` that removes `UJWALAM_LAUNCH_LOG` while the stub holds it: "removed", no log left. The
+same with the stub of the installed copy (read only, copied to scratch): `EPERM`, the log stays.
+
+- `npm run lint`: 0 findings.
+- All posting-related files serially at BelowNormal, headless (the fourth-round set plus `posting-keep-posting`: 64
+  files, incl. `kill-tree` and the launcher tests `service-swap-launcher`, `studio-swap-launcher`,
+  `studio-launch-d327`; the rebuilt studio, the final code): 1002 tests, 1001 pass, 1 skip (the full package build),
+  0 fail.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).

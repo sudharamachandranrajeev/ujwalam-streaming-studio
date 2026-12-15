@@ -22,7 +22,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { PASS_LOCK_NAME, RUN_NOW_NAME, createPostChain, requestRunNow, withScheduleLock } from '../services/posting/auto-chain.mjs';
 import { EventEmitter } from 'node:events';
-import { KEEP_POSTING_MSG, RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, keepPostingClient, keepPostingWhy, runPointsInto, serveKeepPosting } from '../services/posting/monitor-autostart.mjs';
+import { KEEP_POSTING_MSG, LAUNCHER_LINK_ENV, RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, keepPostingClient, keepPostingQueue, keepPostingWhy, runPointsInto, serveKeepPosting } from '../services/posting/monitor-autostart.mjs';
 import { startTrayDetached, trayEnv } from '../services/posting/start-detached.mjs';
 import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, NO_START_CHECK, OTHER_HOST, OWNER_NAME, STALE_MS, UNKNOWN_TTL_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createCheckoutTest, createStartCheck, hostState, liveView, listAfterRuns, monitorOwns,
   monitorView, otherHosts, ownerVerdict, parseHostsLine, readOwner, readPause, requestQuit, runsRootOf, setPause, takeQuit, writeStudioStatus } from '../services/posting/monitor-owner.mjs';
@@ -790,6 +790,7 @@ describe('D540 M1 the Settings toggle on an installed copy (fake registry and st
     assert.deepEqual(other.calls.map((c) => c[0]), ['query']);
     assert.equal(runPointsInto('nothing', root), false);
   });
+  const LINKED = { [LAUNCHER_LINK_ENV]: '1' }; // the marker a launcher puts in its UI server processes' environment
   /** A launcher and one UI server process joined by a fake IPC channel (messages pass on a microtask, like the real one). */
   const ipcPair = () => {
     const server = new EventEmitter(); const child = new EventEmitter();
@@ -802,11 +803,12 @@ describe('D540 M1 the Settings toggle on an installed copy (fake registry and st
     const asked = [];
     const apply = async (a) => { asked.push(a); return a.on ? { applied: true, registered: true, handedOver: true } : { applied: true, registered: false, removed: true }; };
     const data = path.join('C:\\', 'D');
+    const queue = keepPostingQueue({ root, dataDir: data, apply }); // one per launcher, shared by its UI server processes
     for (const from of [root, path.join(data, 'live', 'releases', 'ui-2'), null]) {
       const { server, child } = ipcPair();
       child.root = from; // where that UI server's code runs from: never used for the toggle
-      serveKeepPosting(child, { root, dataDir: data, apply });
-      const link = keepPostingClient({ proc: server });
+      serveKeepPosting(child, { queue });
+      const link = keepPostingClient({ proc: server, env: LINKED });
       assert.deepEqual(await link.apply({ on: true }), { applied: true, registered: true, handedOver: true, ok: true, code: 'handed-over' });
       assert.deepEqual(await link.apply({ on: false }), { applied: true, registered: false, removed: true, ok: true, code: 'off' });
     }
@@ -815,8 +817,8 @@ describe('D540 M1 the Settings toggle on an installed copy (fake registry and st
   test('round 5: the launcher\'s answers: not started, not installed, a failed apply, a bad request', async () => {
     const answers = [{ applied: true, registered: true, handedOver: false }, { applied: false, why: 'not-installed' }];
     const { server, child } = ipcPair();
-    serveKeepPosting(child, { root: null, dataDir: 'C:\\D', apply: async () => { const a = answers.shift(); if (!a) throw new Error('reg'); return a; } });
-    const link = keepPostingClient({ proc: server });
+    serveKeepPosting(child, { queue: keepPostingQueue({ root: null, dataDir: 'C:\\D', apply: async () => { const a = answers.shift(); if (!a) throw new Error('reg'); return a; } }) });
+    const link = keepPostingClient({ proc: server, env: LINKED });
     assert.deepEqual(await link.apply({ on: true }), { applied: true, registered: true, handedOver: false, ok: false, code: 'not-started' });
     assert.deepEqual(await link.apply({ on: true }), { applied: false, why: 'not-installed', ok: false, code: 'not-installed' });
     assert.deepEqual(await link.apply({ on: true }), { applied: false, why: 'failed', ok: false, code: 'failed' });
@@ -829,11 +831,13 @@ describe('D540 M1 the Settings toggle on an installed copy (fake registry and st
     assert.deepEqual(got.map((m) => [m.id, m.ok, m.code]), [[99, false, 'bad-request'], [100, false, 'bad-request']]);
   });
   test('round 5: a UI server without a launcher applies nothing and says why; a launcher that does not answer is reported', async () => {
-    assert.deepEqual(await keepPostingClient({ proc: {} }).apply({ on: true }), { applied: false, why: 'no-launcher', ok: false, code: 'no-launcher' });
+    assert.deepEqual(await keepPostingClient({ proc: {}, env: LINKED }).apply({ on: true }), { applied: false, why: 'no-launcher', ok: false, code: 'no-launcher' });
     const closed = new EventEmitter(); closed.send = () => { throw new Error('closed'); }; closed.connected = false;
-    assert.equal((await keepPostingClient({ proc: closed }).apply({ on: true })).why, 'no-launcher');
-    const silent = new EventEmitter(); silent.connected = true; silent.send = () => true; // never answers
-    assert.equal((await keepPostingClient({ proc: silent, timeoutMs: 1 }).apply({ on: true })).why, 'no-answer');
+    assert.equal((await keepPostingClient({ proc: closed, env: LINKED }).apply({ on: true })).why, 'no-launcher');
+    const silent = new EventEmitter(); silent.connected = true; let sent = 0; silent.send = () => { sent++; return true; }; // never answers
+    assert.equal((await keepPostingClient({ proc: silent, env: {} }).apply({ on: true })).why, 'no-launcher', 'an open channel without the launcher marker is no launcher');
+    assert.equal(sent, 0);
+    assert.equal((await keepPostingClient({ proc: silent, env: LINKED, timeoutMs: 1 }).apply({ on: true })).why, 'no-answer');
     assert.match(keepPostingWhy('no-launcher'), /no launcher/);
     assert.match(keepPostingWhy('odd'), /not applied \(odd\)/);
   });
