@@ -261,6 +261,43 @@ polite close of A, B starts its monitor; a polite close of B ends it; no stray n
   and the launcher tests `service-swap-launcher`, `studio-swap-launcher`, `studio-launch-d327`: 64 files, the rebuilt
   studio, the final code): 1001 tests, 1000 pass, 1 skip (the full package build), 0 fail.
 
+## Fourth review fixes (same reviewer; the list is in the D540 entry of the decisions file)
+
+The tree walk of the third round (`spareExes`, `kill-tree-spare.test.mjs`) is reverted; the lines above about it
+describe that earlier state. `services/common/kill-tree.mjs` is byte for byte the version before the third round.
+
+Who ends the launcher's tree (checked by `grep -rn "killChildTree\|killTree(" services tools app/studio/src` and the
+sources): nothing. `ujwalam-start.exe` (`app/studio/src/start_stub.cpp`) starts it with `CreateProcessW` and only
+waits (no job object; the one job object in the code is the host's overlay helper, `app/host/src/overlay.cpp`); the
+launcher's own `killChildTree` calls target its children (UI server, host, workers); `services/supervisor/slots.mjs`
+ends swap slots (UI server, event core); `record-clips.mjs` and `reel-styles.mjs` end clip jobs; the installer ends
+programs by pid without `/T` (`tools/package/ujwalam.iss` `CloseUnder`). A detached child is outside Node's
+kill-on-close job.
+
+`tests/posting-monitor.test.mjs` (light; 68 tests, 68 pass):
+- 1, 3: a fake IPC pair: the launcher applies the toggle with its own install root and data folder for UI server
+  processes run from the install, from `<data>\live\releases\ui-2` and from nowhere known (the asker's folder is never
+  used); replies `handed-over`/`off` with `ok: true`; `not-started`, `not-installed`, a throwing apply (`failed`) with
+  `ok: false`; a bad request (`on` not a boolean, another op) is refused; another message type is not answered.
+- 1: a UI server without a launcher link, or with a closed one, gets `no-launcher`; one whose launcher never answers
+  gets `no-answer`; the log text says why.
+
+`tests/posting-monitor-detach.test.mjs` (heavy, rewritten; the real `ujwalam-posting.exe` in a staged install, the
+test process as the launcher with a fake registry): 1 test, 1 pass (3.9 s).
+- 1, 3, 4: the fake UI server runs from `<data>\live\releases\ui-1`, asks over real IPC and gets `handed-over`; the Run
+  value written is the staged install's tray (not the release folder); the process list shows the tray as the
+  launcher's child, not the server's; `killChildTree(server)` (taskkill /T): the server's worker ends, the tray and
+  its monitor are the same processes (pid and creation time) and the monitor answers a ping.
+- 4: the stop file is written right after the second start reports ok; the second monitor starts after the first
+  monitor's end with no other start between; the second tray is taken from that monitor's parent pid. The fixtures
+  end by themselves after `UJWALAM_FIXTURE_LIFE_MS`, the same constant every wait's cap is computed from.
+- 2: the test's process list sets UTF-8 output. No tray, node or temp folder was left (process list and `%TEMP%`).
+- `npm run lint`: 0 findings. The tray program is unchanged this round (no rebuild).
+- All posting-related files serially at BelowNormal, headless (the same set as the third round without
+  `kill-tree-spare`: 63 files, incl. `kill-tree` and the launcher tests `service-swap-launcher`,
+  `studio-swap-launcher`, `studio-launch-d327`; the final code): 998 tests, 997 pass, 1 skip (the full package
+  build), 0 fail.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).

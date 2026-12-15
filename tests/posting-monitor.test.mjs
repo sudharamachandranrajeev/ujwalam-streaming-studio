@@ -22,7 +22,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { PASS_LOCK_NAME, RUN_NOW_NAME, createPostChain, requestRunNow, withScheduleLock } from '../services/posting/auto-chain.mjs';
 import { EventEmitter } from 'node:events';
-import { RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, runPointsInto } from '../services/posting/monitor-autostart.mjs';
+import { KEEP_POSTING_MSG, RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, keepPostingClient, keepPostingWhy, runPointsInto, serveKeepPosting } from '../services/posting/monitor-autostart.mjs';
 import { startTrayDetached, trayEnv } from '../services/posting/start-detached.mjs';
 import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, NO_START_CHECK, OTHER_HOST, OWNER_NAME, STALE_MS, UNKNOWN_TTL_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createCheckoutTest, createStartCheck, hostState, liveView, listAfterRuns, monitorOwns,
   monitorView, otherHosts, ownerVerdict, parseHostsLine, readOwner, readPause, requestQuit, runsRootOf, setPause, takeQuit, writeStudioStatus } from '../services/posting/monitor-owner.mjs';
@@ -789,6 +789,53 @@ describe('D540 M1 the Settings toggle on an installed copy (fake registry and st
     assert.equal((await applyKeepPosting({ on: false, root, reg: other.reg, nowMs: T0 })).removed, false);
     assert.deepEqual(other.calls.map((c) => c[0]), ['query']);
     assert.equal(runPointsInto('nothing', root), false);
+  });
+  /** A launcher and one UI server process joined by a fake IPC channel (messages pass on a microtask, like the real one). */
+  const ipcPair = () => {
+    const server = new EventEmitter(); const child = new EventEmitter();
+    server.connected = true; child.connected = true;
+    server.send = (m) => { queueMicrotask(() => child.emit('message', structuredClone(m))); return true; };
+    child.send = (m) => { queueMicrotask(() => server.emit('message', structuredClone(m))); return true; };
+    return { server, child };
+  };
+  test('round 5: the launcher applies the toggle with its own install root and data folder, for every UI server process (also one swapped in from <data>\\live\\releases)', async () => {
+    const asked = [];
+    const apply = async (a) => { asked.push(a); return a.on ? { applied: true, registered: true, handedOver: true } : { applied: true, registered: false, removed: true }; };
+    const data = path.join('C:\\', 'D');
+    for (const from of [root, path.join(data, 'live', 'releases', 'ui-2'), null]) {
+      const { server, child } = ipcPair();
+      child.root = from; // where that UI server's code runs from: never used for the toggle
+      serveKeepPosting(child, { root, dataDir: data, apply });
+      const link = keepPostingClient({ proc: server });
+      assert.deepEqual(await link.apply({ on: true }), { applied: true, registered: true, handedOver: true, ok: true, code: 'handed-over' });
+      assert.deepEqual(await link.apply({ on: false }), { applied: true, registered: false, removed: true, ok: true, code: 'off' });
+    }
+    assert.deepEqual(asked, [1, 2, 3].flatMap(() => [{ on: true, dataDir: data, root }, { on: false, dataDir: data, root }]));
+  });
+  test('round 5: the launcher\'s answers: not started, not installed, a failed apply, a bad request', async () => {
+    const answers = [{ applied: true, registered: true, handedOver: false }, { applied: false, why: 'not-installed' }];
+    const { server, child } = ipcPair();
+    serveKeepPosting(child, { root: null, dataDir: 'C:\\D', apply: async () => { const a = answers.shift(); if (!a) throw new Error('reg'); return a; } });
+    const link = keepPostingClient({ proc: server });
+    assert.deepEqual(await link.apply({ on: true }), { applied: true, registered: true, handedOver: false, ok: false, code: 'not-started' });
+    assert.deepEqual(await link.apply({ on: true }), { applied: false, why: 'not-installed', ok: false, code: 'not-installed' });
+    assert.deepEqual(await link.apply({ on: true }), { applied: false, why: 'failed', ok: false, code: 'failed' });
+    const got = [];
+    server.on('message', (m) => got.push(m));
+    server.send({ t: KEEP_POSTING_MSG, id: 99, op: 'apply', on: 'yes' });
+    server.send({ t: KEEP_POSTING_MSG, id: 100, op: 'start-anything', on: true });
+    server.send({ t: 'ujwalam-update', id: 101, op: 'apply', on: true }); // another message type: not answered here
+    await flush();
+    assert.deepEqual(got.map((m) => [m.id, m.ok, m.code]), [[99, false, 'bad-request'], [100, false, 'bad-request']]);
+  });
+  test('round 5: a UI server without a launcher applies nothing and says why; a launcher that does not answer is reported', async () => {
+    assert.deepEqual(await keepPostingClient({ proc: {} }).apply({ on: true }), { applied: false, why: 'no-launcher', ok: false, code: 'no-launcher' });
+    const closed = new EventEmitter(); closed.send = () => { throw new Error('closed'); }; closed.connected = false;
+    assert.equal((await keepPostingClient({ proc: closed }).apply({ on: true })).why, 'no-launcher');
+    const silent = new EventEmitter(); silent.connected = true; silent.send = () => true; // never answers
+    assert.equal((await keepPostingClient({ proc: silent, timeoutMs: 1 }).apply({ on: true })).why, 'no-answer');
+    assert.match(keepPostingWhy('no-launcher'), /no launcher/);
+    assert.match(keepPostingWhy('odd'), /not applied \(odd\)/);
   });
 });
 

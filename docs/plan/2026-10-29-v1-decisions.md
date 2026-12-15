@@ -6147,8 +6147,25 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
        separator, in lower case: one data folder written two ways is one tray.
     8. The fake monitor ends when the test's folder is gone, and the test's clean-up writes the stop file before it
        removes the folder.
+  - **Fourth review fixes (same reviewer, 2026-12-15; they replace third-review item 4):**
+    1. The launcher starts the tray, not the UI server. The UI server asks over its IPC channel (the pattern of the
+       update clicks); the launcher writes the Run value and starts `ujwalam-posting.exe` detached, as its own child,
+       without the session secrets, and replies `{ ok, code }` (`handed-over`, `not-started`, `off`, `not-installed`,
+       `no-tray-exe`, `failed`). Nothing ends the launcher's process tree: `ujwalam-start.exe` waits for it (no job
+       object), the launcher ends each of its children with that child's tree, and the installer ends processes by
+       pid without `/T`. So the tray is in no tree that is ever ended. The tree walk of the third round is reverted:
+       `kill-tree.mjs` is back to `taskkill /T` (no process list on the launcher's loop). A UI server without a
+       launcher applies nothing and logs why (`no launcher`).
+    2. (Process-list encoding) moot after the revert; the one process list left, in the heavy test, sets UTF-8 output.
+    3. The install root and the data folder come from the launcher (`installedRoot(REPO)`, its `--data-dir`), so a UI
+       server swapped in from `<data>\live\releases\` gets the same Run value and tray.
+    4. The heavy test: this test process plays the launcher; the fake UI server runs from a release folder, asks over
+       real IPC, and is ended with `killChildTree`; the tray (the launcher's child) and its monitor live on, the
+       server's worker ends. The stop file is written right after the second start; the second tray is read from the
+       second monitor's parent; the fixtures' lifetime and every wait's cap come from one constant.
+    5. A stale comment on the scan's time in `monitor-owner.mjs` is corrected.
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
-    `tests/posting-monitor-detach.test.mjs` (the real tray program outlives the launcher's tree kill of the UI server
-    that started it, while the server's other child ends; a second start waits for the first tray and takes over),
-    `tests/kill-tree-spare.test.mjs` (the tree walk with fake process lists),
+    `tests/posting-monitor-detach.test.mjs` (the real tray program, started by the launcher for a swapped-in UI server,
+    outlives the tree kill of that server, while the server's other child ends; a second start waits for the first
+    tray and takes over),
     `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.

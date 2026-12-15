@@ -105,7 +105,7 @@ const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createPostingSwitch, passGuard as postingPassGuard } from '../posting/posting-switch.mjs';
-import { installedRoot, trayExeOf } from '../posting/monitor-autostart.mjs';
+import { installedRoot, serveKeepPosting } from '../posting/monitor-autostart.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
 import { clipsFolder, folderProblem, readSettings, replaysFolder, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
@@ -2286,16 +2286,17 @@ export async function main(argv = process.argv.slice(2)) {
   // key's state (used or not, its age, failures, lock) from the old process inside the front's switch (Codex review P2,
   // security), so a login URL already used can never log in again after a swap.
   let uiSpawned = 0;
+  const postingRoot = installedRoot(REPO); // null in a checkout: nothing is registered or started
   const spawnUi = (root) => {
     const first = uiSpawned++ === 0;
     const c = spawn(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...uiArgs.slice(1)], {
       stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303)
       env: { ...process.env, ...PARENT_PIPE, [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' },
     });
-    // D540 M1 (review round 4): the posting tray this UI server may start (Settings, "Keep posting when Ujwalam is
-    // closed") outlives the studio: the tree kill of this process leaves that program alone (kill-tree.mjs spare).
-    const installed = installedRoot(root);
-    c.spareExes = installed ? [trayExeOf(installed)] : [];
+    // D540 M1 round 5: "Keep posting when Ujwalam is closed" is applied here, for every UI server process (also one
+    // swapped in from <data>\live\releases\): the Run value and the tray program of this launcher's install, the
+    // tray started detached as this launcher's child, so it is in no tree that is ended (the UI server's is).
+    serveKeepPosting(c, { root: postingRoot, dataDir });
     // Every UI server process serves the one authority; only the exit of the current one closes it (LU3).
     serveAuthority(c, authority, { isOwner: (x) => !uiSlot || x === uiSlot.child(), gate: startGate });
     serveUpdates(c, updates); // LU7: an Apply now click on the control page or in the studio

@@ -3,11 +3,14 @@
 // folder <R> (copied to <R>\services\posting\monitor.mjs, next to the real ujwalam-posting.exe). The real tray starts it.
 // It appends {"ev":"start",pid,ppid} to <R>\sig\events.jsonl (ppid = the tray) and {"ev":"end",pid} before it ends,
 // answers each <R>\sig\ping file with a pong file holding its pid, and on a <R>\sig\stop file removes it and ends with
-// exit 0 (the tray then ends too). It also ends when <R> is gone, and after two minutes.
+// exit 0 (the tray then ends too). It also ends when <R> is gone, and after UJWALAM_FIXTURE_LIFE_MS (set by the test,
+// the same value its waits are capped by; without it the fixture ends at once).
 import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const life = Number(process.env.UJWALAM_FIXTURE_LIFE_MS);
+if (!(life > 0)) process.exit(2);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const sig = path.join(root, 'sig');
 const f = (n) => path.join(sig, n);
@@ -22,4 +25,4 @@ setInterval(() => {
   if (existsSync(f('stop'))) { rmSync(f('stop'), { force: true }); end(); }
   if (existsSync(f('ping'))) { rmSync(f('ping'), { force: true }); writeFileSync(f('pong'), String(process.pid)); }
 }, 50);
-setTimeout(end, 120_000).unref();
+setTimeout(end, life).unref();

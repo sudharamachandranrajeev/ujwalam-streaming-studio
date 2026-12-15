@@ -290,8 +290,8 @@ function hostOf(dataDir, { pidAlive, startCheck, scan = null }) {
   if (scan && Array.isArray(scan.list)) {
     const e = scan.list.find((h) => h?.pid === j.pid);
     if (e) return Number.isFinite(e.start) && Number.isFinite(at) && startVerdict(e.start, at) === 'other' ? none : running;
-    // Missing from the scan: another program now, but only when the scan surely came after the host started (the
-    // scan is stamped when it arrives, a moment after it was taken).
+    // Missing from the scan: another program now, but only when the scan surely came after the host started (atMs:
+    // the tray's own UTC clock, read just before it listed the processes; START_SLACK_MS is the margin).
     return Number.isFinite(at) && Number.isFinite(scan.atMs) && scan.atMs - at > START_SLACK_MS ? none : running;
   }
   return Number.isFinite(at) && startCheck(j.pid, at, START_SLACK_MS) === 'other' ? none : running;

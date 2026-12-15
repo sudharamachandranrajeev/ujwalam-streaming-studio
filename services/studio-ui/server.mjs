@@ -36,7 +36,7 @@ import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } fro
 import { createYoutubeAuth } from '../posting/oauth.mjs';
 import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
 import { postingStatus } from '../posting/posting-status.mjs';
-import { MONITOR_FLAG, applyKeepPosting } from '../posting/monitor-autostart.mjs';
+import { MONITOR_FLAG, keepPostingClient, keepPostingWhy } from '../posting/monitor-autostart.mjs';
 import { IG_FLAG } from '../posting/instagram.mjs';
 import { MAIN as MAIN_CHANNEL } from '../posting/accounts.mjs';
 import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, createRulesSource, describeMode, liveBlock, planAuto, rankerMinScore } from '../posting/auto-post.mjs';
@@ -516,6 +516,8 @@ export function createStudioServer(opts) {
   // the state comes from the launcher's mirror file (versions per part, waiting items). opts.updates: test seam.
   const updatesLink = opts.updates !== undefined ? opts.updates
     : liveSession && process.env.UJWALAM_PARENT_PIPE === '1' ? updatesClient() : null;
+  // D540 M1 round 5: the launcher applies "Keep posting when Ujwalam is closed" (no launcher link: nothing applied).
+  const keepPostingLink = keepPostingClient(process.env.UJWALAM_PARENT_PIPE === '1' ? {} : { proc: {} });
   const updatesState = () => (opts.updatesStatus ? opts.updatesStatus() : typeof opts.dataDir === 'string' ? readUpdatesStatus(opts.dataDir, liveSession) : null);
   // Idle load (2026-11-18): the status tick reads settings.json, clips/status.json and the recovery status again only
   // when the file changed (services/common/stat-cache.mjs); dataDir must be a string to call these.
@@ -2259,11 +2261,12 @@ export function createStudioServer(opts) {
     if (id === PREVIEW_EDIT_FLAG && host.describe().kind === 'host') host.call('preview.setEditing', { enabled: on && !live }).catch(() => {});
     if (id === ELEMENTS_FLAG && !on && elementsRoutes) elementsRoutes.clearPreviewMode().catch(() => {});
     // D540 M1 "Keep posting when Ujwalam is closed": the sign-in start and the monitor follow the toggle (installed
-    // copies only; opts.keepPosting is the test seam). The toggle is saved either way.
+    // copies only). The launcher applies it (its install root and data folder; the tray is its child, never this
+    // process's: round 5); this process only asks (opts.keepPosting is the test seam). The toggle is saved either way.
     if (id === MONITOR_FLAG && typeof opts.dataDir === 'string') {
-      // The tray's start is awaited off the request; the log says what happened (handed over: Windows started it).
-      Promise.resolve().then(() => (opts.keepPosting ?? applyKeepPosting)({ on, dataDir: opts.dataDir })).then((r) => {
-        log(`posting monitor ${on ? 'on' : 'off'}: ${r.applied ? (on ? `sign-in start ${r.registered ? 'added' : 'NOT added'}, ${r.handedOver ? 'handed over to the tray program' : 'the tray program did not start (it starts at the next sign-in)'}` : `sign-in start ${r.removed ? 'removed' : 'not ours or absent'}, asked to quit`) : r.why}`);
+      // Awaited off the request; the log says what happened (handed over: Windows started the tray program).
+      Promise.resolve().then(() => (opts.keepPosting ?? keepPostingLink.apply)({ on, dataDir: opts.dataDir })).then((r) => {
+        log(`posting monitor ${on ? 'on' : 'off'}: ${r.applied ? (on ? `sign-in start ${r.registered ? 'added' : 'NOT added'}, ${r.handedOver ? 'handed over to the tray program' : 'the tray program did not start (it starts at the next sign-in)'}` : `sign-in start ${r.removed ? 'removed' : 'not ours or absent'}, asked to quit`) : keepPostingWhy(r.why)}`);
       }).catch(() => { /* the toggle is saved; the monitor checks it on its heartbeat */ });
     }
     broadcast('flags', { flags: out });

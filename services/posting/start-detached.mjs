@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D540 M1 review (2026-12-15): starts the posting tray so that it outlives the studio. The studio's UI server starts
-// the tray when the user turns "Keep posting when Ujwalam is closed" on; the launcher ends the server with its process
-// tree when the studio closes. Round 4: the tray is a plain detached child of the server (its own process group, not
-// in Node's kill-on-close job), and the launcher's tree kill leaves the tray program and its descendants alone
-// (services/common/kill-tree.mjs, by program path; the launcher marks its UI server with the tray's path).
-// The tray gets no session secret: every token, key and the parent-pipe marker of the UI server's environment is
-// dropped (the tray and the monitor run long after this studio session ended). No console window (D191).
+// D540 M1 review (2026-12-15): starts the posting tray so that it outlives the studio. Round 5: the LAUNCHER starts
+// it (the UI server asks over its IPC channel, monitor-autostart.mjs serveKeepPosting), as a plain detached child: its
+// own process group, outside Node's kill-on-close job, and in no tree that is ever ended (the launcher ends each of
+// its children with its tree; nothing ends the launcher's: ujwalam-start.exe waits for it, the installer ends
+// processes by pid without /T). The tray gets no session secret: every token, key and the parent-pipe marker of the
+// launcher's environment is dropped (the tray and the monitor run long after this studio session ended). No console
+// window (D191).
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
