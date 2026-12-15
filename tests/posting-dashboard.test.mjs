@@ -15,7 +15,9 @@ import vm from 'node:vm';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { QUEUE_NAME, RUN_NOW_NAME, createUploadQueue } from '../services/posting/auto-chain.mjs';
-import { CODE_REFRESH_MS, CODE_TTL_MS, DASH_NAME, MAX_CONNECTIONS, POLL_MS, cookieName, createDashboard, dashboardFile, etaOf, readDashboardLink, uploadTasks } from '../services/posting/dashboard.mjs';
+import { EventEmitter } from 'node:events';
+import { reconcileTask, UPLOAD_STALE_NOTE } from '../services/studio-ui/tasks.mjs';
+import { CODE_MIN_LIFE_MS, CODE_REFRESH_MS, CODE_TTL_MS, SESSION_MS, DASH_NAME, MAX_CONNECTIONS, POLL_MS, cookieName, createDashboard, dashboardFile, etaOf, readDashboardLink, uploadTasks } from '../services/posting/dashboard.mjs';
 import { OWNER_NAME } from '../services/posting/monitor-owner.mjs';
 import { IG_QUEUE_NAME, createInstagramQueue } from '../services/posting/instagram-queue.mjs';
 import { createPostingMonitor, openDashboardOr, openInBrowser } from '../services/posting/monitor.mjs';
@@ -134,20 +136,62 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal(existsSync(dashboardFile(c.dataDir)), false, 'stop removes the link file');
   });
 
-  test('the link code: at most CODE_TTL_MS old, refreshed by the timer, refused after', async (t) => {
+  test('the link code: valid until its own time + CODE_TTL_MS (a click spanning a refresh works), handed out only with 30 s left', async (t) => {
     const c = await boot(t);
-    assert.deepEqual(c.timers.ticks.map((x) => x.ms), [CODE_REFRESH_MS], 'one refresh timer');
+    assert.ok(CODE_REFRESH_MS <= CODE_TTL_MS / 2);
+    assert.deepEqual(c.timers.ticks.map((x) => x.ms), [CODE_REFRESH_MS / 2], 'one refresh timer, at half the refresh time');
+    const tick = () => c.timers.ticks[0].fn();
     const a = c.link();
-    c.clock.t = NOW + CODE_TTL_MS + 1;
-    assert.equal(c.link(), null, 'the studio does not hand out an old code');
-    assert.equal((await c.get(pathOf(a.url), {})).status, 403, 'nor does the dashboard take it');
-    c.timers.ticks[0].fn();
+    c.clock.t = NOW + CODE_REFRESH_MS / 2; tick();
+    assert.equal(c.link().url, a.url, 'not due yet: same code');
+    c.clock.t = NOW + CODE_REFRESH_MS; tick();
     const b = c.link();
-    assert.ok(b, 'the timer wrote a fresh code');
-    assert.notEqual(b.url, a.url);
-    assert.equal((await c.get(pathOf(b.url), {})).status, 303);
+    assert.notEqual(b.url, a.url, 'due: the timer wrote a fresh code');
+    assert.equal((await c.get(pathOf(a.url), {})).status, 303, 'the code read before the refresh still works (the click spans the tick)');
+    assert.equal((await c.get(pathOf(a.url), {})).status, 403, 'once');
+    // the studio's reader: at least CODE_MIN_LIFE_MS left of the newest code
+    c.clock.t = NOW + CODE_REFRESH_MS + CODE_TTL_MS - CODE_MIN_LIFE_MS + 1;
+    assert.equal(c.link(), null, 'less than 30 s left: not handed out');
+    c.clock.t = NOW + CODE_REFRESH_MS + CODE_TTL_MS + 1;
+    assert.equal((await c.get(pathOf(b.url), {})).status, 403, 'past its own time + TTL: refused');
+    tick();
+    assert.ok(c.link(), 'the next tick wrote a fresh one');
     await c.d.stop();
     assert.equal(c.timers.ticks[0], null, 'stop ends the refresh timer');
+  });
+
+  test('the link code with the clock moved back: refreshed, and an old code does not live longer', async (t) => {
+    const c = await boot(t);
+    const tick = () => c.timers.ticks[0].fn();
+    const a = c.link(); // at NOW
+    c.clock.t = NOW - CODE_REFRESH_MS; tick();
+    const b = c.link();
+    assert.notEqual(b.url, a.url, 'a clock moved back by the refresh time also writes a fresh code');
+    c.clock.t = NOW - CODE_TTL_MS - 1;
+    assert.equal((await c.get(pathOf(a.url), {})).status, 403, 'a code is not valid longer than its TTL in either direction');
+    c.clock.t = NOW - CODE_REFRESH_MS;
+    assert.equal((await c.get(pathOf(b.url), {})).status, 303);
+  });
+
+  test('the session cookie: Max-Age 12 h (also kept by the server); /open expires other dashboard cookies; huge headers get 431', async (t) => {
+    const c = await boot(t);
+    const r = await c.get(pathOf(c.link().url), { cookie: 'ujw_dash_1=x; ujw_dash_2=y; other=z; ujw_dash_note=q' });
+    const set = r.headers['set-cookie'];
+    assert.match(set[0], new RegExp(`^${cookieName(c.port)}=[a-f0-9]{64}; Max-Age=${SESSION_MS / 1000};`));
+    assert.equal(SESSION_MS / 1000, 43200);
+    assert.deepEqual(set.slice(1).map((x) => x.split(';').slice(0, 2).join(';')).sort(), ['ujw_dash_1=; Max-Age=0', 'ujw_dash_2=; Max-Age=0'], 'only other ujw_dash_<port> cookies are expired');
+    const cookie = set[0].split(';')[0];
+    c.clock.t = NOW + SESSION_MS;
+    assert.equal((await c.get('/api/state', { cookie })).status, 200);
+    c.clock.t = NOW + SESSION_MS + 1;
+    assert.equal((await c.get('/api/state', { cookie })).status, 401, 'the server ends the session too');
+    const big = await new Promise((resolve) => {
+      const sock = net.connect(c.port, '127.0.0.1', () => sock.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${c.port}\r\nCookie: ${'a'.repeat(9000)}\r\n\r\n`));
+      t.after(() => sock.destroy());
+      let b = ''; sock.on('data', (x) => { b += x; }); sock.on('close', () => resolve(b)); sock.on('error', () => resolve(b));
+    });
+    assert.match(big, /^HTTP\/1\.1 431 /);
+    assert.match(big, /too many cookies for 127\.0\.0\.1/);
   });
 
   test('the link file counts only for the live posting monitor: owner pid, alive, and an old file is removed at start', async (t) => {
@@ -183,10 +227,13 @@ describe('D540 M2 dashboard: who may open it', () => {
     const big = JSON.stringify({ platform: 'youtube', id: 'x'.repeat(5000) });
     const declared = await c.post('/api/retry', JSON.parse(big));
     assert.equal(declared.status, 413); assert.equal(declared.headers.connection, 'close');
-    const streamed = await new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: c.port, method: 'POST', path: '/api/retry', headers: { host: `127.0.0.1:${c.port}`, 'x-ujwalam-token': c.d.token, 'content-type': 'application/json', 'x-ujwalam-dash': '1', 'transfer-encoding': 'chunked' } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
-      req.on('error', reject);
-      req.write(big.slice(0, 3000)); req.end(big.slice(3000));
+    // streamed: more than 4096 bytes without a length; the answer is awaited, then the request is dropped (a later
+    // socket error from the closed connection is expected and ignored)
+    const streamed = await new Promise((resolve) => {
+      const req = http.request({ host: '127.0.0.1', port: c.port, method: 'POST', path: '/api/retry', headers: { host: `127.0.0.1:${c.port}`, 'x-ujwalam-token': c.d.token, 'content-type': 'application/json', 'x-ujwalam-dash': '1', 'transfer-encoding': 'chunked' } });
+      req.on('error', () => {});
+      req.once('response', (res) => { res.resume(); req.destroy(); resolve(res.statusCode); });
+      req.write(big);
     });
     assert.equal(streamed, 413);
     assert.equal((await c.get('/api/state')).status, 200, 'the server still answers');
@@ -200,7 +247,11 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal(s.maxConnections, MAX_CONNECTIONS); assert.equal(MAX_CONNECTIONS, 16);
     assert.equal(s.listenerCount('clientError'), 1);
     assert.equal(s.listenerCount('error'), 1, 'after listen: one logging error handler, not the start reject');
-    const bad = await new Promise((resolve) => { const sock = net.connect(c.port, '127.0.0.1', () => sock.write('NOT HTTP\r\n\r\n')); let b = ''; sock.on('data', (x) => { b += x; }); sock.on('close', () => resolve(b)); });
+    const bad = await new Promise((resolve) => {
+      const sock = net.connect(c.port, '127.0.0.1', () => sock.write('NOT HTTP\r\n\r\n'));
+      t.after(() => sock.destroy());
+      let b = ''; sock.on('data', (x) => { b += x; }); sock.on('close', () => resolve(b)); sock.on('error', () => resolve(b));
+    });
     assert.match(bad, /^HTTP\/1\.1 400/);
   });
 
@@ -297,6 +348,7 @@ describe('D540 M2 dashboard: views and actions', () => {
     const r = await c.post('/api/schedule-now', {});
     assert.equal(r.status, 409); assert.equal(r.json().error, 'auto-post-off');
     const off = await boot(t, { flags: { posting: false } });
+    assert.equal((await off.get('/api/state')).json().now.blocked.code, 'posting-off', 'the page then shows Clear off too');
     for (const u of ['/api/schedule-now', '/api/retry-failed']) assert.equal((await off.post(u, {})).json().error, 'posting-off');
     assert.equal((await off.post('/api/clear', { platform: 'youtube', id: 'a' })).json().error, 'posting-off');
   });
@@ -394,11 +446,35 @@ describe('D540 M2 dashboard: the tray and the studio', () => {
   test('Open dashboard opens only a dashboard link, with no console window', () => {
     const calls = [];
     const spawnImpl = (exe, args, o) => { calls.push([exe, args, o.windowsHide]); return { unref() {} }; };
-    assert.equal(openInBrowser('http://127.0.0.1:5000/open?c=' + 'a'.repeat(32), { spawnImpl }), true);
+    assert.equal(openInBrowser('http://127.0.0.1:5000/open?c=' + 'a'.repeat(32), { spawnImpl, systemRoot: 'C:\\Windows' }), true);
     assert.equal(openInBrowser('https://example.com/', { spawnImpl }), false);
     assert.equal(openInBrowser('http://127.0.0.1:5000/open?c=x" & calc', { spawnImpl }), false);
     assert.equal(openInBrowser(null, { spawnImpl }), false);
-    assert.deepEqual(calls, [['explorer.exe', ['http://127.0.0.1:5000/open?c=' + 'a'.repeat(32)], true]], 'explorer.exe, no rundll32');
+    assert.deepEqual(calls, [['C:\\Windows\\explorer.exe', ['http://127.0.0.1:5000/open?c=' + 'a'.repeat(32)], true]], 'explorer.exe by its absolute path, no rundll32');
+    calls.length = 0;
+    openInBrowser('http://127.0.0.1:5000/open?c=' + 'a'.repeat(32), { spawnImpl, systemRoot: '..\\evil' });
+    assert.equal(calls[0][0], 'C:\\Windows\\explorer.exe', 'a relative or odd SystemRoot is not used');
+  });
+
+  test('a browser start that fails later (spawn error) is logged and opens the studio, its notice to the tray', () => {
+    const child = new EventEmitter(); child.unref = () => {};
+    const seen = [];
+    const fn = openDashboardOr({ isUp: () => true, link: () => 'http://127.0.0.1:5000/open?c=' + 'c'.repeat(32),
+      open: (u, o) => openInBrowser(u, { ...o, spawnImpl: () => child }), studio: () => { seen.push('studio'); return 'Open Ujwalam from the Start menu.'; },
+      log: (l) => seen.push(l), notify: (r) => seen.push(`notice ${r}`) });
+    assert.equal(fn(), null, 'started: no notice yet');
+    assert.deepEqual(seen, []);
+    child.emit('error', Object.assign(new Error('x'), { code: 'ENOENT' }));
+    assert.equal(seen.length, 3);
+    assert.match(seen[0], /browser did not start \(ENOENT\)/);
+    assert.deepEqual(seen.slice(1), ['studio', 'notice Open Ujwalam from the Start menu.']);
+  });
+
+  test('a stale upload task says the poster picks the upload up again', () => {
+    const t = reconcileTask({ id: 'upload-x', kind: 'upload', state: 'running', owner: { pid: 4242, startMs: 1 } }, NOW, () => false);
+    assert.equal(t.state, 'failed'); assert.equal(t.note, UPLOAD_STALE_NOTE);
+    assert.match(UPLOAD_STALE_NOTE, /poster picks the upload up again/);
+    assert.notEqual(reconcileTask({ id: 'clip-x', kind: 'clip', state: 'running', owner: { pid: 4242, startMs: 1 } }, NOW, () => false).note, UPLOAD_STALE_NOTE);
   });
 
   test('the tray\'s open: the dashboard while it is up, otherwise (or when opening fails) the studio', () => {

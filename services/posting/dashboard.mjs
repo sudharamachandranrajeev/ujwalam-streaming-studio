@@ -9,9 +9,13 @@
 // Security: bound to 127.0.0.1 on a random free port. A random token per monitor start, kept in memory only (never
 // written or logged). <data>/posting/dashboard.json holds the port, this pid and a one-time link code (the file is
 // written with mode 0600, which Windows ignores: it is protected only by the data folder's ACL, normally the user's
-// profile). The code works once and for at most CODE_TTL_MS; the monitor writes a fresh one every CODE_REFRESH_MS and
-// on each link request. /open?c=<code> starts a browser session: a random session id (never the token) in the cookie
-// ujw_dash_<port> (HttpOnly, SameSite=Strict; cookies ignore ports, so the name carries it). Every other request needs
+// profile). Each code works once and for at most CODE_TTL_MS from its own creation (an earlier code stays valid until
+// then, so a click just after a refresh still works); the monitor writes a fresh one every CODE_REFRESH_MS and on each
+// link request, and the studio hands out only a code with at least CODE_MIN_LIFE_MS left. /open?c=<code> starts a
+// browser session: a random session id (never the token) in the cookie ujw_dash_<port> (HttpOnly, SameSite=Strict,
+// Max-Age SESSION_MS, also the session's limit here; cookies ignore ports, so the name carries it, and /open expires
+// every other ujw_dash_* cookie the browser sent, so old ones do not pile up). A request whose headers are too big
+// (too many cookies) gets 431 with plain words. Every other request needs
 // the token (header x-ujwalam-token, tests and tools) or a live session id. A Host header other than 127.0.0.1:<port>
 // or localhost:<port> is refused (DNS rebinding); Sec-Fetch-Site, when sent, must be same-origin or none. No CORS
 // headers at all; any method but GET and POST gets 405. A POST also needs x-ujwalam-dash: 1, a JSON body of at most
@@ -39,7 +43,12 @@ export const COOKIE = 'ujw_dash';
 export const cookieName = (port) => `${COOKIE}_${port}`;
 /** A link code works once and for at most this long; the monitor writes a fresh one this often. */
 export const CODE_TTL_MS = 2 * 60 * 1000;
-export const CODE_REFRESH_MS = 60 * 1000;
+export const CODE_REFRESH_MS = CODE_TTL_MS / 2;
+/** The studio hands out a code only with at least this much life left. */
+export const CODE_MIN_LIFE_MS = 30 * 1000;
+/** A browser session (cookie Max-Age and the server's own limit). */
+export const SESSION_MS = 12 * 60 * 60 * 1000;
+const CODES_MAX = 4;
 export const SESSIONS_MAX = 8;
 export const MAX_CONNECTIONS = 16;
 export const MAX_HEADER_BYTES = 8192;
@@ -83,7 +92,7 @@ export function readDashboardLink(dataDir, { pidAlive = pidAliveOs, nowMs = Date
   // only the posting monitor's own file: its pid is the owner record's, alive, and its code is still valid
   let owner = null; try { owner = readOwner(dataDir)?.rec ?? null; } catch { owner = null; }
   if (!Number.isInteger(j.pid) || owner?.pid !== j.pid || !pidAlive(j.pid)) return null;
-  if (!Number.isFinite(j.codeAt) || nowMs - j.codeAt > CODE_TTL_MS || nowMs < j.codeAt - CODE_TTL_MS) return null;
+  if (!Number.isFinite(j.codeAt) || CODE_TTL_MS - Math.abs(nowMs - j.codeAt) < CODE_MIN_LIFE_MS) return null;
   return { url: `http://127.0.0.1:${j.port}/open?c=${j.code}`, port: j.port };
 }
 
@@ -92,6 +101,16 @@ const same = (a, b) => {
   const x = Buffer.from(a); const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
+const TOO_BIG_TEXT = 'The browser sent too many cookies for 127.0.0.1. Close this tab and open the dashboard again from the Ujwalam posting icon; if this keeps happening, clear the cookies for 127.0.0.1 in the browser settings.';
+/** The names of the other dashboard cookies (ujw_dash_<port>) the browser sent. */
+function otherCookieNames(req, mine) {
+  const out = new Set();
+  for (const part of String(req.headers.cookie ?? '').split(';')) {
+    const n = part.slice(0, Math.max(0, part.indexOf('='))).trim();
+    if (/^ujw_dash_\d{1,5}$/.test(n) && n !== mine) out.add(n);
+  }
+  return [...out];
+}
 /** Every value of the cookie with this name (a browser may send more than one). */
 function cookiesOf(req, name) {
   const out = [];
@@ -205,7 +224,8 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
     now: {
       doing: tip, paused: view.paused === true, held: /^waiting/.test(tip) || view.paused === true, passes: Number.isInteger(view.passes) ? view.passes : 0,
       autoPostOn: flagOn(POSTING_FLAG) && flagOn(AUTO_FLAG),
-      // why the write buttons are off right now (null: they work); Clear always works
+      // why the write buttons are off right now (null: they work). Live or unknown: Clear still works; posting off: Clear
+      // is off too (the server refuses every action then)
       blocked: !flagOn(POSTING_FLAG) ? { code: 'posting-off', text: 'Posting is off (Ujwalam Settings > Features).' } : blocked ? { code: blocked, text: LIVE_TEXT[blocked] ?? LIVE_TEXT['output-state-unreadable'] } : null,
       youtube: s ? { line: s.youtube.line, next: s.youtube.nextText, nextAt: s.youtube.nextAt, read: s.youtube.readText, source: s.youtube.sourceText } : null,
       instagram: s ? { line: s.instagram.line, next: s.instagram.nextText, nextAt: s.instagram.nextAt, today: s.instagram.todayText } : null,
@@ -229,16 +249,30 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
 export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
   timers = globalThis, alive = pidAliveOs }) {
   const token = random(32).toString('hex');
-  let code = random(16).toString('hex'); let codeAt = nowMs();
-  const sessions = []; // browser session ids, oldest first (at most SESSIONS_MAX)
+  // link codes, newest last: { code, at }; each valid until its own at + CODE_TTL_MS, removed when used
+  let codes = [{ code: random(16).toString('hex'), at: nowMs() }];
+  const newest = () => codes[codes.length - 1];
+  const sessions = []; // browser sessions { sid, at }, oldest first (at most SESSIONS_MAX)
   let server = null; let port = null; let refresh = null;
   const title = createTitles(dataDir, nowMs);
   const timing = new Map();
   const statics = new Map();
 
-  const save = () => { if (port !== null) writePrivate(dashboardFile(dataDir), { pid: process.pid, port, code, codeAt }); };
-  const rotate = () => { code = random(16).toString('hex'); codeAt = nowMs(); try { save(); } catch (e) { log(`posting dashboard: could not save the link (${String(e?.code ?? 'error')})`); } };
-  const codeOk = (c) => same(c, code) && nowMs() - codeAt <= CODE_TTL_MS && nowMs() >= codeAt - CODE_TTL_MS;
+  const fresh = (at) => Math.abs(nowMs() - at) <= CODE_TTL_MS; // abs: a clock moved back does not stretch a code's life
+  const save = () => { if (port !== null) writePrivate(dashboardFile(dataDir), { pid: process.pid, port, code: newest().code, codeAt: newest().at }); };
+  const rotate = () => {
+    codes = [...codes.filter((x) => fresh(x.at)), { code: random(16).toString('hex'), at: nowMs() }].slice(-CODES_MAX);
+    try { save(); } catch (e) { log(`posting dashboard: could not save the link (${String(e?.code ?? 'error')})`); }
+  };
+  const due = () => Math.abs(nowMs() - newest().at) >= CODE_REFRESH_MS;
+  /** Uses a code: true (and it is gone) when it is one of the valid codes. */
+  const takeCode = (c) => {
+    const i = codes.findIndex((x) => same(c, x.code) && fresh(x.at));
+    if (i < 0) return false;
+    codes.splice(i, 1);
+    return true;
+  };
+  const sessionOk = (v) => sessions.some((x) => same(v, x.sid) && Math.abs(nowMs() - x.at) <= SESSION_MS);
 
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -247,7 +281,7 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
   };
   const json = (res, status, body) => send(res, status, body);
   const hostOk = (req) => { const h = String(req.headers.host ?? ''); return port !== null && (h === `127.0.0.1:${port}` || h === `localhost:${port}`); };
-  const authed = (req) => same(String(req.headers[TOKEN_HEADER] ?? ''), token) || cookiesOf(req, cookieName(port)).some((v) => sessions.some((sid) => same(v, sid)));
+  const authed = (req) => same(String(req.headers[TOKEN_HEADER] ?? ''), token) || cookiesOf(req, cookieName(port)).some(sessionOk);
   const fetchSiteOk = (req) => { const f = req.headers['sec-fetch-site']; return f === undefined || f === 'same-origin' || f === 'none'; };
   const origins = () => [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
 
@@ -336,12 +370,15 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
       const route = url.pathname;
       if (req.method === 'GET' && route === '/open') {
         // The one-time link: a right code sets the session cookie and goes to the page; the code is then replaced.
-        if (!codeOk(url.searchParams.get('c') ?? '')) return send(res, 403, 'This link was already used or is too old. Open the dashboard again from the Ujwalam posting icon or Ujwalam Settings.', 'text/plain; charset=utf-8');
+        if (!takeCode(url.searchParams.get('c') ?? '')) return send(res, 403, 'This link was already used or is too old. Open the dashboard again from the Ujwalam posting icon or Ujwalam Settings.', 'text/plain; charset=utf-8');
         rotate();
         const sid = random(32).toString('hex');
-        sessions.push(sid); while (sessions.length > SESSIONS_MAX) sessions.shift();
+        sessions.push({ sid, at: nowMs() }); while (sessions.length > SESSIONS_MAX) sessions.shift();
         const v = url.searchParams.get('v'); // the view to open (only the four names)
-        return send(res, 303, '', 'text/plain; charset=utf-8', { location: ['now', 'queue', 'posted', 'errors'].includes(v) ? `/#${v}` : '/', 'set-cookie': `${cookieName(port)}=${sid}; HttpOnly; SameSite=Strict; Path=/` });
+        // other dashboards' cookies (earlier monitor starts, other ports) are expired, so the header does not grow
+        const others = otherCookieNames(req, cookieName(port)).map((n) => `${n}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/`);
+        return send(res, 303, '', 'text/plain; charset=utf-8', { location: ['now', 'queue', 'posted', 'errors'].includes(v) ? `/#${v}` : '/',
+          'set-cookie': [`${cookieName(port)}=${sid}; Max-Age=${SESSION_MS / 1000}; HttpOnly; SameSite=Strict; Path=/`, ...others] });
       }
       if (!authed(req)) return send(res, 401, 'Open the dashboard from the Ujwalam posting icon in the taskbar tray, or from Ujwalam Settings > Posting & growth.', 'text/plain; charset=utf-8');
       if (req.method === 'GET' && Object.hasOwn(STATIC, route)) return send(res, 200, staticFile(route), STATIC[route][1]);
@@ -375,8 +412,8 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
     /** The http server while started (its limits, for tests). */
     get server() { return server; },
     /** A fresh one-time link (the tray's "Open dashboard"), or null before start. */
-    link: () => { if (port === null) return null; rotate(); return `http://127.0.0.1:${port}/open?c=${code}`; },
-    refreshCode: () => { if (port !== null && nowMs() - codeAt >= CODE_REFRESH_MS) rotate(); },
+    link: () => { if (port === null) return null; rotate(); return `http://127.0.0.1:${port}/open?c=${newest().code}`; },
+    refreshCode: () => { if (port !== null && due()) rotate(); },
     start() {
       // a file left by an earlier monitor (crash) is removed before this one listens
       try { rmSync(dashboardFile(dataDir), { force: true }); } catch { /* replaced below */ }
@@ -386,14 +423,19 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
         server.headersTimeout = 5_000;
         server.requestTimeout = 10_000;
         server.maxConnections = MAX_CONNECTIONS;
-        server.on('clientError', (_e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else sock.destroy(); });
+        server.on('clientError', (e, sock) => {
+          if (!sock.writable) { sock.destroy(); return; }
+          if (e?.code === 'HPE_HEADER_OVERFLOW') { sock.end(`HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(TOO_BIG_TEXT)}\r\nConnection: close\r\n\r\n${TOO_BIG_TEXT}`); return; }
+          sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+        });
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
           server.off('error', reject);
           server.on('error', (e) => log(`posting dashboard: server error (${String(e?.code ?? 'error').slice(0, 40)})`));
           port = server.address().port;
           rotate();
-          refresh = timers.setInterval(() => { try { if (nowMs() - codeAt >= CODE_REFRESH_MS) rotate(); } catch { /* next time */ } }, CODE_REFRESH_MS);
+          // ticks at half the refresh time, so no code is ever handed out with less than CODE_MIN_LIFE_MS left
+          refresh = timers.setInterval(() => { try { if (due()) rotate(); } catch { /* next time */ } }, CODE_REFRESH_MS / 2);
           log(`posting dashboard: listening on 127.0.0.1:${port}`);
           resolve({ port });
         });

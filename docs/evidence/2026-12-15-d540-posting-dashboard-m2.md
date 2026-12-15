@@ -118,6 +118,23 @@ basis, a narrow-width block with less padding and full-width buttons); the "Wait
 while live, the write buttons now show as disabled (opacity 0.4, not-allowed cursor) with the reason as text, and
 the banner lines up with the cards.
 
+## Second security re-review (after 73a46c46)
+
+- Link codes: each stays valid until its own time + 2 min (used once), so a click spanning a refresh works; the
+  timer ticks every 30 s and writes a new code when the newest is 60 s old in either direction (a clock moved back);
+  the studio hands out a code only with at least 30 s left.
+- Session cookie: Max-Age 12 h (the server ends the session at 12 h too); `/open` expires every other
+  `ujw_dash_<port>` cookie the browser sent; a header overflow gets 431 with plain words.
+- Open in browser: `%SystemRoot%\explorer.exe` by absolute path (an odd SystemRoot falls back to C:\Windows); a
+  later spawn error is logged and opens the studio, its notice to the tray.
+- Posting off: Clear is disabled too, with the reason; "Clear still works" only while live or unknown.
+- A stale upload task says the poster picks the upload up again (`tasks.mjs UPLOAD_STALE_NOTE`).
+- Tests: `posting-dashboard` + `task-manager-jobs` 67/67; posting, studio-ui, auto-, instagram, monitor and
+  task-manager files via `tools/run-tests.mjs`: 407 tests, 406 pass, 0 fail. Lint of changed files: 0 findings.
+  The streamed body-cap test now awaits the response and drops the request; both raw sockets close in `t.after`.
+- Screenshot `errors-posting-off-desktop.png` (same folder): banner and Clear disabled read clearly. Seen there:
+  the header line still says "On: posts go out on time" while posting is off (not changed; noted for later).
+
 ## Memory
 
 Method: as M1. Both runs used `node services/posting/<file> --data-dir <scratch> --no-tray` at BelowNormal priority,

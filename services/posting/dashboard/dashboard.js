@@ -122,7 +122,8 @@
     var c = card('Posts that failed');
     if (!s.errors.length) empty(c, 'Nothing failed.');
     var stop = s.now.blocked;
-    if (stop && s.errors.length) line(c, 'Retry is off: ' + stop.text + ' Clear still works.', 'line warn');
+    var off = stop && stop.code === 'posting-off'; // posting off: Clear is refused too; live or unknown: Clear works
+    if (stop && s.errors.length) line(c, off ? 'Retry and Clear are off: ' + stop.text : 'Retry is off: ' + stop.text + ' Clear still works.', 'line warn');
     var ul = el('ul', 'list');
     s.errors.forEach(function (it) {
       var r = rowOf(it, when(it.at));
@@ -133,6 +134,7 @@
       retry.addEventListener('click', function () { act('/api/retry', { platform: it.platform, id: it.id }, retry, 'Retrying...'); });
       var clr = el('button', 'small', 'Clear'); clr.type = 'button';
       clr.title = 'Takes this post out of its queue. Nothing is deleted.';
+      if (off) { clr.disabled = true; clr.title = stop.text; }
       clr.addEventListener('click', function () { act('/api/clear', { platform: it.platform, id: it.id }, clr, 'Clearing...'); });
       btns.appendChild(retry); btns.appendChild(clr);
       r.appendChild(btns);
@@ -153,7 +155,7 @@
     var snWhy = stop ? stop.text : s.now.autoPostOn ? '' : 'Auto post is off (Ujwalam Settings > Features).';
     gate(sn, snWhy); gate(rf, stop ? stop.text : '');
     var b = document.getElementById('blocked');
-    b.textContent = stop ? 'Schedule now and Retry are off: ' + stop.text : '';
+    b.textContent = !stop ? '' : stop.code === 'posting-off' ? 'Schedule now, Retry and Clear are off: ' + stop.text : 'Schedule now and Retry are off: ' + stop.text;
     b.hidden = !stop;
     document.getElementById('updated').textContent = 'Updated ' + new Date(s.at).toLocaleTimeString() + ' · refreshes every ' + Math.round(s.pollMs / 1000) + ' s while this tab is open';
   }

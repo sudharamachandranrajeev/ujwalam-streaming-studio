@@ -237,15 +237,24 @@ export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spaw
 
 /** The tray's "Open dashboard": a fresh dashboard link in the browser while the dashboard is up, otherwise the studio.
  *  -> the tray notice (null: none). */
-export function openDashboardOr({ isUp, link, studio, open = openInBrowser }) {
-  return () => { try { if (isUp() && open(link())) return null; } catch { /* the studio instead */ } return studio(); };
+export function openDashboardOr({ isUp, link, studio, open = openInBrowser, log = () => {}, notify = () => {} }) {
+  // The browser start can also fail later (the spawn's 'error'): then the studio opens, and its notice goes to the tray.
+  const failed = (e) => { log(`posting monitor: the browser did not start (${String(e?.code ?? 'error').slice(0, 40)}); opening Ujwalam`); const r = studio(); if (r) notify(r); };
+  return () => { try { if (isUp() && open(link(), { onError: failed })) return null; } catch { /* the studio instead */ } return studio(); };
 }
 
 /** "Open dashboard": the dashboard's one-time link in the default browser (no console window). -> true when started. */
-export function openInBrowser(url, { spawnImpl = spawn } = {}) {
+export function openInBrowser(url, { spawnImpl = spawn, onError = () => {}, systemRoot = process.env.SystemRoot } = {}) {
   if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/open\?c=[a-f0-9]{32,64}$/.test(url)) return false;
-  // explorer.exe hands an http URL to the default browser (no rundll32: a LOLBin that security tools flag)
-  try { spawnImpl('explorer.exe', [url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
+  // explorer.exe hands an http URL to the default browser (no rundll32: a LOLBin that security tools flag); by its
+  // absolute path, so no explorer.exe in the working folder or PATH is run
+  const root = typeof systemRoot === 'string' && /^[A-Za-z]:\\[^"<>|?*]+$/.test(systemRoot) ? systemRoot : 'C:\\Windows';
+  try {
+    const child = spawnImpl(path.win32.join(root, 'explorer.exe'), [url], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once?.('error', (e) => onError(e));
+    child.unref();
+    return true;
+  } catch { return false; }
 }
 
 function argsOf(argv) {
@@ -293,7 +302,7 @@ export async function main(argv = process.argv.slice(2)) {
   const monitor = createPostingMonitor({
     dataDir, log, isOn, tray: say,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
-    openStudio: openDashboardOr({ isUp: () => dashUp, link: () => dash.link(), studio }),
+    openStudio: openDashboardOr({ isUp: () => dashUp, link: () => dash.link(), studio, log, notify: (r) => say(`notice ${r}`) }),
   });
   const r = monitor.start();
   if (!r.started) { say(`exit ${r.reason}`); return 0; }
