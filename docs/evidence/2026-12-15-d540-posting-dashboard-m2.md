@@ -132,8 +132,10 @@ the banner lines up with the cards.
 - Tests: `posting-dashboard` + `task-manager-jobs` 67/67; posting, studio-ui, auto-, instagram, monitor and
   task-manager files via `tools/run-tests.mjs`: 407 tests, 406 pass, 0 fail. Lint of changed files: 0 findings.
   The streamed body-cap test now awaits the response and drops the request; both raw sockets close in `t.after`.
-- Screenshot `errors-posting-off-desktop.png` (same folder): banner and Clear disabled read clearly. Seen there:
-  the header line still says "On: posts go out on time" while posting is off (not changed; noted for later).
+- Screenshot `errors-posting-off-desktop.png` (same folder): banner and Clear disabled read clearly. It first showed
+  the header "On: posts go out on time" while posting was off; fixed: the state JSON has `now.headline` (off,
+  paused, held, on), the header reads "Off: posting is off (Ujwalam Settings > Features)" and the Now card "Posting
+  is off". Tested (`posting-dashboard` 26/26) and the screenshot retaken and checked.
 
 ## Memory
 

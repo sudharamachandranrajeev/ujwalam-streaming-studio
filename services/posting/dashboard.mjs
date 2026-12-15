@@ -224,6 +224,11 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
     now: {
       doing: tip, paused: view.paused === true, held: /^waiting/.test(tip) || view.paused === true, passes: Number.isInteger(view.passes) ? view.passes : 0,
       autoPostOn: flagOn(POSTING_FLAG) && flagOn(AUTO_FLAG),
+      // the header line: off (the Posting feature), paused, waiting (and why) or on, in the studio's words
+      headline: !flagOn(POSTING_FLAG) ? { state: 'off', text: 'Off: posting is off (Ujwalam Settings > Features)' }
+        : view.paused === true ? { state: 'paused', text: 'Paused' }
+          : /^waiting/.test(tip) ? { state: 'held', text: `Waiting: ${tip.replace(/^waiting, /, '')}` }
+            : { state: 'on', text: 'On: posts go out on time' },
       // why the write buttons are off right now (null: they work). Live or unknown: Clear still works; posting off: Clear
       // is off too (the server refuses every action then)
       blocked: !flagOn(POSTING_FLAG) ? { code: 'posting-off', text: 'Posting is off (Ujwalam Settings > Features).' } : blocked ? { code: blocked, text: LIVE_TEXT[blocked] ?? LIVE_TEXT['output-state-unreadable'] } : null,

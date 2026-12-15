@@ -6237,5 +6237,13 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   - **Open dashboard:** the tray's menu item opens a fresh one-time link in the default browser (`explorer.exe`; the
     studio when the dashboard is not up). Settings > Posting & growth has an "Open dashboard" row; the UI server hands it the link
     (`GET ui/api/posts/dashboard-link`) only while the monitor runs.
+  - **Review fixes (2026-12-15, two security reviews):** link codes overlap (each valid until its own time + 2 min,
+    used once; the studio hands out one only with 30 s left; a clock moved back neither stretches nor stalls them);
+    session cookie Max-Age 12 h (also ended by the server), other `ujw_dash_*` cookies expired on `/open`, 431 on a
+    header overflow; studio-server limits (timeouts, 16 connections, 8 KB headers, 4 KB bodies with 413);
+    `%SystemRoot%\explorer.exe` by absolute path with a spawn-error fallback to the studio; row Retry checks live
+    first with no await before the change; upload tasks carry an owner, so a crashed upload is not shown as running
+    (its note: the poster picks it up again); the page shows Schedule now, Retry and (with posting off) Clear
+    disabled with the reason, and the header says "Off: posting is off (Ujwalam Settings > Features)".
   - **Evidence:** `tests/posting-dashboard.test.mjs`; memory, screenshots (headless Edge, kept in scratch) and
     UNVERIFIED items in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.

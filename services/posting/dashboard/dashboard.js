@@ -56,9 +56,10 @@
     var v = document.getElementById('view-now'); clear(v);
     var n = s.now;
     var c = card('What the posting monitor is doing');
-    var big = el('p', n.held ? 'state held' : 'state on', n.paused ? 'Paused' : n.held ? 'Waiting' : 'Posting is on');
+    var off = n.headline.state === 'off';
+    var big = el('p', off || n.held ? 'state held' : 'state on', off ? 'Posting is off' : n.paused ? 'Paused' : n.held ? 'Waiting' : 'Posting is on');
     c.appendChild(big);
-    line(c, n.paused ? 'Nothing is posted until you click Resume posting on the Ujwalam posting icon in the taskbar tray.' : n.held ? 'Held: ' + n.doing.replace(/^waiting, /, '') + '.' : 'Posts go out on time, also while Ujwalam is closed.');
+    line(c, off ? 'Nothing is posted until you turn Posting on in Ujwalam Settings > Features.' : n.paused ? 'Nothing is posted until you click Resume posting on the Ujwalam posting icon in the taskbar tray.' : n.held ? 'Held: ' + n.doing.replace(/^waiting, /, '') + '.' : 'Posts go out on time, also while Ujwalam is closed.');
     if (!n.autoPostOn) line(c, 'Auto post is off (Ujwalam Settings > Features), so nothing is scheduled by itself.', 'line warn');
     v.appendChild(c);
     var grid = el('div', 'grid');
@@ -145,8 +146,8 @@
   }
 
   function render(s) {
-    document.getElementById('doing').textContent = s.now.paused ? 'Paused' : s.now.held ? 'Waiting: ' + s.now.doing.replace(/^waiting, /, '') : 'On: posts go out on time';
-    document.getElementById('doing').className = 'doing ' + (s.now.held ? 'held' : 'on');
+    document.getElementById('doing').textContent = s.now.headline.text;
+    document.getElementById('doing').className = 'doing ' + (s.now.headline.state === 'on' ? 'on' : 'held');
     var ec = document.getElementById('errorCount');
     ec.textContent = s.errors.length ? String(s.errors.length) : '';
     renderNow(s); renderQueue(s); renderPosted(s); renderErrors(s);

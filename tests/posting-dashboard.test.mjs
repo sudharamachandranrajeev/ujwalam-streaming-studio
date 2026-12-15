@@ -297,6 +297,7 @@ describe('D540 M2 dashboard: views and actions', () => {
     const c = await boot(t, { sinks: [{ id: 'yt', active: true }], view: { paused: false, tip: 'Ujwalam posting: waiting, a stream is live' } });
     const s = (await c.get('/api/state')).json();
     assert.equal(s.now.held, true);
+    assert.deepEqual(s.now.headline, { state: 'held', text: 'Waiting: a stream is live' });
     assert.equal(s.now.doing, 'waiting, a stream is live');
     assert.equal(s.now.blocked.code, 'stream-live'); assert.match(s.now.blocked.text, /stream is live/);
     c.setLive({ unreadable: true });
@@ -348,7 +349,10 @@ describe('D540 M2 dashboard: views and actions', () => {
     const r = await c.post('/api/schedule-now', {});
     assert.equal(r.status, 409); assert.equal(r.json().error, 'auto-post-off');
     const off = await boot(t, { flags: { posting: false } });
-    assert.equal((await off.get('/api/state')).json().now.blocked.code, 'posting-off', 'the page then shows Clear off too');
+    const offState = (await off.get('/api/state')).json().now;
+    assert.equal(offState.blocked.code, 'posting-off', 'the page then shows Clear off too');
+    assert.deepEqual(offState.headline, { state: 'off', text: 'Off: posting is off (Ujwalam Settings > Features)' }, 'the header says off, not on');
+    assert.deepEqual((await c.get('/api/state')).json().now.headline, { state: 'on', text: 'On: posts go out on time' });
     for (const u of ['/api/schedule-now', '/api/retry-failed']) assert.equal((await off.post(u, {})).json().error, 'posting-off');
     assert.equal((await off.post('/api/clear', { platform: 'youtube', id: 'a' })).json().error, 'posting-off');
   });
