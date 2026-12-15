@@ -339,6 +339,55 @@ test('launcher scripts: CRLF line endings, SPDX header, Install-Ujwalam.ps1 pars
   assert.equal(r.stdout.trim(), '0');
 });
 
+test('Install-Ujwalam.ps1 running check: only WMI "Call cancelled" is tried again; any other error stops at once with exit 8 (D530)', { skip: process.platform !== 'win32' && 'Windows PowerShell only' }, () => {
+  // The installer's own functions (read from the file by the PowerShell parser, not copied), with Get-ProcessTable,
+  // the one WMI query, replaced by a stand-in that prints "call" each time it is asked and then throws or answers.
+  const d = tmp('wmi');
+  try {
+    const harness = path.join(d, 'harness.ps1');
+    writeFileSync(harness, [
+      'param([string]$Script, [string]$Mode, [string]$Dir)',
+      "$ErrorActionPreference = 'Stop'",
+      '$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)',
+      "foreach ($n in 'Fail', 'Norm-Path', 'Get-ProcessTable', 'Test-WmiCancelled', 'Get-RunningUnder') {",
+      '  $f = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true)',
+      '  if (-not $f) { Write-Host "missing $n"; exit 99 }',
+      '  . ([scriptblock]::Create($f.Extent.Text))',
+      '}',
+      '$script:calls = 0',
+      'function Get-ProcessTable {',
+      '  $script:calls++; Write-Host "call $script:calls"',
+      "  if ($Mode -eq 'other') { throw [System.UnauthorizedAccessException]::new('Access denied') }",
+      "  if ($Mode -eq 'always' -or $script:calls -eq 1) { throw [System.Runtime.InteropServices.COMException]::new('Call cancelled', -2147217358) }",
+      "  return @(@{ ProcessId = 4242; ParentProcessId = 1; Name = 'ujwalam-studio.exe'; ExecutablePath = (Join-Path $Dir 'ujwalam-studio.exe'); CommandLine = '' })",
+      '}',
+      '$found = @(Get-RunningUnder $Dir)',
+      'Write-Host "found $($found.Count) $($found[0].Name) $($found[0].Id)"',
+      'exit 0',
+    ].join('\r\n'));
+    const ps1 = path.join(REPO, 'tools', 'package', 'Install-Ujwalam.ps1');
+    const run = (mode) => {
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', harness, ps1, mode, d], { encoding: 'utf8', windowsHide: true });
+      return { code: r.status, calls: (r.stdout.match(/^call \d+$/gm) ?? []).length, out: `${r.stdout}${r.stderr}` };
+    };
+    // Cancelled once, then answered: tried again, and the answer is used.
+    let r = run('once');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.calls, 2, r.out);
+    assert.match(r.out, /found 1 ujwalam-studio\.exe 4242/);
+    // Any other error: no retry, the install stops with exit 8 and the error's text.
+    r = run('other');
+    assert.equal(r.code, 8, r.out);
+    assert.equal(r.calls, 1, r.out);
+    assert.match(r.out, /\[install\] STOP: could not list running programs .*Access denied/);
+    // Cancelled every time: 5 tries, then exit 8 (never "nothing runs").
+    r = run('always');
+    assert.equal(r.code, 8, r.out);
+    assert.equal(r.calls, 5, r.out);
+    assert.match(r.out, /\[install\] STOP: could not list running programs .*Call cancelled/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 function fakePackage(root, version) {
   const pkg = path.join(root, `pkg-${version}`);
   mkdirSync(path.join(pkg, 'tools', 'package'), { recursive: true });
