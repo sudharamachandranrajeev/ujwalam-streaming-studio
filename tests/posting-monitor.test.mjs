@@ -3,17 +3,22 @@
 // record (pid + start time + heartbeat, never a bare pid), the stale-record takeover, the studio deferring to the monitor
 // and taking over again, the hand-over files, pause/resume, the quit request, the live hold, the pass lock, the
 // Settings toggle's registry step (fakes only: nothing is registered on this PC) and the status card's line.
-// Light file: temp dirs, an injected clock and timers, fake pid and start-time tables; no process is started.
+// Review 2026-12-15 (fix first, 12 items): status in both modes and the hand-over halt, the one-way host start check, other
+// installed hosts (the tray's process scan), the lock's dead holder by pid + start, the stop that waits for the pass,
+// the heartbeat on a clock that never goes back and the re-claim after a gap, the conditional heartbeat write, the quit
+// request only while the setting is off, and hand-overs only from the clips root.
+// Light file: temp dirs, an injected clock and timers, fake pid and start-time tables; no process is started (the
+// go-between that starts the tray outside the server's process tree: posting-monitor-detach.test.mjs, heavy).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { PASS_LOCK_NAME, RUN_NOW_NAME, createPostChain, requestRunNow } from '../services/posting/auto-chain.mjs';
+import { PASS_LOCK_NAME, RUN_NOW_NAME, createPostChain, requestRunNow, withScheduleLock } from '../services/posting/auto-chain.mjs';
 import { RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, runPointsInto } from '../services/posting/monitor-autostart.mjs';
-import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, OWNER_NAME, STALE_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createStartCheck, liveView, listAfterRuns, monitorOwns,
-  monitorView, ownerVerdict, readOwner, readPause, requestQuit, setPause, takeQuit, writeStudioStatus } from '../services/posting/monitor-owner.mjs';
-import { TICK_MS, createPostingMonitor, pruneMonitorLogs, studioOpener } from '../services/posting/monitor.mjs';
+import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, NO_START_CHECK, OTHER_HOST, OWNER_NAME, STALE_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createStartCheck, hostState, liveView, listAfterRuns, monitorOwns,
+  monitorView, otherHosts, ownerVerdict, parseHostsLine, readOwner, readPause, requestQuit, runsRootOf, setPause, takeQuit, writeStudioStatus } from '../services/posting/monitor-owner.mjs';
+import { HOSTS_FRESH_MS, REFUSED_NOTICE_MS, STOP_WAIT_MS, TICK_MS, createPostingMonitor, pruneMonitorLogs, studioOpener } from '../services/posting/monitor.mjs';
 import { createPostingSwitch, passGuard } from '../services/posting/posting-switch.mjs';
 import { monitorLine, postingStatus } from '../services/posting/posting-status.mjs';
 
@@ -21,27 +26,37 @@ const T0 = Date.parse('2026-12-15T12:00:00Z');
 const tmp = [];
 after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); });
 const mk = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-pmon-')); tmp.push(d); mkdirSync(path.join(d, 'posting'), { recursive: true }); return d; };
+/** A clip job's run folder in d's clips root (hand-overs are only taken from there). */
+const runIn = (d, name) => { const r = path.join(runsRootOf(d), name); mkdirSync(r, { recursive: true }); return r; };
 const ownerFile = (d) => path.join(d, 'posting', OWNER_NAME);
 
 /** A fake process table: pid -> start time (ms). A pid not in it has ended; null start = unreadable. */
 function procTable(rows = {}) {
   const t = new Map(Object.entries(rows).map(([k, v]) => [Number(k), v]));
   const pidAlive = (pid) => t.has(pid);
-  const startCheck = (pid, start, slack = 5000) => {
+  const startCheck = (pid, start, slack = 5000, oneWay = false) => {
     if (!t.has(pid) || !Number.isFinite(start)) return 'unknown';
     const s = t.get(pid);
     if (!Number.isFinite(s)) return 'unknown';
-    return Math.abs(s - start) <= slack ? 'same' : 'other';
+    return (oneWay ? s - start > slack : Math.abs(s - start) > slack) ? 'other' : 'same';
   };
   return { t, pidAlive, startCheck };
 }
-const clock = (t = T0) => { const c = { t, now: () => c.t }; return c; };
-/** Timers the test drives: setInterval only records (the test calls tick itself). */
-const fakeTimers = () => { const f = { set: 0, cleared: 0, setInterval: () => { f.set++; return f.set; }, clearInterval: () => { f.cleared++; } }; return f; };
+/** A wall clock (t) and a clock that never goes back (m), moved by the test. */
+const clock = (t = T0) => { const c = { t, m: 0, now: () => c.t, mono: () => c.m, add: (ms) => { c.t += ms; c.m += ms; } }; return c; };
+/** Timers the test drives: setInterval only records (the test calls tick itself); setTimeout keeps its callback for fire(). */
+const fakeTimers = () => {
+  const f = { set: 0, cleared: 0, timeouts: [], setInterval: () => { f.set++; return f.set; }, clearInterval: () => { f.cleared++; },
+    setTimeout: (fn, ms) => { f.timeouts.push({ fn, ms, live: true }); return f.timeouts.length; }, clearTimeout: (id) => { if (f.timeouts[id - 1]) f.timeouts[id - 1].live = false; },
+    fire: () => { for (const x of f.timeouts) if (x.live) { x.live = false; x.fn(); } } };
+  return f;
+};
 const fakeChain = () => {
-  const c = { ticks: [], afterRuns: [], stops: 0, afterRunAnswer: { packaged: 1 } };
-  c.tick = async (s) => { c.ticks.push(s); return { ran: true }; };
+  const c = { ticks: [], afterRuns: [], observed: [], pauses: [], stops: 0, afterRunAnswer: { packaged: 1 }, tickAnswer: () => ({ ran: true }) };
+  c.tick = async (s) => { c.ticks.push(s); return c.tickAnswer(s); };
   c.afterRun = async (runDir, s) => { c.afterRuns.push([runDir, s]); return c.afterRunAnswer; };
+  c.observe = (s) => { c.observed.push(s); };
+  c.pausePasses = (on) => { c.pauses.push(on); };
   c.stopTasks = () => { c.stops++; };
   c.summary = () => ({ fake: true });
   c.queue = { fake: true };
@@ -104,6 +119,31 @@ describe('D540 M1 owner record: alive only with a live pid, a matching start and
   });
 });
 
+describe('D540 M1 review 7: the heartbeat write is conditional', () => {
+  test('a torn or missing record is a retry, never a loss; only another token is a loss; the write keeps the record whole', () => {
+    const d = mk(); const p = procTable({ 100: T0 });
+    assert.equal(claimOwner(d, { token: 'a', pid: 100, start: T0, nowMs: T0, ...p }).ok, true);
+    writeFileSync(ownerFile(d), '{"pid":10');
+    assert.equal(beatOwner(d, 'a', T0 + 1000), 'retry');
+    assert.equal(readFileSync(ownerFile(d), 'utf8'), '{"pid":10', 'a torn record is not overwritten by a beat');
+    rmSync(ownerFile(d));
+    assert.equal(beatOwner(d, 'a', T0 + 1000), 'retry');
+    assert.equal(existsSync(ownerFile(d)), false, 'a missing record is not written back by a beat');
+    assert.equal(claimOwner(d, { token: 'a', pid: 100, start: T0, nowMs: T0 + 1500, ...p }).ok, true);
+    assert.equal(beatOwner(d, 'a', T0 + 2000), 'ok');
+    assert.equal(readOwner(d).rec.beatAt, T0 + 2000);
+    assert.deepEqual(readdirSync(path.join(d, 'posting')).filter((n) => n.includes('.tmp')), [], 'no temp file left');
+  });
+  test('the studio side never asks Windows for a start time (NO_START_CHECK): a live pid and a fresh beat own', () => {
+    const d = mk(); const p = procTable({ 4242: T0 });
+    claimOwner(d, { token: 'm', pid: 4242, start: T0, nowMs: T0, ...p });
+    assert.equal(NO_START_CHECK(4242, T0), 'unknown');
+    assert.equal(monitorOwns(d, { nowMs: T0 + 1000, pidAlive: p.pidAlive }), true);
+    assert.equal(monitorOwns(d, { nowMs: T0 + STALE_MS + 1, pidAlive: p.pidAlive }), false, 'an old beat does not');
+    assert.equal(monitorOwns(d, { nowMs: T0 + 1000, pidAlive: () => false }), false, 'an ended pid does not');
+  });
+});
+
 describe('D540 M1 claim: one monitor at a time; a stale record is taken over', () => {
   test('the first claim writes the record; a second monitor is refused while the first is alive', () => {
     const d = mk();
@@ -119,8 +159,8 @@ describe('D540 M1 claim: one monitor at a time; a stale record is taken over', (
     p.t.delete(100);
     assert.deepEqual(claimOwner(d, { token: 'b', pid: 200, start: T0, nowMs: T0 + 5000, ...p }), { ok: true });
     assert.equal(readOwner(d).rec.token, 'b');
-    assert.equal(beatOwner(d, 'a', T0 + 6000), false);
-    assert.equal(beatOwner(d, 'b', T0 + 6000), true);
+    assert.equal(beatOwner(d, 'a', T0 + 6000), 'lost');
+    assert.equal(beatOwner(d, 'b', T0 + 6000), 'ok');
     assert.equal(readOwner(d).rec.beatAt, T0 + 6000);
     assert.deepEqual(readdirSync(path.join(d, 'posting')).filter((n) => n.startsWith(OWNER_NAME)), [OWNER_NAME], 'no aside or temp file left');
   });
@@ -150,7 +190,7 @@ describe('D540 M1 the studio side: defers while the monitor owns, posts itself o
   test('no monitor: the studio\'s own chain runs every tick and takes the clip jobs', async () => {
     const { d, chain, sw } = setup();
     assert.deepEqual(await sw.tick({ sinks: [] }), { ran: true });
-    await sw.afterRun(path.join(d, 'run1'), { sinks: [] });
+    await sw.afterRun(runIn(d, 'run1'), { sinks: [] });
     assert.equal(chain.ticks.length, 1);
     assert.equal(chain.afterRuns.length, 1);
     assert.equal(sw.mode(), 'studio');
@@ -169,7 +209,7 @@ describe('D540 M1 the studio side: defers while the monitor owns, posts itself o
     c.t += 1000;
     await sw.tick({ sinks: [] });
     assert.deepEqual(JSON.parse(readFileSync(path.join(d, 'posting', 'studio-outputs.json'), 'utf8')).status, { sinks: [] });
-    const runDir = path.join(d, 'run2');
+    const runDir = runIn(d, 'run2');
     assert.deepEqual(await sw.afterRun(runDir, { sinks: [] }), { handedTo: 'monitor' });
     assert.equal(chain.afterRuns.length, 0);
     assert.deepEqual(listAfterRuns(d).map((r) => r.runDir), [runDir]);
@@ -199,15 +239,54 @@ describe('D540 M1 the studio side: defers while the monitor owns, posts itself o
     await sw.tick({ sinks: [] });
     assert.equal(chain.ticks.length, 1);
   });
+  test('review 1: the monitor takes over during a studio pass: the pass is told to stop, and each status still reaches the chain', async () => {
+    const { d, p, chain, sw } = setup();
+    let release; const held = new Promise((r) => { release = r; });
+    chain.tickAnswer = () => held.then(() => ({ ran: true }));
+    const pass = sw.tick({ sinks: [] }); // a studio pass, still running
+    await flush();
+    assert.deepEqual(chain.pauses, [false]);
+    claimOwner(d, { token: 'm', pid: 100, start: T0 - 1000, nowMs: T0, ...p });
+    const live = { sinks: [{ id: 'yt', active: true }] };
+    assert.deepEqual(await sw.tick(live), { skipped: 'monitor' });
+    assert.deepEqual(chain.pauses, [false, true], 'the pass in progress stops at its next step');
+    assert.deepEqual(chain.observed, [live], 'the pass still ending sees the stream that went live');
+    await sw.afterRun(runIn(d, 'run3'), { sinks: [] });
+    assert.deepEqual(chain.observed.at(-1), { sinks: [] });
+    release();
+    assert.deepEqual(await pass, { ran: true });
+    assert.equal(chain.ticks.length, 1, 'no new studio pass');
+    p.t.delete(100); // the monitor ended: the studio posts again
+    await sw.tick({ sinks: [] });
+    assert.deepEqual(chain.pauses, [false, true, false]);
+    assert.equal(chain.ticks.length, 2);
+  });
+  test('review 1: on the real chain, pausePasses stops a pass at its next step and lets it run again after', async () => {
+    const d = mk();
+    writeFileSync(path.join(d, 'flags.local.json'), JSON.stringify({ flags: { posting: true, 'auto-post': true } }));
+    let reads = 0;
+    const chain = createPostChain({ dataDir: d, now: () => T0, scanFolder: false, tickEveryMs: 0, rulesSource: { get: () => { reads++; return { rules: [] }; } } });
+    chain.pausePasses(true);
+    chain.observe({ sinks: [] });
+    assert.deepEqual(await chain.tick({ sinks: [] }), { skipped: 'stopped' });
+    assert.equal(reads, 0, 'nothing of the pass ran');
+    chain.pausePasses(false);
+    assert.deepEqual(await chain.tick({ sinks: [] }), { skipped: 'no-rules' });
+    assert.equal(reads, 1);
+  });
+  test('the switch refuses a chain without observe and pausePasses', () => {
+    assert.throws(() => createPostingSwitch({ chain: { tick() {}, afterRun() {}, stopTasks() {} }, dataDir: mk() }), /observe and pausePasses/);
+  });
 });
 
 describe('D540 M1 the monitor: injected clock and timers', () => {
-  function setup({ pause = false, on = true } = {}) {
+  function setup({ pause = false, on = true, tickAnswer = null } = {}) {
     const d = mk(); const c = clock(); const p = procTable({ 100: T0 - 1000 }); const timers = fakeTimers();
     if (pause) setPause(d, true, 'tray', T0 - 1);
     const chains = []; const tray = []; const logs = []; const state = { on };
-    const m = createPostingMonitor({ dataDir: d, nowMs: c.now, timers, tray: (l) => tray.push(l), log: (s) => logs.push(s), isOn: () => state.on,
-      makeChain: () => { const ch = fakeChain(); chains.push(ch); return ch; }, token: 'mon', pid: 100, start: T0 - 1000, ...p });
+    const m = createPostingMonitor({ dataDir: d, nowMs: c.now, mono: c.mono, timers, tray: (l) => tray.push(l), log: (s) => logs.push(s), isOn: () => state.on,
+      makeChain: () => { const ch = fakeChain(); if (tickAnswer) ch.tickAnswer = tickAnswer; chains.push(ch); return ch; }, token: 'mon', pid: 100, start: T0 - 1000, ...p });
+    m.control('hosts'); // the tray's scan: no host runs
     return { d, c, p, timers, chains, tray, logs, state, m };
   }
   test('start claims the record, sets one interval of TICK_MS, and the first tick runs the chain with the live view', async () => {
@@ -233,7 +312,7 @@ describe('D540 M1 the monitor: injected clock and timers', () => {
   test('the heartbeat every BEAT_MS keeps the record fresh; the studio keeps deferring', async () => {
     const { d, c, p, m } = setup();
     m.start();
-    for (let i = 1; i <= 6; i++) { c.t = T0 + i * BEAT_MS; await m.tick(); }
+    for (let i = 1; i <= 6; i++) { c.t = T0 + i * BEAT_MS; c.m = i * BEAT_MS; m.control('hosts'); await m.tick(); }
     assert.equal(readOwner(d).rec.beatAt, T0 + 6 * BEAT_MS);
     assert.equal(monitorOwns(d, { nowMs: c.t + 1000, ...p }), true);
   });
@@ -267,33 +346,43 @@ describe('D540 M1 the monitor: injected clock and timers', () => {
     assert.equal(chains[0].stops, 1);
     assert.equal(chains[0].ticks.length, 1);
   });
-  test('a quit request after the start ends it and removes the record; an older leftover is ignored', async () => {
-    const { d, c, timers, m } = setup();
+  test('a quit request after the start ends it (the setting is off) and removes the record; an older leftover is ignored', async () => {
+    const { d, c, timers, state, m } = setup();
     requestQuit(d, T0 - 1); // left from before this start
     m.start(); await flush();
     assert.equal(m.state().stopped, false);
     assert.equal(existsSync(path.join(d, 'posting', 'monitor-quit.json')), false, 'leftover removed');
-    c.t += TICK_MS;
+    c.add(TICK_MS);
     requestQuit(d, c.t);
+    state.on = false;
     await m.tick();
     assert.equal(await m.done, 'quit-requested');
     assert.equal(timers.cleared, 1);
     assert.equal(existsSync(ownerFile(d)), false);
   });
+  test('review 11: a quit request while the setting is on again (a quick off-on) is dropped, not obeyed', async () => {
+    const { d, c, m } = setup();
+    m.start(); await flush();
+    c.add(TICK_MS);
+    requestQuit(d, c.t);
+    await m.tick();
+    assert.equal(m.state().stopped, false);
+    assert.equal(existsSync(path.join(d, 'posting', 'monitor-quit.json')), false, 'taken and dropped');
+  });
   test('the setting turned off: the next heartbeat ends the monitor', async () => {
     const { c, state, m } = setup();
     m.start(); await flush();
     state.on = false;
-    c.t += TICK_MS; await m.tick();
+    c.add(TICK_MS); await m.tick();
     assert.equal(m.state().stopped, false, 'checked on the heartbeat');
-    c.t = T0 + BEAT_MS; await m.tick();
+    c.t = T0 + BEAT_MS; c.m = BEAT_MS; await m.tick();
     assert.equal(await m.done, 'turned-off');
   });
   test('another monitor took the record (this one hung): the next heartbeat ends this one without removing it', async () => {
     const { d, c, p, m } = setup();
     m.start(); await flush();
     p.t.set(200, T0);
-    c.t = T0 + STALE_MS + 1;
+    c.t = T0 + STALE_MS + 1; c.m = BEAT_MS; // this one was held up: its own clock saw one beat interval
     assert.equal(claimOwner(d, { token: 'new', pid: 200, start: T0, nowMs: c.t, ...p }).ok, true);
     await m.tick();
     assert.equal(await m.done, 'lost-owner');
@@ -309,18 +398,18 @@ describe('D540 M1 the monitor: injected clock and timers', () => {
   });
   test('a handed-over clip job is given to the chain once and removed; a busy answer keeps it for the next tick', async () => {
     const { d, c, chains, m } = setup();
-    const run = path.join(d, 'runA');
+    const run = runIn(d, 'runA');
     addAfterRun(d, run, T0);
     m.start(); await flush(); await flush();
     assert.deepEqual(chains[0].afterRuns.map((x) => x[0]), [run]);
     assert.deepEqual(listAfterRuns(d), []);
     chains[0].afterRunAnswer = { skipped: 'busy' };
-    const runB = path.join(d, 'runB');
+    const runB = runIn(d, 'runB');
     addAfterRun(d, runB, c.t);
-    c.t += TICK_MS; await m.tick(); await flush(); await flush();
+    c.add(TICK_MS); await m.tick(); await flush(); await flush();
     assert.deepEqual(listAfterRuns(d).map((r) => r.runDir), [runB], 'kept');
     chains[0].afterRunAnswer = { packaged: 1 };
-    c.t += TICK_MS; await m.tick(); await flush(); await flush();
+    c.add(TICK_MS); await m.tick(); await flush(); await flush();
     assert.deepEqual(chains[0].afterRuns.map((x) => x[0]), [run, runB, runB]);
     assert.deepEqual(listAfterRuns(d), []);
   });
@@ -332,6 +421,110 @@ describe('D540 M1 the monitor: injected clock and timers', () => {
     assert.deepEqual(listAfterRuns(d), []);
     assert.deepEqual(readdirSync(path.join(d, 'posting', INBOX_DIR)), []);
   });
+  test('review 12: a hand-over outside the clips root (or through .. out of it, or missing) is refused and removed', () => {
+    const d = mk();
+    const inside = runIn(d, 'ok-run');
+    const outside = path.join(d, 'elsewhere'); mkdirSync(outside);
+    assert.throws(() => addAfterRun(d, outside, T0), /bad run folder/);
+    assert.throws(() => addAfterRun(d, path.join(runsRootOf(d), '..', '..', 'elsewhere'), T0), /bad run folder/);
+    assert.throws(() => addAfterRun(d, path.join(runsRootOf(d), 'no-such-run'), T0), /bad run folder/);
+    assert.throws(() => addAfterRun(d, runsRootOf(d), T0), /bad run folder/, 'the root itself is not a run');
+    mkdirSync(path.join(d, 'posting', INBOX_DIR), { recursive: true });
+    writeFileSync(path.join(d, 'posting', INBOX_DIR, '000000000000001-a.json'), JSON.stringify({ runDir: outside }));
+    writeFileSync(path.join(d, 'posting', INBOX_DIR, '000000000000002-b.json'), JSON.stringify({ runDir: inside }));
+    assert.deepEqual(listAfterRuns(d).map((r) => r.runDir), [inside]);
+    assert.deepEqual(readdirSync(path.join(d, 'posting', INBOX_DIR)), ['000000000000002-b.json']);
+  });
+});
+
+describe('D540 M1 review: the monitor\'s stop, heartbeat clock and refused-lock notice', () => {
+  function setup({ tickAnswer = null } = {}) {
+    const d = mk(); const c = clock(); const p = procTable({ 100: T0 - 1000 }); const timers = fakeTimers();
+    const chains = []; const tray = []; const logs = [];
+    const m = createPostingMonitor({ dataDir: d, nowMs: c.now, mono: c.mono, timers, tray: (l) => tray.push(l), log: (s) => logs.push(s),
+      makeChain: () => { const ch = fakeChain(); if (tickAnswer) ch.tickAnswer = tickAnswer; chains.push(ch); return ch; }, token: 'mon', pid: 100, start: T0 - 1000, ...p });
+    m.control('hosts');
+    const next = async (ms) => { c.add(ms); m.control('hosts'); await m.tick(); await flush(); };
+    return { d, c, p, timers, chains, tray, logs, m, next };
+  }
+  test('review 4: a stop tells the pass in progress to stop and waits for it before the record goes', async () => {
+    let release; const held = new Promise((r) => { release = r; });
+    const { d, timers, chains, logs, m } = setup({ tickAnswer: () => held.then(() => ({ ran: true })) });
+    m.start(); await flush();
+    assert.equal(m.state().passes, 1);
+    assert.equal(m.control('quit'), true);
+    await flush();
+    assert.equal(chains[0].stops, 1, 'the pass is told to stop');
+    assert.equal(existsSync(ownerFile(d)), true, 'the record stays while the pass runs (the studio does not start a second pass)');
+    assert.equal(timers.timeouts[0].ms, STOP_WAIT_MS);
+    release();
+    assert.equal(await m.done, 'quit');
+    assert.equal(existsSync(ownerFile(d)), false);
+    assert.equal(timers.timeouts.filter((x) => x.live).length, 0, 'the wait limit was cleared');
+    assert.equal(logs.some((l) => l.includes('did not stop within')), false);
+  });
+  test('review 4: a pass that does not stop is waited for STOP_WAIT_MS, then the monitor ends anyway', async () => {
+    const { d, timers, logs, m } = setup({ tickAnswer: () => new Promise(() => {}) });
+    m.start(); await flush();
+    m.control('quit'); await flush();
+    assert.equal(existsSync(ownerFile(d)), true);
+    timers.fire(); // STOP_WAIT_MS later
+    assert.equal(await m.done, 'quit');
+    assert.equal(existsSync(ownerFile(d)), false);
+    assert.ok(logs.some((l) => l.includes(`did not stop within ${STOP_WAIT_MS / 1000} s`)));
+  });
+  test('review 4: the pass lock refused for REFUSED_NOTICE_MS: one notice, a tooltip; a real pass clears it', async () => {
+    const { chains, tray, m, next } = setup({ tickAnswer: () => ({ skipped: 'other-sender' }) });
+    const notices = () => tray.filter((l) => l.startsWith('notice ')).length;
+    m.start(); await flush();
+    await next(REFUSED_NOTICE_MS - 1);
+    assert.equal(notices(), 0);
+    await next(1);
+    assert.equal(notices(), 1);
+    assert.equal(m.state().refused, true);
+    await next(TICK_MS);
+    assert.equal(notices(), 1, 'said once');
+    assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, another Ujwalam holds the posting lock');
+    chains[0].tickAnswer = () => ({ ran: true });
+    await next(TICK_MS);
+    assert.equal(m.state().refused, false);
+    await next(TICK_MS);
+    assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: on');
+  });
+  test('review 6: the wall clock moved back an hour: the heartbeat goes on by the clock that never goes back', async () => {
+    const { d, c, chains, m } = setup();
+    m.start(); await flush();
+    c.t -= 3600e3; c.m += BEAT_MS; m.control('hosts');
+    await m.tick(); await flush();
+    assert.equal(readOwner(d).rec.beatAt, c.t, 'the beat is written with the wall clock of now');
+    assert.equal(m.state().stopped, false);
+    assert.equal(chains[0].ticks.length, 2);
+    assert.equal(monitorOwns(d, { nowMs: c.t + 1000, pidAlive: () => true }), true, 'the studio keeps deferring');
+  });
+  test('review 6: a gap longer than STALE_MS (sleep): the record is claimed again before the chain runs, or the monitor stops when another owns it', async () => {
+    const { d, c, p, chains, logs, m, next } = setup();
+    m.start(); await flush();
+    rmSync(ownerFile(d)); // gone while this one slept
+    await next(STALE_MS + 1);
+    assert.equal(readOwner(d).rec.token, 'mon');
+    assert.ok(logs.some((l) => l.includes('claimed again after a gap')));
+    assert.equal(chains[0].ticks.length, 2);
+    // asleep again; meanwhile another monitor (alive) took the stale record
+    p.t.set(200, T0);
+    c.add(STALE_MS + 1);
+    assert.equal(claimOwner(d, { token: 'new', pid: 200, start: T0, nowMs: c.t, ...p }).ok, true);
+    m.control('hosts'); await m.tick();
+    assert.equal(await m.done, 'lost-owner');
+    assert.equal(chains[0].ticks.length, 2, 'the chain did not run after the gap');
+    assert.equal(readOwner(d).rec.token, 'new', 'the other monitor\'s record is kept');
+  });
+  test('review 7: a torn record without a gap: the monitor goes on (the beat is tried again)', async () => {
+    const { d, m, next } = setup();
+    m.start(); await flush();
+    writeFileSync(ownerFile(d), '{"pid":10');
+    await next(BEAT_MS);
+    assert.equal(m.state().stopped, false);
+  });
 });
 
 describe('D540 M1 live hold: the monitor never posts while a stream may be live', () => {
@@ -341,39 +534,78 @@ describe('D540 M1 live hold: the monitor never posts while a stream may be live'
     const d = mk();
     const live = { sinks: [{ id: 'yt', active: true }] };
     writeStudioStatus(d, live, { nowMs: T0 });
-    assert.deepEqual(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS, ...p }), live);
+    assert.deepEqual(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS, hosts: [], ...p }), live);
   });
   test('no studio and no host: { sinks: [] } (nothing can be live)', () => {
-    assert.deepEqual(liveView(mk(), { nowMs: T0, ...p }), { sinks: [] });
+    assert.deepEqual(liveView(mk(), { nowMs: T0, hosts: [], ...p }), { sinks: [] });
   });
   test('a host runs but the forward is old or missing: unreadable (hold)', () => {
     const d = mk();
     host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3).toISOString(), token: null });
-    assert.equal(liveView(d, { nowMs: T0, ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
     writeStudioStatus(d, { sinks: [] }, { nowMs: T0 });
-    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [], ...p }), UNREADABLE);
   });
   test('a torn host.json holds; a host.json of an ended or reused pid does not', () => {
     const d = mk();
     host(d, '{"port":');
-    assert.equal(liveView(d, { nowMs: T0, ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
     host(d, { port: 1, pid: 301, startedAt: new Date(T0).toISOString() });
-    assert.deepEqual(liveView(d, { nowMs: T0, ...p }), { sinks: [] });
-    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 3 * 3600e3).toISOString() });
-    assert.deepEqual(liveView(d, { nowMs: T0, ...p }), { sinks: [] });
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [], ...p }), { sinks: [] });
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 900e3).toISOString() }); // pid 300 started after this host.json: reused
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [], ...p }), { sinks: [] });
+  });
+  test('review 10: the host start check is one-way: a host.json written long after the start (slow start-up) still holds', () => {
+    const d = mk();
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 + 10 * 60e3).toISOString() }); // written 10 min after the start
+    assert.equal(hostState(d, p), 'running');
+    assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 - 6000).toISOString() }); // the process started 6 s after it: another
+    assert.equal(hostState(d, p), 'none');
+  });
+  test('review 3: another installed copy\'s host (by path) holds; a repo checkout\'s host does not; an unreadable path or no scan holds', () => {
+    const d = mk();
+    const roots = [path.join('C:\\', 'Apps', 'Ujwalam'), path.join('D:\\', 'Other', 'Ujwalam')];
+    const other = { pid: 777, start: T0 - 5000, exe: path.join(roots[1], 'program', 'bin', 'ujwalam-host.exe') };
+    const dev = { pid: 778, start: T0 - 5000, exe: path.join('C:\\', 'repo', 'out', 'host', 'build', 'ujwalam-host.exe') };
+    assert.equal(liveView(d, { nowMs: T0, hosts: [other], roots, ...p }), OTHER_HOST);
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [dev], roots, ...p }), { sinks: [] });
+    assert.equal(liveView(d, { nowMs: T0, hosts: [{ pid: 779, start: null, exe: '' }], roots, ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: null, roots, ...p }), UNREADABLE, 'no fresh scan: hold');
+    // this data folder's own host is judged by host.json and the forward, not as another copy
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3).toISOString() });
+    writeStudioStatus(d, { sinks: [] }, { nowMs: T0 });
+    const own = { pid: 300, start: T0 - 600e3, exe: path.join(roots[0], 'program', 'bin', 'ujwalam-host.exe') };
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [own], roots, ...p }), { sinks: [] });
+    assert.equal(otherHosts([own, other], { ownPid: 300, roots }), 'running');
+  });
+  test('review 3: the tray\'s scan line', () => {
+    assert.deepEqual(parseHostsLine('hosts'), []);
+    assert.equal(parseHostsLine('hosts ?'), null);
+    assert.deepEqual(parseHostsLine('hosts 12*1700000000000*C:\\A b\\ujwalam-host.exe|13**'), [{ pid: 12, start: 1700000000000, exe: 'C:\\A b\\ujwalam-host.exe' }, { pid: 13, start: null, exe: '' }]);
+    assert.equal(parseHostsLine('hosts x*1*C:\\a'), null, 'a malformed entry: unreadable (hold)');
+    assert.equal(parseHostsLine('pause'), null);
   });
   test('the monitor passes the hold to the chain and says so in the tray tooltip', async () => {
     const d = mk(); const c = clock(); const chains = []; const tray = [];
-    const m = createPostingMonitor({ dataDir: d, nowMs: c.now, timers: fakeTimers(), tray: (l) => tray.push(l), makeChain: () => { const ch = fakeChain(); chains.push(ch); return ch; },
-      token: 'mon', pid: 100, start: T0, pidAlive: (pid) => pid === 100 || pid === 300, startCheck: () => 'same' });
+    const roots = [path.join('D:\\', 'Other', 'Ujwalam')];
+    const m = createPostingMonitor({ dataDir: d, nowMs: c.now, mono: c.mono, timers: fakeTimers(), tray: (l) => tray.push(l), makeChain: () => { const ch = fakeChain(); chains.push(ch); return ch; },
+      token: 'mon', pid: 100, start: T0, pidAlive: (pid) => pid === 100 || pid === 300, startCheck: () => 'same', roots });
+    m.control('hosts');
     writeStudioStatus(d, { sinks: [{ id: 'yt', active: true }] }, { nowMs: T0 });
     m.start(); await flush();
     assert.deepEqual(chains[0].ticks[0], { sinks: [{ id: 'yt', active: true }] });
     assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, a stream is live');
     host(d, { port: 1, pid: 300, startedAt: new Date(T0).toISOString() });
-    c.t += FORWARD_FRESH_MS + 1; await m.tick();
+    c.add(FORWARD_FRESH_MS + 1); await m.tick();
     assert.equal(chains[0].ticks[1], UNREADABLE);
     assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, the stream state cannot be read');
+    m.control(`hosts 900*${T0}*${path.join(roots[0], 'program', 'bin', 'ujwalam-host.exe')}`);
+    c.add(TICK_MS); await m.tick();
+    assert.equal(chains[0].ticks[2], OTHER_HOST);
+    assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, another Ujwalam is open');
+    c.add(HOSTS_FRESH_MS + 1); await m.tick();
+    assert.equal(chains[0].ticks[3], UNREADABLE, 'the scan is old: hold');
   });
 });
 
@@ -391,10 +623,23 @@ describe('D540 M1 pass lock: two posting processes never run a pass at once', ()
     assert.equal(existsSync(path.join(d, 'posting', PASS_LOCK_NAME)), false);
     assert.equal(await g(async () => 'third'), 'third');
   });
-  test('a lock held by another live process: other-sender', async () => {
+  test('a lock held by another live process (fake pid, same start): other-sender', async () => {
     const d = mk();
-    writeFileSync(path.join(d, 'posting', PASS_LOCK_NAME), JSON.stringify({ pid: process.ppid, start: 0, token: 'other', at: T0 }));
-    assert.deepEqual(await passGuard(d)(async () => 'ran'), { skipped: 'other-sender' });
+    writeFileSync(path.join(d, 'posting', PASS_LOCK_NAME), JSON.stringify({ pid: 4242, start: T0, token: 'other', at: T0 }));
+    const asked = [];
+    const g = passGuard(d, { pidAlive: (pid) => pid === 4242, procStart: async (pid) => { asked.push(pid); return T0 + 1000; } });
+    assert.deepEqual(await g(async () => 'ran'), { skipped: 'other-sender' });
+    assert.deepEqual(asked, [4242]);
+  });
+  test('review 4: a lock whose pid now belongs to a process started at another time (reused) is a dead holder\'s: taken over', async () => {
+    const d = mk();
+    writeFileSync(path.join(d, 'posting', PASS_LOCK_NAME), JSON.stringify({ pid: 4242, start: T0, token: 'old', at: T0 }));
+    const g = passGuard(d, { pidAlive: (pid) => pid === 4242, procStart: async () => T0 + 3600e3 });
+    assert.equal(await g(async () => 'ran'), 'ran');
+    assert.equal(existsSync(path.join(d, 'posting', PASS_LOCK_NAME)), false, 'released after the pass');
+    writeFileSync(path.join(d, 'posting', PASS_LOCK_NAME), JSON.stringify({ pid: 4242, start: T0, token: 'old', at: T0 }));
+    assert.deepEqual(await passGuard(d, { pidAlive: () => true, procStart: async () => null })(async () => 'ran'), { skipped: 'other-sender' }, 'start unreadable: never taken over');
+    assert.equal(await withScheduleLock(d, async () => 'ran', { waitMs: 0, lockName: PASS_LOCK_NAME, pidAlive: () => false }), 'ran', 'pid gone: taken over');
   });
   test('Schedule now / Run auto-post now taken on a refused pass is kept for the next tick', async () => {
     const d = mk();

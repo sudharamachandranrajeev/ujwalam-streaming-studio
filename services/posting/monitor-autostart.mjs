@@ -6,12 +6,16 @@
 // The installer (tools/package/ujwalam.iss) writes and removes the same value: a fresh install or an update that finds
 // the value turns it on; an update of a copy whose user turned it off leaves it off. A checkout (no install root) is
 // never registered: nothing is written to this PC's registry from a dev run or a test (reg and start are seams).
-import { spawn, spawnSync } from 'node:child_process';
+// The tray program is started through a go-between that ends at once (start-detached.mjs), so closing the studio (a
+// tree kill of the UI server) never ends it. reg.exe runs by its System32 path, never from PATH.
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installRootOf, layoutOf } from '../common/install-root.mjs';
+import { systemTool } from '../event-core/config.mjs';
 import { requestQuit } from './monitor-owner.mjs';
+import { startDetached } from './start-detached.mjs';
 
 /** The setting's flag id (data/flags.json, a Settings toggle, on by default: D540). */
 export const MONITOR_FLAG = 'posting-monitor';
@@ -30,9 +34,11 @@ export function installedRoot(program = PROGRAM, { layout = layoutOf } = {}) {
 /** The Run value's data for a root. */
 export const runCommand = (root) => `"${path.join(root, TRAY_EXE)}"`;
 
-/** reg.exe, hidden. -> { status, stdout }. */
+/** reg.exe (System32), hidden. -> { status, stdout }; status null when it could not run. */
 export function regExe(args) {
-  const r = spawnSync('reg.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+  let exe;
+  try { exe = systemTool('reg.exe'); } catch { return { status: null, stdout: '' }; }
+  const r = spawnSync(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 15000 });
   return { status: r.error ? null : r.status, stdout: String(r.stdout ?? '') };
 }
 
@@ -45,7 +51,7 @@ export function runPointsInto(stdout, root) {
 }
 
 function startTray(exe) {
-  spawn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  startDetached(exe, [], { cwd: path.dirname(exe) });
 }
 
 /**

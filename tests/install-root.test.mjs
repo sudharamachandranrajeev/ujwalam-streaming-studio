@@ -595,7 +595,10 @@ test('installer script (D481): one folder, updated in place; only its own names 
   has("AsideStamp = '.setup-moved-aside.txt';");
   assert.match(iss, /if RenameFile\(Prog, Aside\) then[\s\S]{0,200}SaveStringToFile\(Aside \+ '\\' \+ AsideStamp/);
   assert.match(iss, /if RenameFile\(Aside, Prog\) then[\s\S]{0,40}DeleteFile\(Prog \+ '\\' \+ AsideStamp\)/);
-  assert.match(iss, /procedure DeinitializeSetup;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
+  // D540 M1 review 9: DeinitializeSetup puts the program folder back, then starts a closed posting monitor again.
+  assert.match(iss, /procedure PutProgramBack;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
+  assert.match(iss, /procedure DeinitializeSetup;\s*begin\s*PutProgramBack;\s*RestartPostingMonitor;\s*end;/);
+  assert.match(iss, /procedure RestartPostingMonitor;[\s\S]*?if \(not PostingClosed\) or \(not PostingOn\) or FilesDone/);
   // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
   const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
   assert.ok(!/filesandordirs|\*/.test(ud), ud);

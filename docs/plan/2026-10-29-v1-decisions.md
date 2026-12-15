@@ -6037,13 +6037,15 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     posting" / "Resume posting" and "Quit". The tooltip says on, paused, or waiting while a stream is live.
   - **One poster:** the monitor writes `posting/monitor.json` with pid, process start time, token and a heartbeat every
     30 s (`monitor-owner.mjs`). The record is alive only with a live pid, a matching start time (a reused pid is never
-    trusted) and a beat younger than 90 s. While it is alive, the studio's chain does not run (`posting-switch.mjs`).
+    trusted; the monitors check it, the studio side does not: review item 5) and a beat younger than 90 s. While it is
+    alive, the studio's chain does not run (`posting-switch.mjs`).
     The studio forwards its host outputs status (`studio-outputs.json`, at most every 2 s) and hands over finished clip
     jobs (`monitor-inbox/`). Stop all pauses the monitor. A crashed or hung monitor goes stale and the studio posts
     again; a second monitor is refused. Both processes run each pass inside `posting/pass.lock`, so a hand-over never
     overlaps two passes (Instagram included). A Schedule now / Run auto-post now ask taken on a refused pass is kept.
   - **Live hold:** the monitor posts only with a fresh forward (no live sink) or with no studio host running. A running
     host with no fresh forward, or an unreadable `host.json`, reads as unreadable and the chain holds (fail closed).
+    Another installed copy's running host holds too (review item 3).
   - **Buttons:** Schedule now, Retry failed and Check the channel again already work through files and queue rows, so
     they reach whichever process runs the chain. The status card shows a "Posting monitor:" line, and the closed line
     is dropped when the monitor ran through the close.
@@ -6062,5 +6064,35 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     installed layout (about 72 MB in the first minute), private bytes about 33 MB.
   - **M2 later:** the dashboard adds its 127.0.0.1 server (with a token) to the same process. M1 opens no network
     listener.
+  - **Review fixes (fresh reviewer, 2026-12-15, "fix first", 12 items):**
+    1. Every host status reaches the studio's chain in both modes (`chain.observe`); when the monitor takes over, a
+       studio pass in progress stops at its next step (`chain.pausePasses(true)`; an upload at its next chunk, kept
+       queued for the monitor), and runs again when the studio posts again.
+    2. The Settings toggle starts the tray through a go-between that ends at once (`start-detached.mjs`), so closing
+       the studio (a tree kill of the UI server) never ends the tray.
+    3. What the live hold checks (the hint "Nothing is posted while you stream" stays): this data folder's studio
+       (the forward) and host (`host.json`), and every running `ujwalam-host.exe` whose program path is under a known
+       install root (the registered one, the older default and this copy's). The tray scans the processes every 10 s
+       and sends the list to the monitor; a host whose path cannot be read, an unreadable scan, or no scan younger than
+       30 s holds posting. A host run from a repo checkout is not counted (a developer build, as `tools/live-check.mjs`).
+    4. A dead holder of the pass or schedule lock is judged by pid and process start time (a reused pid is dead; an
+       unreadable start is not). A stop tells the pass to stop and waits for it (at most 8 s) before the owner record
+       goes. A pass lock refused for 15 minutes in a row shows one tray notice and a tooltip.
+    5. The studio side never asks Windows for a start time (no PowerShell call on the launcher's tick or the card):
+       it decides by a live pid and a fresh heartbeat; the start-time check runs only in the monitor.
+    6. The heartbeat is timed by a clock that never goes back; after a gap longer than 90 s (sleep, a hang) the
+       monitor claims the record again before the chain runs, and stops when another monitor owns it.
+    7. A heartbeat stops the monitor only on a whole record with another token; a torn or missing record is tried
+       again; the write re-reads the record and checks the token right before the rename.
+    8. The tray waits on the monitor's process handle (`RegisterWaitForSingleObject`), not on the end of its pipe, and
+       Node inherits only its two pipes and the log file (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
+    9. Setup closes the monitor before it knows whether Ujwalam can be closed; when the install does not go ahead it
+       starts the monitor again (`DeinitializeSetup`).
+    10. The host start check is one-way: a `host.json` written long after the process started still holds (fail
+        closed); only a process started after the file is another program.
+    11. A quit request counts only while the setting is off (a quick off-on keeps the monitor).
+    12. `reg.exe` and `powershell.exe` run by their System32 paths; a hand-over is taken only for a run folder inside
+        this data folder's clips root (real paths, prefix check).
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
+    `tests/posting-monitor-detach.test.mjs` (real processes: the tray outlives a tree kill of its starter),
     `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.

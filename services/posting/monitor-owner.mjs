@@ -12,11 +12,15 @@
 //   monitor-inbox/*.json { runDir, atMs }: a finished clip job the studio hands over (the chain's afterRun).
 // Never trust a bare pid (it may be reused): an owner is alive only with a live pid, a heartbeat younger than STALE_MS
 // and a process start time that matches the record (checked once per pid and start; unreadable start + fresh beat =
-// alive, because only a running monitor writes the beat).
-import { spawnSync } from 'node:child_process';
+// alive, because only a running monitor writes the beat). The studio side (monitorOwns, monitorView: the launcher's
+// tick and the status card) never asks Windows for a start time (review 2026-12-15: no blocking PowerShell call
+// there): a live pid with a fresh beat is enough, because only a running monitor writes the beat.
+import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { rootOf } from '../common/install-root.mjs';
+import { systemTool } from '../event-core/config.mjs';
 
 export const OWNER_NAME = 'monitor.json';
 export const PAUSE_NAME = 'monitor-pause.json';
@@ -28,27 +32,43 @@ export const BEAT_MS = 30 * 1000;
 export const STALE_MS = 3 * BEAT_MS;
 /** A recorded start time and the OS start time of the same process differ by less than this (Node start-up). */
 export const START_SLACK_MS = 5000;
-/** host.json's startedAt is written after the host's own start-up (libobs), so a wider slack. */
-export const HOST_START_SLACK_MS = 120 * 1000;
 /** The studio forwards its outputs status at most every 2 s; older than this it no longer counts. */
 export const FORWARD_FRESH_MS = 20 * 1000;
 /** A "same process" start check is asked again after this (a crash and a reused pid are caught by then). */
 export const SAME_TTL_MS = 10 * 60 * 1000;
 /** The live check's answer when the outputs cannot be read: no sinks array, so liveBlock says unreadable (hold). */
 export const UNREADABLE = Object.freeze({ unreadable: true });
+/** The live check's answer while another installed Ujwalam's host runs (its stream state is not readable here: hold). */
+export const OTHER_HOST = Object.freeze({ unreadable: true, otherHost: true });
 /** This process's start time (ms), as auto-chain.mjs records it. */
 export const MY_START = Math.round(performance.timeOrigin);
 
-/** Another process's start time (ms) or null (unknown). Windows: one hidden PowerShell call (D191); elsewhere null.
+const procStartArgs = (pid) => ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`];
+const powershellExe = () => systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+/** Another process's start time (ms) or null (unknown). Windows: one hidden PowerShell call (D191), by its System32
+ *  path; elsewhere null. Blocks: only for the monitor's own checks, never on the studio's tick (osProcStartAsync).
  *  (Moved here from auto-chain.mjs, which imports it, so the monitor's lock module loads without the posting chain.) */
 export function osProcStart(pid) {
-  if (process.platform !== 'win32') return null;
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return null;
   try {
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`],
-      { windowsHide: true, encoding: 'utf8', timeout: 10000 });
+    const r = spawnSync(powershellExe(), procStartArgs(pid), { windowsHide: true, encoding: 'utf8', timeout: 10000 });
     const t = Date.parse(String(r.stdout ?? '').trim());
     return r.status === 0 && Number.isFinite(t) ? t : null;
   } catch { return null; }
+}
+
+/** osProcStart without blocking the event loop (the posting lock's dead-holder check runs on the studio's tick). */
+export function osProcStartAsync(pid) {
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      execFile(powershellExe(), procStartArgs(pid), { windowsHide: true, encoding: 'utf8', timeout: 10000 }, (err, stdout) => {
+        const t = Date.parse(String(stdout ?? '').trim());
+        resolve(!err && Number.isFinite(t) ? t : null);
+      });
+    } catch { resolve(null); }
+  });
 }
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -72,30 +92,37 @@ function createExclusive(f, obj) {
   try { linkSync(tmp, f); } finally { try { rmSync(tmp, { force: true }); } catch { /* removed later */ } }
 }
 
+/** 'same' | 'other' for an OS start time t and a recorded start. Two-way (the owner record: the start Node itself
+ *  records) or one-way (host.json's startedAt, written some time after the host's start: only a process that started
+ *  AFTER that time is provably another one; any earlier start may be the host's slow start-up, so it holds). */
+export const startVerdict = (t, start, slack, oneWay) => ((oneWay ? t - start > slack : Math.abs(t - start) > slack) ? 'other' : 'same');
+
 /**
- * A start-time check with memory: (pid, recordedStart, slack) -> 'same' | 'other' | 'unknown'. procStart(pid) is the
- * OS start time in ms (null = unreadable; one hidden PowerShell call on Windows, so answers are kept: 'other' for good,
- * 'same' for SAME_TTL_MS, 'unknown' never). This process is answered from MY_START.
+ * A start-time check with memory: (pid, recordedStart, slack, oneWay) -> 'same' | 'other' | 'unknown'. procStart(pid)
+ * is the OS start time in ms (null = unreadable; one hidden PowerShell call on Windows, so answers are kept: 'other'
+ * for good, 'same' for SAME_TTL_MS, 'unknown' never). This process is answered from MY_START.
  */
 export function createStartCheck({ procStart = osProcStart, nowMs = Date.now } = {}) {
   const memo = new Map();
-  return (pid, start, slack = START_SLACK_MS) => {
+  return (pid, start, slack = START_SLACK_MS, oneWay = false) => {
     if (!Number.isFinite(start)) return 'unknown';
-    if (pid === process.pid) return Math.abs(MY_START - start) <= slack ? 'same' : 'other';
-    const k = `${pid}:${start}:${slack}`;
+    if (pid === process.pid) return startVerdict(MY_START, start, slack, oneWay);
+    const k = `${pid}:${start}:${slack}:${oneWay ? 1 : 2}`;
     const m = memo.get(k);
     if (m && (m.v === 'other' || nowMs() - m.at < SAME_TTL_MS)) return m.v;
     const t = procStart(pid);
     if (!Number.isFinite(t)) return 'unknown';
-    const v = Math.abs(t - start) <= slack ? 'same' : 'other';
+    const v = startVerdict(t, start, slack, oneWay);
     if (memo.size > 64) memo.clear();
     memo.set(k, { v, at: nowMs() });
     return v;
   };
 }
 let sharedCheck = null;
-/** One start check per process (keeps its answers between calls). */
+/** One start check per process (keeps its answers between calls). The monitor's side only. */
 export const defaultStartCheck = () => (sharedCheck ??= createStartCheck());
+/** The studio's side: no start time is asked (a live pid and a fresh beat; see the header). */
+export const NO_START_CHECK = () => 'unknown';
 
 const recordOk = (r) => isPlain(r) && Number.isInteger(r.pid) && r.pid > 0 && Number.isFinite(r.start) && typeof r.token === 'string' && r.token && Number.isFinite(r.beatAt);
 
@@ -119,8 +146,8 @@ export function ownerVerdict({ raw, rec }, { nowMs, pidAlive = pidAliveOs, start
   return startCheck(rec.pid, rec.start, START_SLACK_MS) === 'other' ? 'stale' : 'alive';
 }
 
-/** True while a posting monitor owns posting (the studio then defers its chain to it). */
-export function monitorOwns(dataDir, { nowMs = Date.now(), pidAlive = pidAliveOs, startCheck = defaultStartCheck() } = {}) {
+/** True while a posting monitor owns posting (the studio then defers its chain to it). Studio side: no start check. */
+export function monitorOwns(dataDir, { nowMs = Date.now(), pidAlive = pidAliveOs, startCheck = NO_START_CHECK } = {}) {
   return ownerVerdict(readOwner(dataDir), { nowMs, pidAlive, startCheck }) === 'alive';
 }
 
@@ -148,12 +175,26 @@ export function claimOwner(dataDir, { token, pid = process.pid, start = MY_START
   try { createExclusive(f, body); return { ok: true }; } catch { return { ok: false, reason: 'claim-lost' }; }
 }
 
-/** The heartbeat: rewrites the record with beatAt = nowMs while it is still this token's. -> false when it is not. */
+/**
+ * The heartbeat: rewrites the record with beatAt = nowMs while it is still this token's.
+ * -> 'ok' | 'lost' (a readable record with another token: another monitor took over) | 'retry' (the file is missing,
+ * torn or cannot be read or written now: tried again on the next tick; the monitor claims again after STALE_MS).
+ * Conditional write: the new record goes to a temp file, the record is read again and the temp file is renamed over it
+ * only when it still carries this token (a takeover in between wins).
+ */
 export function beatOwner(dataDir, token, nowMs) {
-  const { rec } = readOwner(dataDir);
-  if (!rec || rec.token !== token) return false;
-  writeAtomic(fileOf(dataDir, OWNER_NAME), { ...rec, beatAt: nowMs });
-  return true;
+  const f = fileOf(dataDir, OWNER_NAME);
+  const { raw, rec } = readOwner(dataDir);
+  if (raw === null || !rec) return 'retry';
+  if (rec.token !== token) return 'lost';
+  const tmp = `${f}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try { writeFileSync(tmp, JSON.stringify({ ...rec, beatAt: nowMs })); } catch { try { rmSync(tmp, { force: true }); } catch { /* gone */ } return 'retry'; }
+  const again = readOwner(dataDir);
+  if (again.rec?.token !== token) {
+    try { rmSync(tmp, { force: true }); } catch { /* removed later */ }
+    return again.rec ? 'lost' : 'retry';
+  }
+  try { renameSync(tmp, f); return 'ok'; } catch { try { rmSync(tmp, { force: true }); } catch { /* gone */ } return 'retry'; }
 }
 
 /** Removes the record when it is this token's (a clean stop). */
@@ -192,13 +233,26 @@ export function readStudioStatus(dataDir) {
 }
 
 export const RUN_DIR_MAX = 1024;
+/** Where the clip jobs' run folders live (record-clips.mjs clipRunSpec workRoot: <dataDir>\clips\runs\<job>). */
+export const runsRootOf = (dataDir) => path.join(dataDir, 'clips', 'runs');
+/** A hand-over names a run folder inside this data folder's clips\runs, after links are resolved (review 2026-12-15:
+ *  the inbox is a file other programs could write; the chain packages only what lies under the clips root). */
+export function runDirOk(dataDir, runDir) {
+  if (typeof runDir !== 'string' || !path.isAbsolute(runDir) || runDir.length > RUN_DIR_MAX) return false;
+  try {
+    const root = realpathSync(runsRootOf(dataDir));
+    const real = realpathSync(runDir);
+    const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    return norm(real).startsWith(norm(root) + path.sep);
+  } catch { return false; }
+}
 /** The studio hands a finished clip job to the monitor. */
 export function addAfterRun(dataDir, runDir, nowMs) {
-  if (typeof runDir !== 'string' || !path.isAbsolute(runDir) || runDir.length > RUN_DIR_MAX) throw new Error('bad run folder');
+  if (!runDirOk(dataDir, runDir)) throw new Error('bad run folder');
   const name = `${String(nowMs).padStart(15, '0')}-${randomUUID().slice(0, 8)}.json`;
   writeAtomic(path.join(dirOf(dataDir), INBOX_DIR, name), { runDir, atMs: nowMs });
 }
-/** The waiting hand-overs, oldest first: [{ file, runDir }]. A malformed one is removed. */
+/** The waiting hand-overs, oldest first: [{ file, runDir }]. A malformed one, or one outside the clips root, is removed. */
 export function listAfterRuns(dataDir) {
   const dir = path.join(dirOf(dataDir), INBOX_DIR);
   let names = [];
@@ -207,41 +261,98 @@ export function listAfterRuns(dataDir) {
   for (const n of names) {
     const file = path.join(dir, n);
     const j = parse(readRaw(file));
-    if (!isPlain(j) || typeof j.runDir !== 'string' || !path.isAbsolute(j.runDir) || j.runDir.length > RUN_DIR_MAX) { try { rmSync(file, { force: true }); } catch { /* next time */ } continue; }
+    if (!isPlain(j) || !runDirOk(dataDir, j.runDir)) { try { rmSync(file, { force: true }); } catch { /* next time */ } continue; }
     out.push({ file, runDir: j.runDir });
   }
   return out;
 }
 export const doneAfterRun = (file) => { try { rmSync(file, { force: true }); } catch { /* tried again: afterRun skips packaged files */ } };
 
+/** This data folder's libobs host: { state: 'none' | 'running' | 'unreadable', pid }. */
+function hostOf(dataDir, { pidAlive, startCheck }) {
+  const raw = readRaw(path.join(dataDir, 'host.json'));
+  if (raw === null) return { state: 'none', pid: null };
+  const j = parse(raw);
+  if (!isPlain(j) || !Number.isInteger(j.pid) || j.pid <= 0) return { state: 'unreadable', pid: null };
+  if (!pidAlive(j.pid)) return { state: 'none', pid: null };
+  // One-way (fail closed): only a process that started after host.json's startedAt is provably not that host.
+  const at = Date.parse(j.startedAt ?? '');
+  return Number.isFinite(at) && startCheck(j.pid, at, START_SLACK_MS, true) === 'other' ? { state: 'none', pid: null } : { state: 'running', pid: j.pid };
+}
+
 /**
  * The studio's libobs host: 'none' (no host.json, or its process is gone or is another process now), 'running', or
  * 'unreadable' (a host.json that cannot be read: hold).
  */
 export function hostState(dataDir, { pidAlive = pidAliveOs, startCheck = defaultStartCheck() } = {}) {
-  const raw = readRaw(path.join(dataDir, 'host.json'));
-  if (raw === null) return 'none';
-  const j = parse(raw);
-  if (!isPlain(j) || !Number.isInteger(j.pid) || j.pid <= 0) return 'unreadable';
-  if (!pidAlive(j.pid)) return 'none';
-  const at = Date.parse(j.startedAt ?? '');
-  return Number.isFinite(at) && startCheck(j.pid, at, HOST_START_SLACK_MS) === 'other' ? 'none' : 'running';
+  return hostOf(dataDir, { pidAlive, startCheck }).state;
+}
+
+/** The host program's file name: the tray's process scan lists every process of this name (monitor.mjs). */
+export const HOST_EXE_NAME = 'ujwalam-host.exe';
+
+/**
+ * The tray's process scan line (ujwalam-posting.exe sends one every few seconds):
+ *   "hosts"                       no host process runs
+ *   "hosts <pid>*<startMs>*<exe>|..."  each running ujwalam-host.exe (exe empty: its path could not be read)
+ *   "hosts ?"                     the process list could not be read
+ * -> [{ pid, start, exe }] | null (unreadable). '*' and '|' cannot occur in a Windows path.
+ */
+export function parseHostsLine(line) {
+  const s = String(line ?? '');
+  if (!/^hosts(?: |$)/.test(s)) return null;
+  const body = s.slice(6);
+  if (body === '?') return null;
+  if (body === '') return [];
+  const out = [];
+  for (const part of body.split('|')) {
+    const m = /^(\d{1,10})\*(\d{0,16})\*(.*)$/.exec(part);
+    if (!m) return null;
+    out.push({ pid: Number(m[1]), start: m[2] ? Number(m[2]) : null, exe: m[3] });
+  }
+  return out;
+}
+
+/**
+ * Other Ujwalam hosts (review 2026-12-15: a stream from another copy of Ujwalam must hold posting too). list: the
+ * tray's scan, or null (none fresh). -> 'none' | 'running' | 'unknown'. By path, never by name alone: a host counts
+ * when its program lies under a known install root (roots: services/common/install-root.mjs installRoots plus this
+ * copy's root), the same rule as tools/live-check.mjs; a host whose path cannot be read (an elevated one) may be the
+ * user's, so 'unknown' (hold). A host run from a repo checkout (an agent's test) is not the user's and is not counted.
+ * ownPid: this data folder's own host (judged by liveView from host.json and the studio's forward).
+ */
+export function otherHosts(list, { ownPid = null, roots = [] } = {}) {
+  if (!Array.isArray(list)) return 'unknown';
+  let out = 'none';
+  for (const h of list) {
+    if (ownPid !== null && h?.pid === ownPid) continue;
+    if (!h?.exe) return 'unknown';
+    if (rootOf(h.exe, roots)) out = 'running';
+  }
+  return out;
 }
 
 /**
  * The monitor's outputs status for the chain (the same shape as the host's outputs.status):
- *   - the studio's forward when it is fresh (FORWARD_FRESH_MS): its real sinks;
- *   - else no host runs: nothing can be live ({ sinks: [] });
+ *   - another installed Ujwalam's host runs: OTHER_HOST (hold); no fresh process scan, or a host whose path cannot be
+ *     read: UNREADABLE (hold);
+ *   - else the studio's forward when it is fresh (FORWARD_FRESH_MS): its real sinks;
+ *   - else no host of this data folder runs: nothing can be live ({ sinks: [] });
  *   - else (a host runs but no fresh forward, or host.json unreadable): UNREADABLE, so the chain holds (fail closed).
+ * hosts: the tray's latest scan while fresh (parseHostsLine), else null.
  */
-export function liveView(dataDir, { nowMs, pidAlive = pidAliveOs, startCheck = defaultStartCheck() }) {
+export function liveView(dataDir, { nowMs, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), hosts = null, roots = [] }) {
+  const own = hostOf(dataDir, { pidAlive, startCheck });
+  const other = otherHosts(hosts, { ownPid: own.state === 'running' ? own.pid : null, roots });
+  if (other === 'running') return OTHER_HOST;
+  if (other === 'unknown') return UNREADABLE;
   const fwd = readStudioStatus(dataDir);
   if (fwd && nowMs - fwd.atMs >= 0 && nowMs - fwd.atMs <= FORWARD_FRESH_MS && isPlain(fwd.status)) return fwd.status;
-  return hostState(dataDir, { pidAlive, startCheck }) === 'none' ? { sinks: [] } : UNREADABLE;
+  return own.state === 'none' ? { sinks: [] } : UNREADABLE;
 }
 
-/** For the status card: { running, paused, since } (running = an alive owner record). */
-export function monitorView(dataDir, { nowMs = Date.now(), pidAlive = pidAliveOs, startCheck = defaultStartCheck() } = {}) {
+/** For the status card: { running, paused, since } (running = an alive owner record). Studio side: no start check. */
+export function monitorView(dataDir, { nowMs = Date.now(), pidAlive = pidAliveOs, startCheck = NO_START_CHECK } = {}) {
   const o = readOwner(dataDir);
   const running = ownerVerdict(o, { nowMs, pidAlive, startCheck }) === 'alive';
   return { running, paused: readPause(dataDir).paused, since: running ? (o.rec.since ?? null) : null };

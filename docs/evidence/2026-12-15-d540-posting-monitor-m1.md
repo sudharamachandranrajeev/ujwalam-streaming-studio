@@ -112,6 +112,58 @@ samples 50 s / 90 s / 2 min / 3 min: total 71.8 / 41.1 / 42.4 / 43.6 MB.
 - `tests/studio-qml-posting.test.mjs` (rebuilt studio; the monitor line and the switch on the status card): 19 tests, 19 pass.
 - `npm run lint`: 0 findings.
 
+## Review fixes (fresh reviewer, "fix first", 12 items; the list is in the D540 entry of the decisions file)
+
+Tests added to `tests/posting-monitor.test.mjs` (light; 58 tests, 58 pass,
+`node --test tests/posting-monitor.test.mjs`):
+- 1: the monitor takes over during a studio pass (a held fake pass): `pausePasses` true, the live status reaches the
+  chain (`observe`) during the pass, `false` again when the monitor ended; on the real chain `pausePasses(true)` makes
+  the pass return `stopped` before it reads the rules, and it runs again after `pausePasses(false)`.
+- 3: another installed copy's host (by program path) holds; a repo checkout's host does not; an unreadable path, an
+  unreadable scan or no scan holds; the tray's scan line parser; the tooltip "another Ujwalam is open" and the hold
+  once the scan is older than 30 s.
+- 4: a stop with a pass in flight keeps the owner record until the pass ends (the wait limit is cleared); a pass that
+  never ends is waited for 8 s (fake timer) and the monitor ends anyway; a lock whose pid was reused (another start
+  time) is taken over, an unreadable start is not, a same-start live holder is `other-sender`; the refused-lock notice
+  once after 15 minutes, cleared by a real pass.
+- 5: the studio side's default start check is `NO_START_CHECK`; a live pid with a fresh beat owns.
+- 6: the wall clock moved back an hour: the beat goes on by the monotonic clock and is written with the wall clock of
+  now; after a gap over 90 s the record is claimed again before the chain runs, and the monitor stops (`lost-owner`,
+  the chain not run) when another live monitor took the record.
+- 7: a torn or missing record is `retry` (not overwritten, not written back), another token is `lost`, no temp file
+  is left; a torn record without a gap does not stop the monitor.
+- 10: a `host.json` written 10 minutes after the host started still holds; a process started 6 s after the file is
+  another program.
+- 11: a quit request while the setting is on is taken and dropped.
+- 12: hand-overs outside the clips root, through `..` out of it, missing, or the root itself are refused and removed;
+  the pass-lock test uses a fake pid with fake pid and start seams (no real parent pid).
+
+`tests/posting-monitor-detach.test.mjs` (new, heavy: real Node processes from `tests/fixtures/posting-detach`):
+- 2: a fake server starts a fake tray through `startDetached`; the tray's parent is not the server; after
+  `killChildTree(server)` (taskkill /T /F, what the launcher does) the tray still answers a ping file and ends on a
+  stop file. 2 tests, 2 pass. The same test with the old direct `spawn(..., { detached: true })` fails (the tray's
+  parent is the server; run once by hand, the copy deleted).
+
+Runtime check of the rebuilt tray (items 3 and 8), the built `ujwalam-posting.exe` in a staged one-folder root under
+scratch with a scratch data root (`tray-check.ps1`, scratch, removed after):
+- the log shows `monitor started`, then `posting monitor: process scan: 0 Ujwalam host(s) running` (the scan line
+  reached the monitor; no studio was open);
+- `taskkill /F` of the monitor's node.exe: the tray logged `monitor ended (exit 1)` (seen on the process handle) and
+  stayed up; a polite `taskkill /PID <tray>` then ended the tray with exit 0; no node.exe of the stage was left.
+- The studio build (`app/studio/tools/build.mjs`) compiled the tray with no warning (/W4).
+- 9: the installer script compiles (ISCC 6 against a stub stage in scratch, removed after). The restart path itself
+  (Setup cancelled after the monitor was closed) is UNVERIFIED: it needs a real Setup run. `tests/install-root.test.mjs`
+  now checks the new shape (PutProgramBack, then RestartPostingMonitor, only when this Setup closed the monitor and
+  the install did not finish): 23 tests, 23 pass.
+- All posting-related files serially at BelowNormal (`posting-*`, `studio-ui-posting*`, `record-clips*`, `flags`,
+  `feature-settings`, `package-alpha`, `install-root`, `taskbar-id`, `lint`, `studio-qml-posting`; 59 files): 963
+  tests, 961 pass, 1 skip (the full package build, needs `UJWALAM_PACKAGE_E2E`), 1 fail: the installer text test
+  above, which still expected the old `DeinitializeSetup` body; fixed and re-run (23/23).
+- `tests/studio-qml-posting.test.mjs` on the rebuilt studio, on its own: 19 tests, 19 pass.
+- `npm run lint`: 0 findings.
+- Not changed: the studio's posting card still asks Windows for a lock holder's start time when a crash-left claim
+  file exists (`stuckLock`, D409, before D540). It runs only in that rare state, never on the launcher's tick.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).

@@ -239,6 +239,9 @@ var
   ImportWanted, ResumeWanted: Boolean;
   // D540 M1: register and start the posting monitor (a fresh install, or an update that found it registered)
   PostingOn: Boolean;
+  // D540 M1 review: this Setup closed a running posting monitor (started again when the install does not finish)
+  PostingClosed: Boolean;
+  PostingApp: String;
   ImpFrom, ImpMode, ImpGroups: String;
   // The after-install step's exit code (-1 until it ran)
   PostRc: Integer;
@@ -1483,6 +1486,8 @@ begin
   Pids := ProcessesNamed(App, PostingExe);
   if Pids = '' then
     Exit;
+  PostingClosed := True;
+  PostingApp := App;
   Log('closing the posting monitor: ' + Pids);
   while Pids <> '' do
   begin
@@ -1626,7 +1631,7 @@ begin
 end;
 
 // A failed or cancelled install: the program folder moved aside goes back (what this Setup copied is deleted first).
-procedure DeinitializeSetup;
+procedure PutProgramBack;
 var
   App, Prog, Aside: String;
 begin
@@ -1646,6 +1651,29 @@ begin
   end
   else
     Log('install did not finish, and the program folder from before could not be put back: it is in ' + Aside);
+end;
+
+// D540 M1 review: Setup closed the posting monitor before it knew whether Ujwalam could be closed. When the install
+// does not go ahead (the user clicked Cancel, Ujwalam could not be closed, an error), the monitor is started again,
+// as this user (Setup never runs elevated), from the program that is there now.
+procedure RestartPostingMonitor;
+var
+  Rc: Integer;
+begin
+  if (not PostingClosed) or (not PostingOn) or FilesDone or (PostingApp = '') then
+    Exit;
+  if not FileExists(PostingApp + '\' + PostingExe) then
+    Exit;
+  if Exec(PostingApp + '\' + PostingExe, '', PostingApp, SW_SHOWNORMAL, ewNoWait, Rc) then
+    Log('install did not finish: the posting monitor is started again')
+  else
+    Log('install did not finish, and the posting monitor could not be started again (it starts at the next sign-in): ' + SysErrorMessage(Rc));
+end;
+
+procedure DeinitializeSetup;
+begin
+  PutProgramBack;
+  RestartPostingMonitor;
 end;
 
 // Review M3: Ujwalam is started by Setup only when the after-install step ended well and no data move is half done

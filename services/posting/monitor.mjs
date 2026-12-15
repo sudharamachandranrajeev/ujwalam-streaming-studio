@@ -6,8 +6,12 @@
 // defers to it while its owner record is alive (monitor-owner.mjs, posting-switch.mjs).
 //   node services/posting/monitor.mjs                       an installed copy: data root and profile as run-installed.mjs
 //   node services/posting/monitor.mjs --data-dir D [--profile F] [--no-tray]   a checkout (tests, measurements)
-// Tray protocol (one line each): stdin  pause | resume | quit | open
+// Tray protocol (one line each): stdin  pause | resume | quit | open | hosts <scan> (every running ujwalam-host.exe,
+//                                       every 10 s: monitor-owner.mjs parseHostsLine; with no fresh scan, posting holds)
 //                                stdout @tray state paused=<0|1> <tooltip> | @tray notice <text> | @tray exit <reason>
+// Review 2026-12-15: the heartbeat is timed by a clock that never goes back (a wall clock moved back does not stop it);
+// after a gap longer than STALE_MS (sleep, a hang) the owner record is claimed again before the chain runs; a stop
+// waits (at most STOP_WAIT_MS) for the pass in progress; a quit request counts only while the setting is off.
 // Everything else it prints goes to stderr (the tray writes it to <data>\core\logs\posting-monitor-*.log).
 // Exit 0: a normal end (quit, another monitor owns posting, the setting is off, setup is busy): the tray ends too.
 // Any other exit is a crash: the tray starts it again (and with no monitor the studio posts, after the stale record).
@@ -20,34 +24,66 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { liveBlock } from './auto-post.mjs';
 import { MONITOR_FLAG } from './monitor-autostart.mjs';
-import { BEAT_MS, FORWARD_FRESH_MS, MY_START, beatOwner, claimOwner, defaultStartCheck, doneAfterRun, hostState, listAfterRuns, liveView, pidAliveOs, readPause, readStudioStatus, releaseOwner, setPause, takeQuit } from './monitor-owner.mjs';
+import { BEAT_MS, FORWARD_FRESH_MS, MY_START, OTHER_HOST, STALE_MS, beatOwner, claimOwner, defaultStartCheck, doneAfterRun, hostState, listAfterRuns, liveView, parseHostsLine, pidAliveOs, readPause, readStudioStatus, releaseOwner, setPause, takeQuit } from './monitor-owner.mjs';
 
 export { MONITOR_FLAG };
 /** How often the monitor ticks the chain (the chain itself throttles its passes to TICK_EVERY_MS, 30 s). */
 export const TICK_MS = 5000;
 export const LOG_KEEP = 5;
+/** On a stop, the pass in progress is told to stop and waited for this long (below the tray's 10 s Quit wait). */
+export const STOP_WAIT_MS = 8000;
+/** The tray's process scan ("hosts ..." every 10 s) counts for this long; with none fresh the monitor holds. */
+export const HOSTS_FRESH_MS = 30 * 1000;
+/** The pass lock refused this long without a break: a notice (another copy posts, or left its lock behind). */
+export const REFUSED_NOTICE_MS = 15 * 60 * 1000;
 const SKIPPED_AGAIN = new Set(['busy', 'other-sender', 'error']);
+const NOT_A_PASS = new Set(['throttled', 'busy']);
 
 /**
  * The monitor. makeChain() -> a post chain ({ tick, afterRun, stopTasks }); it is made on the first unpaused tick and
  * again after each resume (a pause stops the old one: its upload ends at the next chunk, nothing new starts).
- * timers: { setInterval, clearInterval } (tests: node:test mock.timers); nowMs: the clock. isOn(): the setting.
+ * timers: { setInterval, clearInterval, setTimeout, clearTimeout } (tests: fakes); nowMs: the wall clock (the record's
+ * beatAt, which the studio compares with its own wall clock); mono: a clock that never goes back (performance.now), which
+ * times the heartbeat and finds a gap (the PC slept, or the process hung). isOn(): the setting. roots: the install roots
+ * whose hosts hold posting (monitor-owner.mjs otherHosts).
  * -> { start(), tick(), control(cmd), stop(reason), done (Promise of the stop reason), state() }
  */
-export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, timers = globalThis, log = () => {}, tray = () => {}, isOn = () => true,
-  openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START }) {
-  let chain = null; let timer = null; let paused = false; let lastBeat = -Infinity; let startedAt = null; let stopped = false; let shown = '';
+export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mono = () => performance.now(), timers = globalThis, log = () => {}, tray = () => {}, isOn = () => true,
+  openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, roots = [] }) {
+  let chain = null; let timer = null; let paused = false; let startedAt = null; let stopped = false; let shown = '';
+  let beatMono = -Infinity; let beatWall = -Infinity; // the last good heartbeat
+  let scan = null; let scanSaid = ''; // the tray's latest process scan: { at (mono), list | null }; its last log line
+  let refusedSince = null; let refusedSaid = false;
   let ticking = false;
   const inFlight = new Set();
+  const pending = new Set(); // the chain's passes in progress (a stop waits for them)
   let endWith; const done = new Promise((r) => { endWith = r; });
 
   const show = (text) => { const line = `state paused=${paused ? 1 : 0} ${text}`; if (line !== shown) { shown = line; tray(line); } };
   const tipFor = async (status) => {
     if (paused) return 'Ujwalam posting: paused';
+    if (status === OTHER_HOST) return 'Ujwalam posting: waiting, another Ujwalam is open';
     const b = await liveBlock(async () => status);
     if (b === 'output-live') return 'Ujwalam posting: waiting, a stream is live';
     if (b) return 'Ujwalam posting: waiting, the stream state cannot be read';
+    if (refusedSaid) return 'Ujwalam posting: waiting, another Ujwalam holds the posting lock';
     return 'Ujwalam posting: on';
+  };
+  const track = (p, then) => {
+    const q = Promise.resolve(p).then(then, () => {}).finally(() => pending.delete(q));
+    pending.add(q);
+    return q;
+  };
+  // The pass lock refused (another posting process is in a pass) for REFUSED_NOTICE_MS without a break: said once.
+  const seen = (r) => {
+    if (r?.skipped === 'other-sender') {
+      refusedSince ??= mono();
+      if (!refusedSaid && mono() - refusedSince >= REFUSED_NOTICE_MS) {
+        refusedSaid = true;
+        log('posting monitor: the posting lock has been refused for 15 minutes (another Ujwalam posts, or left its lock behind)');
+        tray('notice Posting is waiting: another Ujwalam is posting, or left its posting lock behind. Open Ujwalam to see why.');
+      }
+    } else if (r && !NOT_A_PASS.has(r.skipped)) { refusedSince = null; refusedSaid = false; }
   };
 
   function applyPause(p) {
@@ -56,43 +92,68 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, tim
     if (p) { try { chain?.stopTasks(); } catch { /* the old chain ends on its own */ } chain = null; log('posting monitor: paused (no new posts; an upload in progress stops at its next part)'); } else log('posting monitor: resumed');
   }
 
+  /** Ends the monitor: the pass in progress is told to stop and waited for (at most STOP_WAIT_MS), then the owner
+   *  record is removed (the studio then posts at once). A pass that outlives the wait holds the pass lock until this
+   *  process ends; the lock is then a dead holder's and the next pass takes it over. */
   function stop(reason) {
-    if (stopped) return;
+    if (stopped) return done;
     stopped = true;
     if (timer !== null) timers.clearInterval(timer);
     try { chain?.stopTasks(); } catch { /* ending anyway */ }
     chain = null;
-    try { releaseOwner(dataDir, token); } catch { /* stale after STALE_MS */ }
-    log(`posting monitor: stopped (${reason})`);
-    endWith(reason);
+    let cap = null;
+    const waited = pending.size ? new Promise((r) => { cap = timers.setTimeout(() => r('cap'), STOP_WAIT_MS); Promise.allSettled([...pending]).then(() => r('ended')); }) : Promise.resolve('none');
+    void waited.then((how) => {
+      if (cap !== null) timers.clearTimeout(cap);
+      if (how === 'cap') log(`posting monitor: the posting pass did not stop within ${STOP_WAIT_MS / 1000} s; ending anyway`);
+      try { releaseOwner(dataDir, token); } catch { /* stale after STALE_MS */ }
+      log(`posting monitor: stopped (${reason})`);
+      endWith(reason);
+    });
+    return done;
+  }
+
+  /** The heartbeat. -> null (go on) or the reason to stop. After a gap longer than STALE_MS (sleep, a hang) the
+   *  studio may have taken over, or another monitor: the record is claimed again before the chain runs. */
+  function heartbeat(t, m) {
+    const gap = Math.max(m - beatMono, t - beatWall);
+    if (gap < BEAT_MS) return null;
+    let b;
+    try { b = beatOwner(dataDir, token, t); } catch { b = 'retry'; }
+    if (b !== 'ok' && gap > STALE_MS) {
+      const c = claimOwner(dataDir, { token, pid, start, nowMs: t, pidAlive, startCheck });
+      if (!c.ok) return 'lost-owner';
+      log('posting monitor: owner record claimed again after a gap (the PC slept or this process was held up)');
+      b = 'ok';
+    }
+    if (b === 'lost') return 'lost-owner';
+    if (b === 'ok') { beatMono = m; beatWall = t; }
+    return isOn() ? null : 'turned-off';
   }
 
   async function tick() {
     if (stopped || ticking) return;
     ticking = true;
     try {
-      const t = nowMs();
-      if (takeQuit(dataDir, startedAt)) return stop('quit-requested');
-      if (t - lastBeat >= BEAT_MS) {
-        let mine = false;
-        try { mine = beatOwner(dataDir, token, t); } catch { mine = true; } // a failed write: stale later, the studio takes over
-        if (!mine) return stop('lost-owner');
-        lastBeat = t;
-        if (!isOn()) return stop('turned-off');
-      }
+      const t = nowMs(); const m = mono();
+      // A quit request (the Settings toggle turned off) counts only while the setting is off (a quick off-on keeps it).
+      if (takeQuit(dataDir, startedAt) && !isOn()) return void stop('quit-requested');
+      const why = heartbeat(t, m);
+      if (why) return void stop(why);
       applyPause(readPause(dataDir).paused);
-      const status = liveView(dataDir, { nowMs: t, pidAlive, startCheck });
+      const hosts = scan && m - scan.at <= HOSTS_FRESH_MS ? scan.list : null;
+      const status = liveView(dataDir, { nowMs: t, pidAlive, startCheck, hosts, roots });
       show(await tipFor(status));
-      if (paused) return;
+      if (paused || stopped) return;
       chain ??= makeChain();
       const c = chain;
       // A finished clip job the studio handed over (oldest first, one at a time): removed once the chain took it.
       const next = listAfterRuns(dataDir).find((r) => !inFlight.has(r.file));
       if (next) {
         inFlight.add(next.file);
-        void Promise.resolve(c.afterRun(next.runDir, status)).then((r) => { if (!SKIPPED_AGAIN.has(r?.skipped)) doneAfterRun(next.file); }, () => {}).finally(() => inFlight.delete(next.file));
+        void track(c.afterRun(next.runDir, status), (r) => { seen(r); if (!SKIPPED_AGAIN.has(r?.skipped)) doneAfterRun(next.file); }).finally(() => inFlight.delete(next.file));
       }
-      void Promise.resolve(c.tick(status)).catch(() => {});
+      track(c.tick(status), seen);
     } catch (e) {
       log(`posting monitor: tick error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`);
     } finally { ticking = false; }
@@ -104,7 +165,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, tim
       const t = nowMs();
       const c = claimOwner(dataDir, { token, pid, start, nowMs: t, pidAlive, startCheck });
       if (!c.ok) { log(`posting monitor: not started (${c.reason})`); stopped = true; endWith(c.reason); return { started: false, reason: c.reason }; }
-      startedAt = t; lastBeat = t;
+      startedAt = t; beatWall = t; beatMono = mono();
       paused = readPause(dataDir).paused;
       log(`posting monitor: started${paused ? ' (paused)' : ''}`);
       timer = timers.setInterval(() => { void tick(); }, TICK_MS);
@@ -112,9 +173,15 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, tim
       return { started: true };
     },
     tick,
-    /** A tray command: pause | resume | quit | open. -> true when known. */
+    /** A tray line: pause | resume | quit | open | hosts ... (the process scan). -> true when known. */
     control(cmd) {
       if (stopped) return false;
+      if (/^hosts(?: |$)/.test(cmd)) {
+        scan = { at: mono(), list: parseHostsLine(cmd) };
+        const said = scan.list === null ? 'unreadable (posting holds)' : `${scan.list.length} Ujwalam host(s) running`;
+        if (said !== scanSaid) { scanSaid = said; log(`posting monitor: process scan: ${said}`); }
+        return true;
+      }
       if (cmd === 'pause' || cmd === 'resume') {
         try { setPause(dataDir, cmd === 'pause', 'tray', nowMs()); } catch (e) { log(`posting monitor: could not save the pause (${String(e?.code ?? 'error')})`); }
         applyPause(cmd === 'pause');
@@ -126,7 +193,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, tim
       return false;
     },
     stop,
-    state: () => ({ paused, stopped, chain: chain !== null, startedAt }),
+    state: () => ({ paused, stopped, chain: chain !== null, startedAt, refused: refusedSaid, passes: pending.size }),
   };
 }
 
@@ -195,8 +262,14 @@ export async function main(argv = process.argv.slice(2)) {
   if (!isOn()) { log('posting monitor: "Keep posting when Ujwalam is closed" is off; not started'); say('exit turned-off'); return 0; }
   const { createPostChain } = await import('./auto-chain.mjs');
   const { passGuard } = await import('./posting-switch.mjs');
+  // The install roots whose hosts hold posting: this copy's and every known install (as tools/live-check.mjs).
+  const { installRoots } = await import('../common/install-root.mjs');
+  let roots = [];
+  try { roots = installRoots(); } catch { roots = []; }
+  if (root && !roots.some((x) => x.toLowerCase() === root.toLowerCase())) roots.push(root);
+  if (!a.tray) log('posting monitor: no tray, so no process scan: posting holds (a stream may run elsewhere)');
   const monitor = createPostingMonitor({
-    dataDir, log, isOn, tray: say,
+    dataDir, log, isOn, tray: say, roots,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
     openStudio: studioOpener({ root, dataDir }),
   });

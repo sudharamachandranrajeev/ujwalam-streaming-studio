@@ -16,7 +16,13 @@
 //     program hands the pages neither process is using back to Windows (SetProcessWorkingSetSize -1, -1, as Windows
 //     itself does when memory runs short). Pages still in use come back at once; nothing is lost or slowed in use;
 //   - the monitor ending with exit 0 (quit, another monitor, the setting off, Setup busy) ends this program too; a
-//     crash (any other exit) is restarted after 30 s, at most 3 times in 10 minutes. With no monitor the studio posts.
+//     crash (any other exit) is restarted after 30 s, at most 3 times in 10 minutes. With no monitor the studio posts;
+//   - its end is seen on the process handle itself (RegisterWaitForSingleObject), not on the end of its stdout pipe
+//     (a program it started could keep that open); Node inherits only its two pipes and the log file
+//     (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), never another handle of this program;
+//   - every 10 s it lists the running ujwalam-host.exe processes (pid, start time, program path) for the monitor
+//     ("hosts ..." on its stdin): the monitor holds posting while another installed Ujwalam runs a host
+//     (services/posting/monitor-owner.mjs otherHosts decides by path; with no fresh list it holds).
 // No network, no registry, no message box, no visible window.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -24,21 +30,25 @@
 #include <shellapi.h>
 #include <psapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 
 #include <string>
+#include <vector>
 
 #include "../../common/install_root.h"
 
 namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 1;
-constexpr UINT WM_CHILD_LINE = WM_APP + 2; // lParam: std::string* (owned by the receiver)
-constexpr UINT WM_CHILD_EXIT = WM_APP + 3; // wParam: exit code
+constexpr UINT WM_CHILD_LINE = WM_APP + 2; // wParam: the child's number; lParam: std::string* (owned by the receiver)
+constexpr UINT WM_CHILD_EXIT = WM_APP + 3; // wParam: the child's number
 constexpr UINT ID_OPEN = 1;
 constexpr UINT ID_PAUSE = 2;
 constexpr UINT ID_QUIT = 3;
 constexpr UINT_PTR TIMER_RESTART = 1;
 constexpr UINT_PTR TIMER_TRIM = 2;
+constexpr UINT_PTR TIMER_HOSTS = 3;
+constexpr DWORD HOSTS_EVERY_MS = 10 * 1000;
 constexpr DWORD TRIM_FIRST_MS = 60 * 1000;
 constexpr DWORD TRIM_EVERY_MS = 10 * 60 * 1000;
 constexpr DWORD RESTART_DELAY_MS = 30 * 1000;
@@ -55,6 +65,9 @@ struct State {
 	HANDLE log = INVALID_HANDLE_VALUE;
 	HANDLE child = nullptr;
 	HANDLE childIn = nullptr;
+	HANDLE childWait = nullptr; // RegisterWaitForSingleObject on child
+	HANDLE readerThread = nullptr;
+	UINT gen = 0; // the current child's number: lines and exits of an older child are ignored
 	bool paused = false;
 	bool quitting = false;
 	bool trimLogged = false;
@@ -144,22 +157,23 @@ void addIcon()
 	Shell_NotifyIconW(NIM_SETVERSION, &g.nid);
 }
 
-void send(const char *cmd)
+void send(const std::string &cmd)
 {
 	if (!g.childIn)
 		return;
-	const std::string line = std::string(cmd) + "\n";
+	const std::string line = cmd + "\n";
 	DWORD w = 0;
 	WriteFile(g.childIn, line.data(), DWORD(line.size()), &w, nullptr);
 }
 
 struct ReaderArgs {
 	HANDLE out;
-	HANDLE proc;
 	HWND wnd;
+	UINT gen;
 };
 
-// Reads the monitor's stdout lines ("@tray ..." only) until it ends, then reports its exit code.
+// Reads the monitor's stdout lines ("@tray ..." only) until the pipe ends or the read is cancelled (onExit). Its exit is
+// reported by the wait on the process handle (onProcessEnd), never by this thread.
 DWORD WINAPI reader(LPVOID p)
 {
 	ReaderArgs *a = static_cast<ReaderArgs *>(p);
@@ -175,18 +189,69 @@ DWORD WINAPI reader(LPVOID p)
 			if (!line.empty() && line.back() == '\r')
 				line.pop_back();
 			if (line.rfind("@tray ", 0) == 0 && line.size() < 2048)
-				PostMessageW(a->wnd, WM_CHILD_LINE, 0, reinterpret_cast<LPARAM>(new std::string(line.substr(6))));
+				PostMessageW(a->wnd, WM_CHILD_LINE, a->gen, reinterpret_cast<LPARAM>(new std::string(line.substr(6))));
 		}
 		if (buf.size() > 8192)
 			buf.clear(); // a line without an end is not ours
 	}
-	WaitForSingleObject(a->proc, INFINITE);
-	DWORD code = 1;
-	GetExitCodeProcess(a->proc, &code);
 	CloseHandle(a->out);
-	PostMessageW(a->wnd, WM_CHILD_EXIT, code, 0);
 	delete a;
 	return 0;
+}
+
+VOID CALLBACK onProcessEnd(PVOID ctx, BOOLEAN)
+{
+	PostMessageW(g.wnd, WM_CHILD_EXIT, static_cast<WPARAM>(reinterpret_cast<UINT_PTR>(ctx)), 0);
+}
+
+void send(const std::string &line);
+
+// The running ujwalam-host.exe processes, for the monitor: "hosts <pid>*<start ms since 1970>*<program path>|...",
+// "hosts" (none), "hosts ?" (the process list could not be read). The path is empty when it cannot be read (an elevated
+// host); the monitor then holds posting.
+void sendHosts()
+{
+	if (!g.childIn)
+		return;
+	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snap == INVALID_HANDLE_VALUE) {
+		send("hosts ?");
+		return;
+	}
+	std::string line = "hosts";
+	bool first = true;
+	PROCESSENTRY32W pe{};
+	pe.dwSize = sizeof(pe);
+	for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
+		if (lstrcmpiW(pe.szExeFile, L"ujwalam-host.exe") != 0)
+			continue;
+		std::string exe;
+		unsigned long long startMs = 0;
+		HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+		if (h) {
+			wchar_t path[MAX_PATH * 2];
+			DWORD n = MAX_PATH * 2;
+			if (QueryFullProcessImageNameW(h, 0, path, &n))
+				exe = utf8(std::wstring(path, n));
+			FILETIME created{}, ended{}, kernel{}, user{};
+			if (GetProcessTimes(h, &created, &ended, &kernel, &user)) {
+				const unsigned long long t = (static_cast<unsigned long long>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+				if (t > 116444736000000000ULL)
+					startMs = (t - 116444736000000000ULL) / 10000ULL; // FILETIME (100 ns since 1601) -> ms since 1970
+			}
+			CloseHandle(h);
+		}
+		line += first ? " " : "|";
+		first = false;
+		line += std::to_string(pe.th32ProcessID) + "*" + (startMs ? std::to_string(startMs) : std::string()) + "*" + exe;
+	}
+	const DWORD err = GetLastError();
+	CloseHandle(snap);
+	if (err != ERROR_NO_MORE_FILES && err != ERROR_SUCCESS) {
+		send("hosts ?");
+		return;
+	}
+	send(line);
 }
 
 bool startChild()
@@ -199,33 +264,72 @@ bool startChild()
 	}
 	SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
 	SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
-	STARTUPINFOW si{};
-	si.cb = sizeof(si);
-	si.dwFlags = STARTF_USESTDHANDLES;
-	si.hStdInput = inR;
-	si.hStdOutput = outW;
-	si.hStdError = g.log != INVALID_HANDLE_VALUE ? g.log : outW;
+	// Only these handles reach Node (never another inheritable handle this program holds).
+	HANDLE pass[3];
+	DWORD passN = 0;
+	pass[passN++] = inR;
+	pass[passN++] = outW;
+	if (g.log != INVALID_HANDLE_VALUE)
+		pass[passN++] = g.log;
+	SIZE_T attrSize = 0;
+	InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+	std::vector<unsigned char> attrBuf(attrSize);
+	auto *attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+	const bool attrOk = attrSize && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)
+		&& UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass, passN * sizeof(HANDLE), nullptr, nullptr);
+	STARTUPINFOEXW si{};
+	si.StartupInfo.cb = sizeof(si);
+	si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	si.StartupInfo.hStdInput = inR;
+	si.StartupInfo.hStdOutput = outW;
+	si.StartupInfo.hStdError = g.log != INVALID_HANDLE_VALUE ? g.log : outW;
+	si.lpAttributeList = attrs;
 	PROCESS_INFORMATION pi{};
 	std::wstring line = L"\"" + g.nodeExe + L"\" \"" + g.script + L"\"";
-	const BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS, nullptr,
-				       g.build.c_str(), &si, &pi);
+	BOOL ok = FALSE;
+	DWORD err = 0;
+	if (attrOk) {
+		ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE,
+				    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g.build.c_str(),
+				    &si.StartupInfo, &pi);
+		err = ok ? 0 : GetLastError();
+		DeleteProcThreadAttributeList(attrs);
+	} else {
+		err = GetLastError();
+	}
 	CloseHandle(outW);
 	CloseHandle(inR);
 	if (!ok) {
-		say("Node.js could not be started (error " + std::to_string(GetLastError()) + ")");
+		say("Node.js could not be started (error " + std::to_string(err) + ")");
 		CloseHandle(outR);
 		CloseHandle(inW);
 		return false;
 	}
 	CloseHandle(pi.hThread);
+	g.gen++;
 	g.child = pi.hProcess;
 	g.childIn = inW;
 	say("monitor started (pid " + std::to_string(pi.dwProcessId) + ")");
+	if (!RegisterWaitForSingleObject(&g.childWait, pi.hProcess, onProcessEnd, reinterpret_cast<PVOID>(static_cast<UINT_PTR>(g.gen)), INFINITE, WT_EXECUTEONLYONCE)) {
+		say("the monitor's end could not be watched (error " + std::to_string(GetLastError()) + "); stopped");
+		g.childWait = nullptr;
+		TerminateProcess(pi.hProcess, 1);
+		CloseHandle(pi.hProcess);
+		CloseHandle(inW);
+		CloseHandle(outR);
+		g.child = nullptr;
+		g.childIn = nullptr;
+		return false;
+	}
 	SetTimer(g.wnd, TIMER_TRIM, TRIM_FIRST_MS, nullptr);
-	ReaderArgs *a = new ReaderArgs{outR, pi.hProcess, g.wnd};
-	HANDLE t = CreateThread(nullptr, 0, reader, a, 0, nullptr);
-	if (t)
-		CloseHandle(t);
+	ReaderArgs *a = new ReaderArgs{outR, g.wnd, g.gen};
+	g.readerThread = CreateThread(nullptr, 0, reader, a, 0, nullptr);
+	if (!g.readerThread) {
+		CloseHandle(outR);
+		delete a;
+	}
+	sendHosts();
+	SetTimer(g.wnd, TIMER_HOSTS, HOSTS_EVERY_MS, nullptr);
 	return true;
 }
 
@@ -236,6 +340,7 @@ void quit()
 	g.quitting = true;
 	KillTimer(g.wnd, TIMER_RESTART);
 	KillTimer(g.wnd, TIMER_TRIM);
+	KillTimer(g.wnd, TIMER_HOSTS);
 	if (g.child) {
 		send("quit");
 		if (WaitForSingleObject(g.child, QUIT_WAIT_MS) != WAIT_OBJECT_0) {
@@ -273,12 +378,24 @@ void onLine(const std::string &line)
 	}
 }
 
-void onExit(DWORD code)
+void onExit(UINT gen)
 {
-	if (g.child) {
-		CloseHandle(g.child);
-		g.child = nullptr;
+	if (gen != g.gen || !g.child)
+		return; // an older child's end (already handled)
+	DWORD code = 1;
+	GetExitCodeProcess(g.child, &code);
+	if (g.childWait) {
+		UnregisterWaitEx(g.childWait, nullptr); // a one-shot wait that has fired: frees it, never blocks
+		g.childWait = nullptr;
 	}
+	if (g.readerThread) {
+		CancelSynchronousIo(g.readerThread); // a program the monitor started may still hold its stdout open
+		CloseHandle(g.readerThread);
+		g.readerThread = nullptr;
+	}
+	KillTimer(g.wnd, TIMER_HOSTS);
+	CloseHandle(g.child);
+	g.child = nullptr;
 	if (g.childIn) {
 		CloseHandle(g.childIn);
 		g.childIn = nullptr;
@@ -343,12 +460,13 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 	case WM_CHILD_LINE: {
 		std::string *s = reinterpret_cast<std::string *>(lp);
-		onLine(*s);
+		if (UINT(wp) == g.gen)
+			onLine(*s);
 		delete s;
 		return 0;
 	}
 	case WM_CHILD_EXIT:
-		onExit(DWORD(wp));
+		onExit(UINT(wp));
 		return 0;
 	case WM_TIMER:
 		if (wp == TIMER_TRIM) {
@@ -368,6 +486,8 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 			SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 			SetTimer(w, TIMER_TRIM, TRIM_EVERY_MS, nullptr);
 		}
+		if (wp == TIMER_HOSTS)
+			sendHosts();
 		if (wp == TIMER_RESTART) {
 			KillTimer(w, TIMER_RESTART);
 			if (!g.quitting && !startChild())

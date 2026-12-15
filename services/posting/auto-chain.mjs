@@ -89,7 +89,7 @@ import { collectInstagram } from '../analytics/instagram.mjs';
 import { GROWTH_FLAG, collect as collectGrowth } from '../analytics/index.mjs';
 import { MAIN, accountOf, dayCap, dealPool, doneToday, nextUtcMidnight, pausedNow, readAccounts, readChannelState, refreshTargetFor, utcDay, waitingOf, writeChannelState } from './accounts.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
-import { osProcStart } from './monitor-owner.mjs';
+import { osProcStart, osProcStartAsync } from './monitor-owner.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const QUEUE_NAME = 'upload-queue.json';
@@ -238,11 +238,22 @@ const START_SLACK_MS = 5000; // the OS start time and Node's timeOrigin differ b
  * process that started at another time (pid reused). A live pid with no recorded start (an older claim that holds only
  * a number) counts as alive; a live pid whose start cannot be read now is 'unknown'. Only 'dead' is ever cleared.
  */
-function ownerState(owner, procStart = osProcStart) {
+function ownerState(owner, procStart = osProcStart, alive = pidAlive) {
+  const pre = ownerPre(owner, alive);
+  return pre ?? startState(owner, owner.pid === process.pid ? MY_START : procStart(owner.pid));
+}
+/** ownerState without blocking (D540 M1 review: the lock's dead-holder check runs on the studio's tick). */
+async function ownerStateAsync(owner, procStart = osProcStartAsync, alive = pidAlive) {
+  const pre = ownerPre(owner, alive);
+  return pre ?? startState(owner, owner.pid === process.pid ? MY_START : await procStart(owner.pid));
+}
+function ownerPre(owner, alive) {
   if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return 'unknown';
-  if (!pidAlive(owner.pid)) return 'dead';
+  if (!alive(owner.pid)) return 'dead';
   if (!Number.isFinite(owner.start)) return 'alive';
-  const now = owner.pid === process.pid ? MY_START : procStart(owner.pid);
+  return null;
+}
+function startState(owner, now) {
   if (!Number.isFinite(now)) return 'unknown';
   return Math.abs(now - owner.start) > START_SLACK_MS ? 'dead' : 'alive';
 }
@@ -360,16 +371,20 @@ async function takeMutex(f, waitMs) {
   return () => { if (inProcess.get(f) === mine) inProcess.delete(f); end(); };
 }
 
-/** Exclusive create of the lock file; on an existing file, the dead-holder path or a refusal. -> true | throws. */
-function createLock(f, body) {
+/** Exclusive create of the lock file; on an existing file, the dead-holder path or a refusal. -> true | throws.
+ *  seams: { pidAlive, procStart (async) } for tests. */
+async function createLock(f, body, { pidAlive: alive = pidAlive, procStart = osProcStartAsync } = {}) {
   // Sixth Codex review: while ANY claim for this lock exists (another process is replacing a dead lock, or a crash left
   // one), refuse, even when the lock file is absent.
   if (claimsOf(f).length) throw refuse(f);
   try { createWhole(f, body); return true; } catch (e) { if (e?.code !== 'EEXIST') throw refuse(f); }
   const raw = readRaw(f);
   const cur = raw === null ? null : parseOr(raw);
-  // Provably not held: its process has ended, or it is this process's own leftover (this process holds the mutex).
-  const dead = cur && typeof cur.token === 'string' && Number.isInteger(cur.pid) && (cur.pid === process.pid || !pidAlive(cur.pid));
+  // Provably not held: this process's own leftover (this process holds the mutex), or its process has ended. D540 M1
+  // review: never a bare pid: a live pid that now belongs to a process started at another time (pid reused) is dead too;
+  // a live pid whose start cannot be read is not (refuse).
+  const dead = cur && typeof cur.token === 'string' && Number.isInteger(cur.pid)
+    && (cur.pid === process.pid || (await ownerStateAsync(cur, procStart, alive)) === 'dead');
   if (!dead) throw refuse(f);
   const claim = claimFileOf(f, cur.token);
   // Fifth Codex review: the claim names its claimant (pid + process start time), so a crash-left claim can be proven dead.
@@ -382,7 +397,7 @@ function createLock(f, body) {
   } finally { try { rmSync(claim, { force: true }); } catch { /* a leftover claim names a lock that no longer exists */ } }
 }
 
-export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, lockName = LOCK_NAME } = {}) {
+export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, lockName = LOCK_NAME, pidAlive: alive, procStart } = {}) {
   if (!LOCK_NAMES.includes(lockName)) throw new Error(`unknown posting lock ${lockName}`);
   const f = path.resolve(dataDir, 'posting', lockName);
   mkdirSync(path.dirname(f), { recursive: true });
@@ -390,7 +405,7 @@ export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHol
   const endMutex = await takeMutex(f, waitMs);
   const token = `${process.pid}-${randomUUID()}`;
   // 2. The file guard against a second sender process.
-  try { createLock(f, JSON.stringify({ pid: process.pid, start: MY_START, token, at: Date.now() })); } catch (e) { endMutex(); throw e; }
+  try { await createLock(f, JSON.stringify({ pid: process.pid, start: MY_START, token, at: Date.now() }), { ...(alive ? { pidAlive: alive } : {}), ...(procStart ? { procStart } : {}) }); } catch (e) { endMutex(); throw e; }
   let lost = false;
   const stop = new AbortController();
   const mine = () => parseOr(readRaw(f))?.token === token;
@@ -759,6 +774,10 @@ export function createPostChain(opts) {
   const flags = opts.flags ?? createFlags({ dataDir });
   try { removeStaleLockTemps(dataDir); } catch { /* best effort; temp files are ignored by the lock anyway */ }
   let latest = null; let busy = false; let lastTick = 0; let recovered = false; let halted = false; let lastScan = -Infinity;
+  // D540 M1 review: yielded = the posting monitor took over (pausePasses): the pass in progress stops at its next step
+  // like Stop all, but only until the studio posts again. halted (Stop all) lasts the session.
+  let yielded = false;
+  const stopping = () => halted || yielded;
   let growthTriedAt = -Infinity; let growthNote = null; // S2 (D475): the hourly YouTube numbers read
   const readProfile = () => { const pf = opts.profileFile ?? path.join(REPO, 'data', 'profile.local.json'); return existsSync(pf) ? (readJson(pf) ?? {}) : {}; };
   const flagsOn = () => flags.isOn(POSTING_FLAG) && flags.isOn(AUTO_FLAG);
@@ -787,7 +806,7 @@ export function createPostChain(opts) {
   const apiFetch = budget.meter(opts.fetchImpl ?? fetch);
   // D444: Instagram poster (null = not opted in: the chain behaves exactly as before)
   const ig = !opts.instagram ? null : createInstagramPoster({
-    dataDir, flags, log, nowMs, liveBlock: () => liveBlock(outputsStatus), halted: () => halted, onPosted: (id) => stories?.enqueueReel(id),
+    dataDir, flags, log, nowMs, liveBlock: () => liveBlock(outputsStatus), halted: () => stopping(), onPosted: (id) => stories?.enqueueReel(id),
     onOverflow: (id) => stories?.enqueueClip(id) === true, // D475 S3: no Reel slot inside the horizon -> the clip as a story
     // S4: its file is held only while that story still waits to post (posted, failed or dropped -> released)
     storyPending: (id) => { const s = stories?.queue.get(`clip:${id}`); return !s || !['done', 'failed', 'dropped'].includes(s.state); },
@@ -806,7 +825,7 @@ export function createPostChain(opts) {
     ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),
   });
   // SM15 (D474): kill snaps while live (opts.killSnaps: false = off; test seams { run, cfg, looks, lag }). Off the stream path.
-  const killSnaps = stories && opts.killSnaps !== false ? (() => { try { return createKillSnaps({ dataDir, story: stories, profile: readProfile, nowMs, log, ffmpeg: opts.stories?.ffmpeg ?? opts.ffmpeg ?? 'ffmpeg', storiesCfg: opts.stories?.storiesCfg, halted: () => halted, ...(opts.killSnaps ?? {}) }); } catch (e) { log(`posting: kill snaps off (${String(e?.message ?? 'error').slice(0, 60)})`); return null; } })() : null;
+  const killSnaps = stories && opts.killSnaps !== false ? (() => { try { return createKillSnaps({ dataDir, story: stories, profile: readProfile, nowMs, log, ffmpeg: opts.stories?.ffmpeg ?? opts.ffmpeg ?? 'ffmpeg', storiesCfg: opts.stories?.storiesCfg, halted: () => stopping(), ...(opts.killSnaps ?? {}) }); } catch (e) { log(`posting: kill snaps off (${String(e?.message ?? 'error').slice(0, 60)})`); return null; } })() : null;
   const announcer = stories ? createAnnouncer({ story: stories, profile: readProfile, nowMs, log, getStatus: () => outputsStatus(), storiesCfg: opts.stories?.storiesCfg }) : null;
   const getAuth = () => opts.auth ?? createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } });
   // YM2: each channel's own sign-in (its own refresh token in Credential Manager; the OAuth client is shared).
@@ -1063,7 +1082,7 @@ export function createPostChain(opts) {
       await ensureSlots(auth);
     };
     for (const [n, item] of due.entries()) {
-      if (halted) return;
+      if (stopping()) return;
       if (limit && started >= limit) return; // several channels: one upload each, then the next channel's turn
       if (cap !== null && doneToday(allQueue.items(), acct, nowMs()) >= cap) return;
       if (await liveBlock(outputsStatus)) { queue.setNote({ blocked: 'stream-live' }); return; }
@@ -1152,6 +1171,8 @@ export function createPostChain(opts) {
           // Runs before every chunk, ahead of youtube.mjs's own slot check (post-schedule): Stop all, the live pause, progress.
           beforeChunk: async (pr) => {
             if (halted) { taskEnd = { state: 'failed', note: 'Stopped by you; it is tried again at the next start' }; throw new UploadError('stopped-by-user', 'stopped'); }
+            // D540 M1 review: the posting monitor took over; it resumes this upload (the session is kept)
+            if (yielded) { taskEnd = { state: 'waiting', note: 'Handed to the posting monitor; it carries on from here' }; throw new UploadError('stopped-by-user', 'handed over'); }
             if (!hold.held()) throw new UploadError('schedule-busy', 'the schedule lock was lost; no further chunk is sent');
             const b = await liveBlock(outputsStatus);
             if (b) { taskEnd = { state: 'waiting', note: 'Paused while the stream runs; it resumes after' }; throw new UploadError('stream-active', b); }
@@ -1194,7 +1215,7 @@ export function createPostChain(opts) {
           queue.patch(item.id, { state: 'done', videoId: v, reason: null, session: null });
           if (v) await markPosted({ dataDir, run, sha256: sha, postIdValue: item.id, videoId: v, at: new Date(nowMs()).toISOString(), target: post.target });
         } else if (code === 'stopped-by-user') {
-          queue.patch(item.id, { state: 'queued', reason: 'stopped-by-user' });
+          queue.patch(item.id, { state: 'queued', reason: halted ? 'stopped-by-user' : null });
           return;
         } else if (code === 'slot-passed') {
           // No session runs now: the slot is too close to use; the next pass gives it now + lead + margin and re-chains the
@@ -1343,7 +1364,7 @@ export function createPostChain(opts) {
     if (!order.length) return;
     const first = multi ? passTurn++ % order.length : 0;
     for (let k = 0; k < order.length; k++) {
-      if (halted) return;
+      if (stopping()) return;
       const a = order[(first + k) % order.length];
       const own = a.id === MAIN ? (Number.isInteger(rules?.maxUploadsPerDay) ? rules.maxUploadsPerDay : MAX_PER_DAY) : dayCap(a, utcDay(nowMs()));
       await channelOf(a.id).processQueue(store, rules, !listed ? {} : { limit: multi ? 1 : 0, cap: own, ownCap: true });
@@ -1452,7 +1473,7 @@ export function createPostChain(opts) {
     if (!due.length || await liveBlock(outputsStatus)) return 0;
     let sent = 0;
     for (const item of due) {
-      if (halted) break;
+      if (stopping()) break;
       const cap = await sendCaptions({ store, id: item.id, videoId: item.videoId, auth: authFor(accountOf(item) ?? MAIN), budget, fetchImpl: opts.fetchImpl });
       queue.patch(item.id, captionPatch(item, cap, nowMs()));
       if (cap === 'sent') sent++;
@@ -1478,7 +1499,7 @@ export function createPostChain(opts) {
   /** Approvals by the rules, enqueue of auto-approved posts, then the due uploads. Safe to call often. */
   async function step() {
     if (!flagsOn()) return { skipped: 'flag-off' };
-    if (halted) return { skipped: 'stopped' };
+    if (stopping()) return { skipped: 'stopped' };
     let rules;
     try { rules = rulesSrc.get(); } catch (e) { notice('bad-rules', e?.message); return { skipped: 'bad-rules', detail: e?.code ?? 'error' }; }
     if (!rules.rules.length) { notice('no-rules'); return { skipped: 'no-rules' }; }
@@ -1610,6 +1631,12 @@ export function createPostChain(opts) {
     },
     /** The tray's Stop all (D311 proposed): the upload in progress stops at its next chunk; nothing new starts this session. */
     stopTasks() { halted = true; },
+    /** D540 M1 review: remembers a host status without a pass (the studio while the posting monitor posts: a pass of
+     *  this chain still ending checks the stream state of now, never an old one). */
+    observe(status) { if (status) latest = status; },
+    /** D540 M1 review: true = the posting monitor took over (the pass in progress stops at its next step, nothing new
+     *  starts); false = this chain posts again. Stop all (stopTasks) is not undone by it. */
+    pausePasses(on) { yielded = on === true; },
     /** Called with each host status: remembers it, and every TICK_EVERY_MS retries what is due. */
     tick(status) {
       if (status) latest = status;
