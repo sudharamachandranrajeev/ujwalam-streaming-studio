@@ -4,7 +4,14 @@
 // Settings > Posting & growth > "Keep posting when Ujwalam is closed"). Win32 only: no Qt, static C++ runtime, as
 // ujwalam-start.exe (start_stub.cpp), whose install-root rules it shares (app/common/install_root.h).
 //
-//   - one copy per Windows session (a named mutex); a second start ends at once;
+//   - one copy per data folder (a named mutex in this Windows session, named after the data folder): a second start
+//     waits up to 30 s for the first to end (Settings turned off and on again: the old tray is still closing), then
+//     runs; if the first still runs then, it ends;
+//   - --detach (the Settings toggle, services/posting/start-detached.mjs): starts a new copy of this program with
+//     Windows Explorer as its parent (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS: Explorer's token and job too) and ends with
+//     exit code 0 (started) or 5 (not started). A tree kill of the studio's processes then never reaches the tray, even
+//     when a later process of that tree gets a recycled pid. With no Explorer (no shell) it starts the copy as its own
+//     child and says so in the log;
 //   - runs  node.exe <build>\services\posting\monitor.mjs  with CREATE_NO_WINDOW (D191), stdin and stdout as pipes (the
 //     line protocol in monitor.mjs), stderr to <data root>\core\logs\posting-monitor-<UTC time>-p<pid>.log;
 //   - the icon's menu: Open dashboard (M1: opens the studio, through the monitor), Pause posting / Resume posting, Quit;
@@ -21,9 +28,9 @@
 //     (a program it started could keep that open); Node inherits only its two pipes and the log file
 //     (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), never another handle of this program;
 //   - every 10 s it lists the running ujwalam-host.exe processes (pid, start time, program path) for the monitor
-//     ("hosts ..." on its stdin): the monitor holds posting while another installed Ujwalam runs a host
-//     (services/posting/monitor-owner.mjs otherHosts decides by path; with no fresh list it holds).
-// No network, no registry, no message box, no visible window.
+//     ("hosts ..." on its stdin): the monitor holds posting while any other Ujwalam host runs (only a repo checkout's
+//     host is left out: services/posting/monitor-owner.mjs otherHosts); with no fresh list it holds.
+// No network, no registry, no message box, no visible window; with UJWALAM_HEADLESS=1 (tests) no tray icon either.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -49,6 +56,8 @@ constexpr UINT_PTR TIMER_RESTART = 1;
 constexpr UINT_PTR TIMER_TRIM = 2;
 constexpr UINT_PTR TIMER_HOSTS = 3;
 constexpr DWORD HOSTS_EVERY_MS = 10 * 1000;
+constexpr DWORD ONE_COPY_WAIT_MS = 30 * 1000;
+constexpr DWORD READER_END_WAIT_MS = 100; // per try; the reader's blocked read is cancelled until it ends (at most 50 tries)
 constexpr DWORD TRIM_FIRST_MS = 60 * 1000;
 constexpr DWORD TRIM_EVERY_MS = 10 * 60 * 1000;
 constexpr DWORD RESTART_DELAY_MS = 30 * 1000;
@@ -69,6 +78,7 @@ struct State {
 	HANDLE readerThread = nullptr;
 	UINT gen = 0; // the current child's number: lines and exits of an older child are ignored
 	bool paused = false;
+	bool headless = false; // UJWALAM_HEADLESS=1 (tests): no tray icon
 	bool quitting = false;
 	bool trimLogged = false;
 	ULONGLONG restarts[MAX_RESTARTS] = {};
@@ -142,6 +152,8 @@ void notice(const std::wstring &text)
 
 void addIcon()
 {
+	if (g.headless)
+		return;
 	g.nid.cbSize = sizeof(g.nid);
 	g.nid.hWnd = g.wnd;
 	g.nid.uID = 1;
@@ -389,7 +401,13 @@ void onExit(UINT gen)
 		g.childWait = nullptr;
 	}
 	if (g.readerThread) {
-		CancelSynchronousIo(g.readerThread); // a program the monitor started may still hold its stdout open
+		// A program the monitor started may still hold its stdout open: the blocked read is cancelled until the thread
+		// ends (a cancel that lands between two reads is repeated).
+		for (int i = 0; i < 50 && WaitForSingleObject(g.readerThread, 0) == WAIT_TIMEOUT; i++) {
+			CancelSynchronousIo(g.readerThread);
+			if (WaitForSingleObject(g.readerThread, READER_END_WAIT_MS) != WAIT_TIMEOUT)
+				break;
+		}
 		CloseHandle(g.readerThread);
 		g.readerThread = nullptr;
 	}
@@ -510,21 +528,85 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 	}
 }
 
+// --detach: a new copy of this program (no arguments) with Windows Explorer as its parent. -> 0 started, 5 not.
+int detach(const std::wstring &self, const std::wstring &here)
+{
+	std::wstring line = L"\"" + self + L"\"";
+	PROCESS_INFORMATION pi{};
+	DWORD shellPid = 0;
+	if (HWND shell = GetShellWindow())
+		GetWindowThreadProcessId(shell, &shellPid);
+	HANDLE parent = shellPid ? OpenProcess(PROCESS_CREATE_PROCESS, FALSE, shellPid) : nullptr;
+	BOOL ok = FALSE;
+	if (parent) {
+		SIZE_T attrSize = 0;
+		InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+		std::vector<unsigned char> attrBuf(attrSize);
+		auto *attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+		if (attrSize && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)) {
+			if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof(parent), nullptr, nullptr)) {
+				STARTUPINFOEXW si{};
+				si.StartupInfo.cb = sizeof(si);
+				si.lpAttributeList = attrs;
+				ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+						    nullptr, here.c_str(), &si.StartupInfo, &pi);
+			}
+			DeleteProcThreadAttributeList(attrs);
+		}
+		CloseHandle(parent);
+	}
+	if (!ok) {
+		// No Explorer to hand over to (no shell in this session): this program's own child, which ends nothing when
+		// this one ends now.
+		STARTUPINFOW si{};
+		si.cb = sizeof(si);
+		ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB, nullptr, here.c_str(), &si, &pi);
+		if (!ok)
+			ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, nullptr, here.c_str(), &si, &pi);
+	}
+	if (!ok)
+		return 5;
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return 0;
+}
+
+// The mutex name for a data folder: one tray per data folder (FNV-1a of its lower-case path).
+std::wstring mutexName(const std::wstring &dataRoot)
+{
+	unsigned long long h = 1469598103934665603ULL;
+	for (wchar_t c : dataRoot) {
+		h ^= static_cast<unsigned long long>(towlower(c));
+		h *= 1099511628211ULL;
+	}
+	wchar_t hex[17];
+	wsprintfW(hex, L"%08lx%08lx", static_cast<unsigned long>(h >> 32), static_cast<unsigned long>(h & 0xffffffffULL));
+	return std::wstring(L"Local\\Ujwalam.PostingTray.") + hex;
+}
+
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 {
 	g.inst = inst;
-	HANDLE one = CreateMutexW(nullptr, TRUE, L"Local\\Ujwalam.PostingTray");
-	if (!one || GetLastError() == ERROR_ALREADY_EXISTS)
-		return 0; // one copy per Windows session
-
 	wchar_t self[MAX_PATH * 2];
 	const DWORD sn = GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
-	const std::wstring here = dirOf(std::wstring(self, sn));
+	const std::wstring selfPath(self, sn);
+	const std::wstring here = dirOf(selfPath);
 	SetCurrentDirectoryW(here.c_str()); // never a folder Setup renames (<root>\program)
+	if (cmd && wcsstr(cmd, L"--detach"))
+		return detach(selfPath, here);
 
+	g.headless = ujwroot::envVar(L"UJWALAM_HEADLESS") == L"1";
 	const std::wstring dataRoot = ujwroot::dataRootFor(here);
+	HANDLE one = CreateMutexW(nullptr, FALSE, mutexName(dataRoot).c_str());
+	if (!one)
+		return 0;
+	const DWORD got = WaitForSingleObject(one, ONE_COPY_WAIT_MS); // WAIT_ABANDONED: the old tray ended without releasing
+	if (got != WAIT_OBJECT_0 && got != WAIT_ABANDONED) {
+		CloseHandle(one);
+		return 0; // the other copy still runs: it posts
+	}
 	if (!dataRoot.empty()) {
 		const std::wstring logs = dataRoot + L"\\core\\logs";
 		SHCreateDirectoryExW(nullptr, logs.c_str(), nullptr);

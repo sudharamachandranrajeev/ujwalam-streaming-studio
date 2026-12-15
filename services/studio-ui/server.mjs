@@ -2261,10 +2261,10 @@ export function createStudioServer(opts) {
     // D540 M1 "Keep posting when Ujwalam is closed": the sign-in start and the monitor follow the toggle (installed
     // copies only; opts.keepPosting is the test seam). The toggle is saved either way.
     if (id === MONITOR_FLAG && typeof opts.dataDir === 'string') {
-      try {
-        const r = (opts.keepPosting ?? applyKeepPosting)({ on, dataDir: opts.dataDir });
+      // The tray's start is awaited off the request (its hand-over reports whether it runs); the log says what happened.
+      Promise.resolve().then(() => (opts.keepPosting ?? applyKeepPosting)({ on, dataDir: opts.dataDir })).then((r) => {
         log(`posting monitor ${on ? 'on' : 'off'}: ${r.applied ? (on ? `sign-in start ${r.registered ? 'added' : 'NOT added'}, started ${r.started ? 'now' : 'at the next sign-in'}` : `sign-in start ${r.removed ? 'removed' : 'not ours or absent'}, asked to quit`) : r.why}`);
-      } catch { /* the toggle is saved; the monitor checks it on its heartbeat */ }
+      }).catch(() => { /* the toggle is saved; the monitor checks it on its heartbeat */ });
     }
     broadcast('flags', { flags: out });
     return out;

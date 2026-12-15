@@ -164,6 +164,54 @@ scratch with a scratch data root (`tray-check.ps1`, scratch, removed after):
 - Not changed: the studio's posting card still asks Windows for a lock holder's start time when a crash-left claim
   file exists (`stuckLock`, D409, before D540). It runs only in that rare state, never on the launcher's tick.
 
+## Re-review fixes (same reviewer, 8 findings; the list is in the D540 entry of the decisions file)
+
+`tests/posting-monitor.test.mjs` (light; 64 tests, 64 pass, `node --test tests/posting-monitor.test.mjs`):
+- 1: an owner whose OS start is 30 s or an hour before its recorded start is `alive` (fake table and the real
+  `createStartCheck`); an OS start 30 s after it is `stale`; a lock holder with an OS start 30 s before its recorded
+  start is `other-sender`, its lock kept, the pass not run.
+- 2: a host in a folder no install list knows holds (`OTHER_HOST`); a repo checkout's host does not; this data
+  folder's own host is left out; `createCheckoutTest` on temp folders: a `.git` folder and a worktree's `.git` file
+  mark a checkout, an install folder without one does not.
+- 3: `applyKeepPosting` reports `started: false` when the start reports failure, throws or gives no answer;
+  `startTrayDetached` (fake spawn): exit 0 is `ok`, exit 5, a spawn error or a throw is not, the argument is
+  `--detach` with the tray's folder as cwd, hidden; a hung hand-over is capped (fake timer).
+- 5: `liveView` takes the host's start from the scan and never asks for one (a start check that throws is passed in);
+  a scan pid that started after `host.json` is another host; a scan without the pid that arrived more than 5 s after
+  the host's start means the pid is no host, one older or within 5 s holds; `createStartCheck`
+  keeps `unknown` for 60 s (asked again at 60 s, not before).
+
+`tests/install-root.test.mjs`: 4: `runPowerShell` runs `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`
+(fake spawn) and runs nothing without a valid path; `systemPowerShell` refuses a relative or UNC `SystemRoot` and one
+that disagrees with `windir`. The path rule lives in `install-root.mjs` itself: a first version imported
+`event-core/config.mjs` `systemTool`, and `tests/package-alpha.test.mjs` failed (the setup's helpers ship
+`install-root.mjs` without the event core: `ERR_MODULE_NOT_FOUND`); fixed, `install-root` + `package-alpha`: 48 tests,
+47 pass, 1 skip (the full package build, needs `UJWALAM_PACKAGE_E2E`). Light file + `install-root` + `posting-status`
+before that change: 111 tests, 111 pass.
+
+`tests/posting-monitor-detach.test.mjs` (heavy, rewritten; the real `out/studio/build/ujwalam-posting.exe` in a staged
+temp folder, a fake monitor in place of `monitor.mjs`, headless, data root in the temp folder): 1 test, 1 pass.
+- 6, 8: a fake UI server starts the tray through `startTrayDetached` and writes the result only after the hand-over
+  ended: exit 0; the tray is neither the server nor the hand-over; after `killChildTree(server)` (taskkill /T /F) the
+  fake monitor answers a ping and the tray is alive.
+- 3: a second start while the first tray runs: its hand-over exits 0, no second monitor starts while the first tray
+  runs; the first monitor ends with 0, the first tray ends, the second tray takes the mutex and starts its monitor;
+  ending that one ends the second tray. No tray, node or temp folder was left (process list checked after the run).
+
+Runtime check of the rebuilt tray (`tray-check3.ps1`, scratch; staged one-folder root, scratch data root), started
+the way the switch starts it: `ujwalam-posting.exe --detach` exited 0; the tray's parent is `explorer.exe`; the log
+shows `monitor started` and the scan line; `taskkill /F` of the monitor: `monitor ended (exit 1)` and the tray stayed
+up; a polite close ended the tray; no stray node. The studio build compiled the tray with no warning (/W4).
+- 7: the reader's cancel loop is covered by the same polite close (the tray ended); the race it guards (a cancel
+  between two reads) is not forced in a test: UNVERIFIED beyond review.
+- The installer script compiles (ISCC, unchanged this round). `npm run lint`: 0 findings.
+- All posting-related files serially at BelowNormal, headless (the same 59 files as above, the rebuilt studio, the
+  final code): 969 tests, 968 pass, 1 skip (the full package build), 0 fail. The first run of this round had 1 fail
+  (`package-alpha`, the import above); fixed before this run.
+- taskkill /T and creation times: no Microsoft document says it checks them (searched 2026-12-15); pid reuse with
+  parent pids is described by Raymond Chen (devblogs.microsoft.com/oldnewthing/20150403-00/?p=44313). So the tray no
+  longer relies on it.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).

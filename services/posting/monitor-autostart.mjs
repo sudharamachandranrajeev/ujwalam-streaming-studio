@@ -6,8 +6,9 @@
 // The installer (tools/package/ujwalam.iss) writes and removes the same value: a fresh install or an update that finds
 // the value turns it on; an update of a copy whose user turned it off leaves it off. A checkout (no install root) is
 // never registered: nothing is written to this PC's registry from a dev run or a test (reg and start are seams).
-// The tray program is started through a go-between that ends at once (start-detached.mjs), so closing the studio (a
-// tree kill of the UI server) never ends it. reg.exe runs by its System32 path, never from PATH.
+// The tray program is started through its own --detach hand-over (start-detached.mjs): it runs with Windows Explorer
+// as its parent, so closing the studio (a tree kill of the UI server) never ends it; "started" is reported only when
+// the hand-over says so (exit code 0). reg.exe runs by its System32 path, never from PATH.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { installRootOf, layoutOf } from '../common/install-root.mjs';
 import { systemTool } from '../event-core/config.mjs';
 import { requestQuit } from './monitor-owner.mjs';
-import { startDetached } from './start-detached.mjs';
+import { startTrayDetached } from './start-detached.mjs';
 
 /** The setting's flag id (data/flags.json, a Settings toggle, on by default: D540). */
 export const MONITOR_FLAG = 'posting-monitor';
@@ -50,22 +51,22 @@ export function runPointsInto(stdout, root) {
   return path.resolve(exe).toLowerCase() === path.join(root, TRAY_EXE).toLowerCase();
 }
 
-function startTray(exe) {
-  startDetached(exe, [], { cwd: path.dirname(exe) });
-}
+/** -> Promise of true when the tray runs (its hand-over exited with 0). */
+const startTray = async (exe) => (await startTrayDetached(exe)).ok;
 
 /**
- * -> { applied: false, why: 'not-installed' | 'no-tray-exe' } | { applied: true, registered: bool, started?: bool }.
- * Never throws: a failed registry write is reported (the toggle itself is saved either way).
+ * -> Promise of { applied: false, why: 'not-installed' | 'no-tray-exe' } | { applied: true, registered: bool,
+ * started?: bool }. started: true only when start(exe) reported success. Never rejects: a failed registry write is
+ * reported (the toggle itself is saved either way).
  */
-export function applyKeepPosting({ on, dataDir, root = installedRoot(), reg = regExe, start = startTray, exists = existsSync, nowMs = Date.now() }) {
+export async function applyKeepPosting({ on, dataDir, root = installedRoot(), reg = regExe, start = startTray, exists = existsSync, nowMs = Date.now() }) {
   if (!root) return { applied: false, why: 'not-installed' };
   const exe = path.join(root, TRAY_EXE);
   if (on) {
     if (!exists(exe)) return { applied: false, why: 'no-tray-exe' };
     const w = reg(['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', runCommand(root), '/f']);
     let started = false;
-    try { start(exe); started = true; } catch { started = false; }
+    try { started = (await start(exe)) === true; } catch { started = false; }
     return { applied: true, registered: w.status === 0, started };
   }
   const q = reg(['query', RUN_KEY, '/v', RUN_VALUE]);

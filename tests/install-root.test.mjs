@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_ID, INSTALL_MARKER, PROGRAM_DIR, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, layoutOf, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell } from '../services/common/install-root.mjs';
+import { APP_ID, INSTALL_MARKER, PROGRAM_DIR, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, layoutOf, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell, systemPowerShell } from '../services/common/install-root.mjs';
 import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
@@ -551,6 +551,19 @@ test('resolver (review LOW 3): the install folder is read as UTF-8, so a folder 
   assert.ok(regScript().includes(`Registry::HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_ID}_is1`));
   // A key that does not exist: null, no throw.
   assert.equal(registeredRoot({ query: () => runPowerShell(regScript('HKCU\\Software\\UjwalamTestNoSuchKey-7f3a')) }), null);
+});
+
+test('D540 M1 review round 3: PowerShell runs by its System32 path, never from PATH; no valid path: null', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const calls = [];
+  const spawnSyncFn = (exe, args, o) => { calls.push({ exe, o }); return { status: 0, stdout: 'x' }; };
+  assert.equal(runPowerShell('1', { spawnSyncFn }), 'x');
+  assert.equal(calls[0].exe.toLowerCase(), path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe').toLowerCase());
+  assert.equal(calls[0].o.windowsHide, true);
+  assert.equal(runPowerShell('1', { spawnSyncFn, exe: () => { throw new Error('no SystemRoot'); } }), null);
+  assert.equal(calls.length, 1, 'nothing runs without a valid path');
+  assert.throws(() => systemPowerShell({ SystemRoot: 'Windows' }), /local absolute path/);
+  assert.throws(() => systemPowerShell({ SystemRoot: 'C:\\Windows', windir: 'D:\\Other' }), /disagree/);
+  assert.throws(() => systemPowerShell({ SystemRoot: '\\\\server\\share' }), /local absolute path/);
 });
 
 test('installer script (review M1, LOW 1, LOW 2, LOW 7): no tree kill, never itself or its parents, old root always refused, links never followed', () => {

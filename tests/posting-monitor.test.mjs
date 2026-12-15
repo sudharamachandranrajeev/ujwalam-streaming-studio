@@ -7,16 +7,21 @@
 // installed hosts (the tray's process scan), the lock's dead holder by pid + start, the stop that waits for the pass,
 // the heartbeat on a clock that never goes back and the re-claim after a gap, the conditional heartbeat write, the quit
 // request only while the setting is off, and hand-overs only from the clips root.
-// Light file: temp dirs, an injected clock and timers, fake pid and start-time tables; no process is started (the
-// go-between that starts the tray outside the server's process tree: posting-monitor-detach.test.mjs, heavy).
+// Re-review (round 3): one-way start checks (a slow Node start is never a dead owner or lock holder), every other
+// ujwalam-host.exe holds except a repo checkout's, the host's start time from the tray's scan (no PowerShell per tick;
+// an unreadable start asked again only after 60 s), and the toggle reports started only when the tray's hand-over says so.
+// Light file: temp dirs, an injected clock and timers, fake pid and start-time tables, a fake spawn; no process is
+// started (the tray's --detach hand-over with the real program: posting-monitor-detach.test.mjs, heavy).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { PASS_LOCK_NAME, RUN_NOW_NAME, createPostChain, requestRunNow, withScheduleLock } from '../services/posting/auto-chain.mjs';
+import { EventEmitter } from 'node:events';
 import { RUN_KEY, RUN_VALUE, TRAY_EXE, applyKeepPosting, runPointsInto } from '../services/posting/monitor-autostart.mjs';
-import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, NO_START_CHECK, OTHER_HOST, OWNER_NAME, STALE_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createStartCheck, hostState, liveView, listAfterRuns, monitorOwns,
+import { DETACH_ARG, startTrayDetached } from '../services/posting/start-detached.mjs';
+import { BEAT_MS, FORWARD_FRESH_MS, INBOX_DIR, NO_START_CHECK, OTHER_HOST, OWNER_NAME, STALE_MS, UNKNOWN_TTL_MS, UNREADABLE, addAfterRun, beatOwner, claimOwner, createCheckoutTest, createStartCheck, hostState, liveView, listAfterRuns, monitorOwns,
   monitorView, otherHosts, ownerVerdict, parseHostsLine, readOwner, readPause, requestQuit, runsRootOf, setPause, takeQuit, writeStudioStatus } from '../services/posting/monitor-owner.mjs';
 import { HOSTS_FRESH_MS, REFUSED_NOTICE_MS, STOP_WAIT_MS, TICK_MS, createPostingMonitor, pruneMonitorLogs, studioOpener } from '../services/posting/monitor.mjs';
 import { createPostingSwitch, passGuard } from '../services/posting/posting-switch.mjs';
@@ -34,11 +39,11 @@ const ownerFile = (d) => path.join(d, 'posting', OWNER_NAME);
 function procTable(rows = {}) {
   const t = new Map(Object.entries(rows).map(([k, v]) => [Number(k), v]));
   const pidAlive = (pid) => t.has(pid);
-  const startCheck = (pid, start, slack = 5000, oneWay = false) => {
+  const startCheck = (pid, start, slack = 5000) => {
     if (!t.has(pid) || !Number.isFinite(start)) return 'unknown';
     const s = t.get(pid);
     if (!Number.isFinite(s)) return 'unknown';
-    return (oneWay ? s - start > slack : Math.abs(s - start) > slack) ? 'other' : 'same';
+    return s - start > slack ? 'other' : 'same';
   };
   return { t, pidAlive, startCheck };
 }
@@ -76,8 +81,14 @@ describe('D540 M1 owner record: alive only with a live pid, a matching start and
   test('the pid has ended -> stale', () => {
     assert.equal(verdict(rec(), procTable({})), 'stale');
   });
-  test('the pid now belongs to a process that started at another time (reused) -> stale, even with a fresh beat', () => {
-    assert.equal(verdict(rec(), procTable({ 4242: T0 - 3600e3 })), 'stale');
+  test('the pid now belongs to a process created after the recorded start (reused) -> stale, even with a fresh beat', () => {
+    assert.equal(verdict(rec(), procTable({ 4242: T0 - 30e3 })), 'stale');
+  });
+  test('round 3: a slow Node start (OS start well before the recorded timeOrigin) is the same process -> alive', () => {
+    assert.equal(verdict(rec(), procTable({ 4242: T0 - 60e3 - 30e3 })), 'alive');
+    assert.equal(verdict(rec(), procTable({ 4242: T0 - 60e3 - 3600e3 })), 'alive');
+    const real = createStartCheck({ procStart: () => T0 - 60e3 - 30e3, nowMs: () => T0 });
+    assert.equal(verdict(rec(), { pidAlive: () => true, startCheck: real }), 'alive', 'the real start check too');
   });
   test('an unreadable start time with a fresh beat -> alive (only a running monitor writes the beat); old beat -> stale', () => {
     const p = procTable({ 4242: null });
@@ -99,10 +110,10 @@ describe('D540 M1 owner record: alive only with a live pid, a matching start and
     writeFileSync(ownerFile(d), JSON.stringify({ pid: '42', start: T0, token: 't', beatAt: T0 }));
     assert.equal(readOwner(d).rec, null);
   });
-  test('createStartCheck asks the OS once per pid and start: other is kept, same for 10 minutes, unknown never', () => {
+  test('createStartCheck asks the OS once per pid and start: other is kept, same for 10 minutes, unknown for 60 s', () => {
     const c = clock();
     const asked = [];
-    const starts = { 7: T0, 8: T0 - 999e3 };
+    const starts = { 7: T0, 8: T0 + 999e3 };
     const sc = createStartCheck({ procStart: (pid) => { asked.push(pid); return starts[pid] ?? null; }, nowMs: c.now });
     assert.equal(sc(7, T0 + 1000), 'same');
     assert.equal(sc(7, T0 + 1000), 'same');
@@ -110,8 +121,14 @@ describe('D540 M1 owner record: alive only with a live pid, a matching start and
     assert.equal(sc(8, T0), 'other');
     assert.equal(sc(9, T0), 'unknown');
     assert.equal(sc(9, T0), 'unknown');
+    assert.deepEqual(asked, [7, 8, 9]);
+    c.t += UNKNOWN_TTL_MS - 1;
+    assert.equal(sc(9, T0), 'unknown');
+    assert.deepEqual(asked, [7, 8, 9], 'unknown is kept for UNKNOWN_TTL_MS');
+    c.t += 1;
+    assert.equal(sc(9, T0), 'unknown');
     assert.deepEqual(asked, [7, 8, 9, 9]);
-    c.t += 10 * 60e3;
+    c.t = T0 + 10 * 60e3;
     assert.equal(sc(7, T0 + 1000), 'same');
     assert.equal(sc(8, T0), 'other');
     assert.deepEqual(asked, [7, 8, 9, 9, 7]);
@@ -530,6 +547,9 @@ describe('D540 M1 review: the monitor\'s stop, heartbeat clock and refused-lock 
 describe('D540 M1 live hold: the monitor never posts while a stream may be live', () => {
   const p = procTable({ 300: T0 - 600e3 });
   const host = (d, j) => writeFileSync(path.join(d, 'host.json'), typeof j === 'string' ? j : JSON.stringify(j));
+  const inst = path.join('C:\\', 'Apps', 'Ujwalam', 'program', 'bin', 'ujwalam-host.exe');
+  const h300 = { pid: 300, start: T0 - 600e3, exe: inst }; // this data folder's own host, as the tray's scan lists it
+  const noCheckout = () => false;
   test('a fresh forward from the studio is used as it is (live sinks hold the chain)', () => {
     const d = mk();
     const live = { sinks: [{ id: 'yt', active: true }] };
@@ -542,9 +562,9 @@ describe('D540 M1 live hold: the monitor never posts while a stream may be live'
   test('a host runs but the forward is old or missing: unreadable (hold)', () => {
     const d = mk();
     host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3).toISOString(), token: null });
-    assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: [h300], hostsAtMs: T0, isCheckout: noCheckout, ...p }), UNREADABLE);
     writeStudioStatus(d, { sinks: [] }, { nowMs: T0 });
-    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [], ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [h300], hostsAtMs: T0, isCheckout: noCheckout, ...p }), UNREADABLE);
   });
   test('a torn host.json holds; a host.json of an ended or reused pid does not', () => {
     const d = mk();
@@ -552,32 +572,60 @@ describe('D540 M1 live hold: the monitor never posts while a stream may be live'
     assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
     host(d, { port: 1, pid: 301, startedAt: new Date(T0).toISOString() });
     assert.deepEqual(liveView(d, { nowMs: T0, hosts: [], ...p }), { sinks: [] });
-    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 900e3).toISOString() }); // pid 300 started after this host.json: reused
-    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [], ...p }), { sinks: [] });
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 900e3).toISOString() }); // pid 300 is no host now (the scan)
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [], hostsAtMs: T0, ...p }), { sinks: [] });
+  });
+  test('round 3: the host\'s start time comes from the tray\'s scan; no start check (PowerShell) is asked', () => {
+    const d = mk();
+    const ask = () => { throw new Error('liveView must not ask for a start time'); };
+    writeStudioStatus(d, { sinks: [] }, { nowMs: T0 });
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 + 30e3).toISOString() }); // written 30 s after the start
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [h300], hostsAtMs: T0, isCheckout: noCheckout, ...p, startCheck: ask }), { sinks: [] }, 'own host: the forward counts');
+    host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 - 60e3).toISOString() }); // the scan's pid 300 started after it: reused
+    const reused = liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [h300], hostsAtMs: T0, isCheckout: noCheckout, ...p, startCheck: ask });
+    assert.equal(reused, OTHER_HOST, 'pid 300 is another ujwalam-host.exe now: it holds as another host');
+    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [{ pid: 300, start: null, exe: inst }], hostsAtMs: T0, isCheckout: noCheckout, ...p, startCheck: ask }), UNREADABLE, 'no start in the scan: own host, no forward: hold');
+    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [], hostsAtMs: T0 - 600e3 - 90e3, ...p, startCheck: ask }), UNREADABLE, 'a scan older than host.json: hold');
+    assert.equal(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [], hostsAtMs: T0 - 600e3 - 60e3 + 5000, ...p, startCheck: ask }), UNREADABLE, 'a scan that arrived within 5 s of the host\'s start: hold');
+    assert.deepEqual(liveView(d, { nowMs: T0 + FORWARD_FRESH_MS + 1, hosts: [], hostsAtMs: T0 - 600e3 - 60e3 + 5001, ...p, startCheck: ask }), { sinks: [] }, 'a later scan without it: the pid is no host');
   });
   test('review 10: the host start check is one-way: a host.json written long after the start (slow start-up) still holds', () => {
     const d = mk();
     host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 + 10 * 60e3).toISOString() }); // written 10 min after the start
     assert.equal(hostState(d, p), 'running');
-    assert.equal(liveView(d, { nowMs: T0, hosts: [], ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: [h300], hostsAtMs: T0, isCheckout: noCheckout, ...p }), UNREADABLE);
     host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3 - 6000).toISOString() }); // the process started 6 s after it: another
     assert.equal(hostState(d, p), 'none');
   });
-  test('review 3: another installed copy\'s host (by path) holds; a repo checkout\'s host does not; an unreadable path or no scan holds', () => {
+  test('round 3: every other host holds (any folder, unknown installs too); only a repo checkout\'s does not; an unreadable path or no scan holds', () => {
     const d = mk();
-    const roots = [path.join('C:\\', 'Apps', 'Ujwalam'), path.join('D:\\', 'Other', 'Ujwalam')];
-    const other = { pid: 777, start: T0 - 5000, exe: path.join(roots[1], 'program', 'bin', 'ujwalam-host.exe') };
-    const dev = { pid: 778, start: T0 - 5000, exe: path.join('C:\\', 'repo', 'out', 'host', 'build', 'ujwalam-host.exe') };
-    assert.equal(liveView(d, { nowMs: T0, hosts: [other], roots, ...p }), OTHER_HOST);
-    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [dev], roots, ...p }), { sinks: [] });
-    assert.equal(liveView(d, { nowMs: T0, hosts: [{ pid: 779, start: null, exe: '' }], roots, ...p }), UNREADABLE);
-    assert.equal(liveView(d, { nowMs: T0, hosts: null, roots, ...p }), UNREADABLE, 'no fresh scan: hold');
+    const checkouts = new Set([path.join('C:\\', 'repo', 'out', 'host', 'build', 'ujwalam-host.exe')]);
+    const isCheckout = (exe) => checkouts.has(exe);
+    const other = { pid: 777, start: T0 - 5000, exe: path.join('E:\\', 'Portable', 'U', 'program', 'bin', 'ujwalam-host.exe') };
+    const dev = { pid: 778, start: T0 - 5000, exe: [...checkouts][0] };
+    assert.equal(liveView(d, { nowMs: T0, hosts: [other], isCheckout, ...p }), OTHER_HOST, 'a host in a folder no install list knows: hold');
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [dev], isCheckout, ...p }), { sinks: [] });
+    assert.equal(liveView(d, { nowMs: T0, hosts: [{ pid: 779, start: null, exe: '' }], isCheckout, ...p }), UNREADABLE);
+    assert.equal(liveView(d, { nowMs: T0, hosts: null, isCheckout, ...p }), UNREADABLE, 'no fresh scan: hold');
     // this data folder's own host is judged by host.json and the forward, not as another copy
     host(d, { port: 1, pid: 300, startedAt: new Date(T0 - 600e3).toISOString() });
     writeStudioStatus(d, { sinks: [] }, { nowMs: T0 });
-    const own = { pid: 300, start: T0 - 600e3, exe: path.join(roots[0], 'program', 'bin', 'ujwalam-host.exe') };
-    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [own], roots, ...p }), { sinks: [] });
-    assert.equal(otherHosts([own, other], { ownPid: 300, roots }), 'running');
+    assert.deepEqual(liveView(d, { nowMs: T0, hosts: [h300], hostsAtMs: T0, isCheckout, ...p }), { sinks: [] });
+    assert.equal(otherHosts([h300, other], { ownPid: 300, isCheckout }), 'running');
+    assert.equal(otherHosts([h300], { ownPid: 300, isCheckout }), 'none');
+  });
+  test('round 3: a repo checkout is proven by a .git folder (or worktree file) above the program; an install has none', () => {
+    const base = mk();
+    const repo = path.join(base, 'repo'); mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const wt = path.join(base, 'wt'); mkdirSync(wt, { recursive: true }); writeFileSync(path.join(wt, '.git'), 'gitdir: x\n');
+    const install = path.join(base, 'install', 'program', 'bin'); mkdirSync(install, { recursive: true });
+    const exe = (dir) => { const b = path.join(dir, 'out', 'host', 'build'); mkdirSync(b, { recursive: true }); return path.join(b, 'ujwalam-host.exe'); };
+    const isCheckout = createCheckoutTest();
+    assert.equal(isCheckout(exe(repo)), true);
+    assert.equal(isCheckout(exe(wt)), true);
+    assert.equal(isCheckout(path.join(install, 'ujwalam-host.exe')), false);
+    assert.equal(otherHosts([{ pid: 5, start: T0, exe: path.join(install, 'ujwalam-host.exe') }], { isCheckout }), 'running');
+    assert.equal(otherHosts([{ pid: 6, start: T0, exe: exe(repo) }], { isCheckout }), 'none');
   });
   test('review 3: the tray\'s scan line', () => {
     assert.deepEqual(parseHostsLine('hosts'), []);
@@ -588,9 +636,9 @@ describe('D540 M1 live hold: the monitor never posts while a stream may be live'
   });
   test('the monitor passes the hold to the chain and says so in the tray tooltip', async () => {
     const d = mk(); const c = clock(); const chains = []; const tray = [];
-    const roots = [path.join('D:\\', 'Other', 'Ujwalam')];
+    const other = path.join('D:\\', 'Other', 'Ujwalam', 'program', 'bin', 'ujwalam-host.exe');
     const m = createPostingMonitor({ dataDir: d, nowMs: c.now, mono: c.mono, timers: fakeTimers(), tray: (l) => tray.push(l), makeChain: () => { const ch = fakeChain(); chains.push(ch); return ch; },
-      token: 'mon', pid: 100, start: T0, pidAlive: (pid) => pid === 100 || pid === 300, startCheck: () => 'same', roots });
+      token: 'mon', pid: 100, start: T0, pidAlive: (pid) => pid === 100 || pid === 300, startCheck: () => 'same', isCheckout: () => false });
     m.control('hosts');
     writeStudioStatus(d, { sinks: [{ id: 'yt', active: true }] }, { nowMs: T0 });
     m.start(); await flush();
@@ -600,7 +648,7 @@ describe('D540 M1 live hold: the monitor never posts while a stream may be live'
     c.add(FORWARD_FRESH_MS + 1); await m.tick();
     assert.equal(chains[0].ticks[1], UNREADABLE);
     assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, the stream state cannot be read');
-    m.control(`hosts 900*${T0}*${path.join(roots[0], 'program', 'bin', 'ujwalam-host.exe')}`);
+    m.control(`hosts 900*${T0}*${other}`);
     c.add(TICK_MS); await m.tick();
     assert.equal(chains[0].ticks[2], OTHER_HOST);
     assert.equal(tray.at(-1), 'state paused=0 Ujwalam posting: waiting, another Ujwalam is open');
@@ -641,6 +689,15 @@ describe('D540 M1 pass lock: two posting processes never run a pass at once', ()
     assert.deepEqual(await passGuard(d, { pidAlive: () => true, procStart: async () => null })(async () => 'ran'), { skipped: 'other-sender' }, 'start unreadable: never taken over');
     assert.equal(await withScheduleLock(d, async () => 'ran', { waitMs: 0, lockName: PASS_LOCK_NAME, pidAlive: () => false }), 'ran', 'pid gone: taken over');
   });
+  test('round 3: a holder whose OS start is well before its recorded start (a slow Node start) is alive: never taken over', async () => {
+    const d = mk();
+    writeFileSync(path.join(d, 'posting', PASS_LOCK_NAME), JSON.stringify({ pid: 4242, start: T0, token: 'slow', at: T0 }));
+    let ran = false;
+    const g = passGuard(d, { pidAlive: (pid) => pid === 4242, procStart: async () => T0 - 30e3 });
+    assert.deepEqual(await g(async () => { ran = true; return 'ran'; }), { skipped: 'other-sender' });
+    assert.equal(ran, false);
+    assert.equal(JSON.parse(readFileSync(path.join(d, 'posting', PASS_LOCK_NAME), 'utf8')).token, 'slow', 'the holder\'s lock is kept');
+  });
   test('Schedule now / Run auto-post now taken on a refused pass is kept for the next tick', async () => {
     const d = mk();
     writeFileSync(path.join(d, 'flags.local.json'), JSON.stringify({ flags: {} }));
@@ -655,26 +712,50 @@ describe('D540 M1 pass lock: two posting processes never run a pass at once', ()
 describe('D540 M1 the Settings toggle on an installed copy (fake registry and start: nothing is written on this PC)', () => {
   const root = path.join('C:\\', 'X', 'Ujwalam');
   const fakeReg = (queryOut = '') => { const calls = []; return { calls, reg: (a) => { calls.push(a); return a[0] === 'query' ? { status: queryOut ? 0 : 1, stdout: queryOut } : { status: 0, stdout: '' }; } }; };
-  test('a checkout (no install root) is never registered', () => {
+  test('a checkout (no install root) is never registered', async () => {
     const r = fakeReg();
-    assert.deepEqual(applyKeepPosting({ on: true, root: null, reg: r.reg, start: () => { throw new Error('no'); } }), { applied: false, why: 'not-installed' });
+    assert.deepEqual(await applyKeepPosting({ on: true, root: null, reg: r.reg, start: () => { throw new Error('no'); } }), { applied: false, why: 'not-installed' });
     assert.deepEqual(r.calls, []);
   });
-  test('on: the Run value points at the tray program, which is started', () => {
+  test('on: the Run value points at the tray program, which is started', async () => {
     const r = fakeReg(); const started = [];
-    const out = applyKeepPosting({ on: true, root, reg: r.reg, start: (e) => started.push(e), exists: () => true });
+    const out = await applyKeepPosting({ on: true, root, reg: r.reg, start: async (e) => { started.push(e); return true; }, exists: () => true });
     assert.deepEqual(out, { applied: true, registered: true, started: true });
     assert.deepEqual(r.calls, [['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', `"${path.join(root, TRAY_EXE)}"`, '/f']]);
     assert.deepEqual(started, [path.join(root, TRAY_EXE)]);
   });
-  test('off: the value is removed only when it starts this copy; the running monitor is asked to quit', () => {
+  test('round 3: started is reported only when the hand-over says so', async () => {
+    const r = fakeReg();
+    assert.equal((await applyKeepPosting({ on: true, root, reg: r.reg, start: async () => false, exists: () => true })).started, false);
+    assert.equal((await applyKeepPosting({ on: true, root, reg: r.reg, start: async () => { throw new Error('x'); }, exists: () => true })).started, false);
+    assert.equal((await applyKeepPosting({ on: true, root, reg: r.reg, start: () => undefined, exists: () => true })).started, false, 'no answer is no start');
+  });
+  test('round 3: startTrayDetached reads the hand-over\'s exit code (fake spawn)', async () => {
+    const runs = [];
+    const fake = (how) => (exe, args, opts) => {
+      const c = new EventEmitter(); runs.push({ exe, args, opts });
+      queueMicrotask(() => (how === 'error' ? c.emit('error', new Error('ENOENT')) : c.emit('exit', how)));
+      return c;
+    };
+    const exe = path.join(root, TRAY_EXE);
+    assert.deepEqual(await startTrayDetached(exe, { spawnImpl: fake(0) }), { ok: true, code: 0, pid: null });
+    assert.deepEqual(await startTrayDetached(exe, { spawnImpl: fake(5) }), { ok: false, code: 5, pid: null });
+    assert.deepEqual(await startTrayDetached(exe, { spawnImpl: fake('error') }), { ok: false, code: null, pid: null });
+    assert.deepEqual(await startTrayDetached(exe, { spawnImpl: () => { throw new Error('spawn'); } }), { ok: false, code: null, pid: null });
+    assert.deepEqual(runs[0], { exe, args: [DETACH_ARG], opts: { cwd: root, stdio: 'ignore', windowsHide: true } });
+    const timers = fakeTimers();
+    const hung = startTrayDetached(exe, { spawnImpl: () => new EventEmitter(), timers, waitMs: 1000 });
+    timers.fire();
+    assert.deepEqual(await hung, { ok: false, code: null, pid: null }, 'a hung hand-over is capped');
+  });
+  test('off: the value is removed only when it starts this copy; the running monitor is asked to quit', async () => {
     const d = mk();
     const mine = fakeReg(`\r\nHKEY_CURRENT_USER\\${RUN_KEY.slice(5)}\r\n    Ujwalam posting    REG_SZ    "${path.join(root, TRAY_EXE)}"\r\n`);
-    assert.deepEqual(applyKeepPosting({ on: false, dataDir: d, root, reg: mine.reg, nowMs: T0 }), { applied: true, registered: false, removed: true });
+    assert.deepEqual(await applyKeepPosting({ on: false, dataDir: d, root, reg: mine.reg, nowMs: T0 }), { applied: true, registered: false, removed: true });
     assert.deepEqual(mine.calls.map((c) => c[0]), ['query', 'delete']);
     assert.equal(takeQuit(d, T0), true);
     const other = fakeReg(`    Ujwalam posting    REG_SZ    "D:\\Elsewhere\\${TRAY_EXE}"\r\n`);
-    assert.equal(applyKeepPosting({ on: false, root, reg: other.reg, nowMs: T0 }).removed, false);
+    assert.equal((await applyKeepPosting({ on: false, root, reg: other.reg, nowMs: T0 })).removed, false);
     assert.deepEqual(other.calls.map((c) => c[0]), ['query']);
     assert.equal(runPointsInto('nothing', root), false);
   });

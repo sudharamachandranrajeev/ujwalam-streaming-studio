@@ -44,15 +44,15 @@ const NOT_A_PASS = new Set(['throttled', 'busy']);
  * again after each resume (a pause stops the old one: its upload ends at the next chunk, nothing new starts).
  * timers: { setInterval, clearInterval, setTimeout, clearTimeout } (tests: fakes); nowMs: the wall clock (the record's
  * beatAt, which the studio compares with its own wall clock); mono: a clock that never goes back (performance.now), which
- * times the heartbeat and finds a gap (the PC slept, or the process hung). isOn(): the setting. roots: the install roots
- * whose hosts hold posting (monitor-owner.mjs otherHosts).
+ * times the heartbeat and finds a gap (the PC slept, or the process hung). isOn(): the setting. isCheckout: the test
+ * for a host run from a repo checkout (monitor-owner.mjs otherHosts; default: a .git folder above it).
  * -> { start(), tick(), control(cmd), stop(reason), done (Promise of the stop reason), state() }
  */
 export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mono = () => performance.now(), timers = globalThis, log = () => {}, tray = () => {}, isOn = () => true,
-  openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, roots = [] }) {
+  openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, isCheckout }) {
   let chain = null; let timer = null; let paused = false; let startedAt = null; let stopped = false; let shown = '';
   let beatMono = -Infinity; let beatWall = -Infinity; // the last good heartbeat
-  let scan = null; let scanSaid = ''; // the tray's latest process scan: { at (mono), list | null }; its last log line
+  let scan = null; let scanSaid = ''; // the tray's latest process scan: { at (mono), wall (ms), list | null }; its last log line
   let refusedSince = null; let refusedSaid = false;
   let ticking = false;
   const inFlight = new Set();
@@ -141,8 +141,8 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
       const why = heartbeat(t, m);
       if (why) return void stop(why);
       applyPause(readPause(dataDir).paused);
-      const hosts = scan && m - scan.at <= HOSTS_FRESH_MS ? scan.list : null;
-      const status = liveView(dataDir, { nowMs: t, pidAlive, startCheck, hosts, roots });
+      const fresh = scan && m - scan.at <= HOSTS_FRESH_MS;
+      const status = liveView(dataDir, { nowMs: t, pidAlive, hosts: fresh ? scan.list : null, hostsAtMs: fresh ? scan.wall : null, ...(isCheckout ? { isCheckout } : {}) });
       show(await tipFor(status));
       if (paused || stopped) return;
       chain ??= makeChain();
@@ -177,7 +177,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
     control(cmd) {
       if (stopped) return false;
       if (/^hosts(?: |$)/.test(cmd)) {
-        scan = { at: mono(), list: parseHostsLine(cmd) };
+        scan = { at: mono(), wall: nowMs(), list: parseHostsLine(cmd) };
         const said = scan.list === null ? 'unreadable (posting holds)' : `${scan.list.length} Ujwalam host(s) running`;
         if (said !== scanSaid) { scanSaid = said; log(`posting monitor: process scan: ${said}`); }
         return true;
@@ -262,14 +262,9 @@ export async function main(argv = process.argv.slice(2)) {
   if (!isOn()) { log('posting monitor: "Keep posting when Ujwalam is closed" is off; not started'); say('exit turned-off'); return 0; }
   const { createPostChain } = await import('./auto-chain.mjs');
   const { passGuard } = await import('./posting-switch.mjs');
-  // The install roots whose hosts hold posting: this copy's and every known install (as tools/live-check.mjs).
-  const { installRoots } = await import('../common/install-root.mjs');
-  let roots = [];
-  try { roots = installRoots(); } catch { roots = []; }
-  if (root && !roots.some((x) => x.toLowerCase() === root.toLowerCase())) roots.push(root);
   if (!a.tray) log('posting monitor: no tray, so no process scan: posting holds (a stream may run elsewhere)');
   const monitor = createPostingMonitor({
-    dataDir, log, isOn, tray: say, roots,
+    dataDir, log, isOn, tray: say,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
     openStudio: studioOpener({ root, dataDir }),
   });

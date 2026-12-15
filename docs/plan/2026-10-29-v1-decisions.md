@@ -6093,6 +6093,33 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     11. A quit request counts only while the setting is off (a quick off-on keeps the monitor).
     12. `reg.exe` and `powershell.exe` run by their System32 paths; a hand-over is taken only for a run folder inside
         this data folder's clips root (real paths, prefix check).
+  - **Re-review fixes (same reviewer, 2026-12-15, 8 findings; they replace items 2 and 3 above where they differ):**
+    1. Every start-time check is one-way: a recorded start (Node's clock origin, `host.json`'s `startedAt`) is taken
+       some time after Windows created the process, so only an OS start more than 5 s AFTER it proves a reused pid.
+       A slow Node start (OS start well before the record) is the same process: the owner stays alive and its pass or
+       schedule lock is never taken over.
+    2. The live hold counts every running `ujwalam-host.exe` except this data folder's own host (judged by `host.json`
+       and the studio's forward) and a host proven to run from a repo checkout (a `.git` folder or worktree file above
+       the program). Any other folder holds, a portable copy and an install no list knows included. The monitor no
+       longer reads the install roots.
+    3. A second tray of the same data folder (the switch turned off and on again) waits up to 30 s for the first to end
+       (its mutex, now one per data folder; an abandoned mutex counts as free), then runs; the switch reports "started"
+       only when the tray's hand-over reports success (its exit code).
+    4. `runPowerShell` (install roots for other tools) runs PowerShell by its System32 path, never from PATH; the
+       monitor no longer calls it, so nothing blocks its start.
+    5. The monitor never asks PowerShell for a start time on its tick: the host's start time comes from the tray's
+       scan (pid, start, path every 10 s). A `host.json` pid missing from a scan that arrived more than 5 s after the
+       host's start is no host now. An unreadable start time elsewhere (the studio's Open dashboard click) is asked again only after 60 s.
+    6. No Microsoft document says `taskkill /T` checks creation times; it may follow parent pids, so a later process of
+       the studio's tree with a recycled pid could pull the tray in (pid reuse and parent pids: Raymond Chen,
+       devblogs.microsoft.com/oldnewthing/20150403-00/?p=44313). The tray now detaches itself: `ujwalam-posting.exe
+       --detach` starts a new copy with Windows Explorer as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`; the new
+       copy gets Explorer's token and job too) and ends with exit 0 (or 5 when it could not). The Node go-between is
+       gone. With no Explorer (no shell) it starts the copy as its own child.
+    7. When the monitor ends, the tray cancels the reader thread's blocked read until the thread ends (at most 50 tries
+       of 100 ms), so a cancel that lands between two reads is repeated.
+    8. With `UJWALAM_HEADLESS=1` (tests) the tray shows no icon.
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
-    `tests/posting-monitor-detach.test.mjs` (real processes: the tray outlives a tree kill of its starter),
+    `tests/posting-monitor-detach.test.mjs` (the real tray program: its --detach copy outlives a tree kill of its
+    starter, and a second start waits for the first tray and takes over),
     `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.

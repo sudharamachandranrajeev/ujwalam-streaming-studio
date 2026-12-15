@@ -231,11 +231,13 @@ const refuse = (file) => Object.assign(new Error('another sender holds the posti
 const claimFileOf = (f, token) => `${f}.${String(token).replace(/[^A-Za-z0-9-]/g, '').slice(0, 80)}.claim`;
 /** This process's start time (ms), written into the lock and the claim. */
 const MY_START = Math.round(performance.timeOrigin);
-const START_SLACK_MS = 5000; // the OS start time and Node's timeOrigin differ by the Node start-up, far below this
+const START_SLACK_MS = 5000; // an OS start this much after the recorded one (Node's timeOrigin) is another process
 // osProcStart (another process's start time, ms or null): monitor-owner.mjs, shared with the posting monitor (D540 M1).
 /**
  * 'dead' | 'alive' | 'unknown' for a recorded owner { pid, start? }. Dead = the pid is gone, or the pid now belongs to a
- * process that started at another time (pid reused). A live pid with no recorded start (an older claim that holds only
+ * process created after the recorded start (pid reused). One-way (D540 M1 review, round 3): the recorded start is
+ * Node's clock origin, taken some time after Windows created the process, so an OS start before it is the same
+ * process (a slow Node start-up), never proof of another. A live pid with no recorded start (an older claim that holds only
  * a number) counts as alive; a live pid whose start cannot be read now is 'unknown'. Only 'dead' is ever cleared.
  */
 function ownerState(owner, procStart = osProcStart, alive = pidAlive) {
@@ -255,7 +257,7 @@ function ownerPre(owner, alive) {
 }
 function startState(owner, now) {
   if (!Number.isFinite(now)) return 'unknown';
-  return Math.abs(now - owner.start) > START_SLACK_MS ? 'dead' : 'alive';
+  return now - owner.start > START_SLACK_MS ? 'dead' : 'alive';
 }
 /** A claim's owner: { pid, start } JSON, or (the 7b5c7ec format, never shipped) a bare pid number -> { pid, start: null }. */
 function parseClaim(raw) {
@@ -381,8 +383,8 @@ async function createLock(f, body, { pidAlive: alive = pidAlive, procStart = osP
   const raw = readRaw(f);
   const cur = raw === null ? null : parseOr(raw);
   // Provably not held: this process's own leftover (this process holds the mutex), or its process has ended. D540 M1
-  // review: never a bare pid: a live pid that now belongs to a process started at another time (pid reused) is dead too;
-  // a live pid whose start cannot be read is not (refuse).
+  // review: never a bare pid: a live pid that now belongs to a process created after the recorded start (pid reused) is
+  // dead too; a live pid whose start cannot be read, or that was created before the recorded start, is not (refuse).
   const dead = cur && typeof cur.token === 'string' && Number.isInteger(cur.pid)
     && (cur.pid === process.pid || (await ownerStateAsync(cur, procStart, alive)) === 'dead');
   if (!dead) throw refuse(f);

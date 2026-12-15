@@ -84,9 +84,28 @@ export function regScript(key = UNINSTALL_KEY) {
   return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $v = (Get-ItemProperty -LiteralPath '${ps}' -Name InstallLocation -ErrorAction Stop).InstallLocation; [Console]::Out.Write('    InstallLocation    REG_SZ    ' + $v + [char]10)`;
 }
 
-/** Runs a PowerShell command hidden and returns its UTF-8 output, or null when it fails. */
-export function runPowerShell(script, { timeout = 15000 } = {}) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+/**
+ * Windows PowerShell by its System32 path (D540 M1 review, round 3), never from PATH: SystemRoot must be a local
+ * absolute path that agrees with windir, and the file must exist; else this throws. The same rule as
+ * services/event-core/config.mjs systemTool, kept here because this file must load on its own (the setup's helpers
+ * ship it without the event core).
+ */
+export function systemPowerShell(env = process.env) {
+  const root = env.SystemRoot;
+  if (typeof root !== 'string' || !/^[A-Za-z]:[\\/]/.test(root)) throw new Error('SystemRoot is not a local absolute path');
+  if (typeof env.windir === 'string' && env.windir && path.win32.resolve(env.windir).toLowerCase() !== path.win32.resolve(root).toLowerCase()) {
+    throw new Error('SystemRoot and windir disagree');
+  }
+  const p = path.win32.join(path.win32.resolve(root), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error('powershell.exe not found in System32');
+  return p;
+}
+
+/** Runs a PowerShell command hidden and returns its UTF-8 output, or null when it fails; no valid PowerShell path: null. */
+export function runPowerShell(script, { timeout = 15000, exe = systemPowerShell, spawnSyncFn = spawnSync } = {}) {
+  let ps;
+  try { ps = exe(); } catch { return null; }
+  const r = spawnSyncFn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
     { encoding: 'utf8', windowsHide: true, timeout });
   return r.status === 0 && !r.error ? r.stdout : null;
 }
