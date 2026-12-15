@@ -877,6 +877,16 @@ describe('D540 M1 the status card line and the tray helpers', () => {
     assert.equal(studioOpener({ root: null, dataDir: mk(), nowMs: () => T0, spawnImpl, pidAlive: () => false })(), 'Open Ujwalam from the Start menu.');
     assert.equal(spawned.length, 1);
   });
+  test('Open dashboard: a studio start that fails later (spawn error) is logged, and the monitor goes on', () => {
+    const d = mk(); const logs = [];
+    const child = new EventEmitter(); child.unref = () => {};
+    const root = mk(); writeFileSync(path.join(root, 'ujwalam-start.exe'), '');
+    const open = studioOpener({ root, dataDir: d, nowMs: () => T0, spawnImpl: () => child, pidAlive: () => false, startCheck: () => 'unknown', log: (l) => logs.push(l) });
+    assert.equal(open(), null);
+    assert.equal(child.listenerCount('error'), 1, 'an error handler, so the error does not throw');
+    child.emit('error', Object.assign(new Error('x'), { code: 'EACCES' }));
+    assert.deepEqual(logs, ['posting monitor: Ujwalam did not start (EACCES)']);
+  });
   test('pruneMonitorLogs keeps the newest five', () => {
     const d = mk();
     for (let i = 1; i <= 7; i++) writeFileSync(path.join(d, `posting-monitor-2026-12-0${i}T10-00-00-p1.log`), '');

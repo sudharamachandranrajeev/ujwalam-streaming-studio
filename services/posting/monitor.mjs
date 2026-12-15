@@ -224,13 +224,18 @@ export function pruneMonitorLogs(dir, keep = LOG_KEEP) {
 }
 
 /** "Open dashboard" when the dashboard is not up (M1 behaviour): starts the studio (the install root's ujwalam-start.exe), unless it is already open. */
-export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spawn, pidAlive = pidAliveOs, startCheck = defaultStartCheck() }) {
+export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spawn, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), log = () => {} }) {
   return () => {
     const fwd = readStudioStatus(dataDir);
     if ((fwd && nowMs() - fwd.atMs <= FORWARD_FRESH_MS) || hostState(dataDir, { pidAlive, startCheck }) !== 'none') return 'Ujwalam is already open.';
     const exe = root ? path.join(root, 'ujwalam-start.exe') : null;
     if (!exe || !existsSync(exe)) return 'Open Ujwalam from the Start menu.';
-    try { spawnImpl(exe, [], { cwd: root, detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { return 'Ujwalam could not be started; open it from the Start menu.'; }
+    try {
+      const ch = spawnImpl(exe, [], { cwd: root, detached: true, stdio: 'ignore', windowsHide: true });
+      // a start that fails later (the spawn's 'error') is logged; without a handler it would end the monitor
+      ch.once?.('error', (e) => log(`posting monitor: Ujwalam did not start (${String(e?.code ?? 'error').slice(0, 40)})`));
+      ch.unref();
+    } catch { return 'Ujwalam could not be started; open it from the Start menu.'; }
     return null;
   };
 }
@@ -296,7 +301,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (!isOn()) { log('posting monitor: "Keep posting when Ujwalam is closed" is off; not started'); say('exit turned-off'); return 0; }
   const { createPostChain } = await import('./auto-chain.mjs');
   const { passGuard } = await import('./posting-switch.mjs');
-  const studio = studioOpener({ root, dataDir });
+  const studio = studioOpener({ root, dataDir, log });
   let dash = null; let dashUp = false;
   if (!a.tray) log('posting monitor: no tray, so no process scan: posting holds (a stream may run elsewhere)');
   const monitor = createPostingMonitor({

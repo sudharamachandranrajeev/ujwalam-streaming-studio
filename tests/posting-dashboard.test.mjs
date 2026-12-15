@@ -48,6 +48,18 @@ function raw(port, { method = 'GET', url = '/', headers = {}, body } = {}) {
   });
 }
 
+/** Sends raw bytes and resolves with everything the server wrote back before closing. An error before any data rejects
+ *  with its code (a real failure); one after data (the server closing) ends the read. The socket closes in t.after. */
+function rawSocket(t, port, text) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => sock.write(text));
+    t.after(() => sock.destroy());
+    let b = '';
+    sock.on('data', (x) => { b += x; });
+    sock.on('close', () => resolve(b));
+    sock.on('error', (e) => { if (b === '') reject(new Error(`socket error before any answer: ${e?.code ?? e}`)); });
+  });
+}
 /** The posting monitor's owner record (monitor.json) as the monitor writes it: readDashboardLink trusts only its pid. */
 const own = (dataDir, pid = process.pid) => writeFileSync(path.join(dataDir, 'posting', OWNER_NAME), JSON.stringify({ pid, start: 1, token: 't', beatAt: NOW }));
 const pathOf = (u) => { const x = new URL(u); return x.pathname + x.search; };
@@ -139,7 +151,7 @@ describe('D540 M2 dashboard: who may open it', () => {
   test('the link code: valid until its own time + CODE_TTL_MS (a click spanning a refresh works), handed out only with 30 s left', async (t) => {
     const c = await boot(t);
     assert.ok(CODE_REFRESH_MS <= CODE_TTL_MS / 2);
-    assert.deepEqual(c.timers.ticks.map((x) => x.ms), [CODE_REFRESH_MS / 2], 'one refresh timer, at half the refresh time');
+    assert.deepEqual(c.timers.ticks.map((x) => x.ms), [CODE_REFRESH_MS / 4], 'one refresh timer, at a quarter of the refresh time');
     const tick = () => c.timers.ticks[0].fn();
     const a = c.link();
     c.clock.t = NOW + CODE_REFRESH_MS / 2; tick();
@@ -151,7 +163,7 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal((await c.get(pathOf(a.url), {})).status, 403, 'once');
     // the studio's reader: at least CODE_MIN_LIFE_MS left of the newest code
     c.clock.t = NOW + CODE_REFRESH_MS + CODE_TTL_MS - CODE_MIN_LIFE_MS + 1;
-    assert.equal(c.link(), null, 'less than 30 s left: not handed out');
+    assert.deepEqual(c.link(), { tooOld: true, port: c.port }, 'less than 30 s left: not handed out, said to be too old');
     c.clock.t = NOW + CODE_REFRESH_MS + CODE_TTL_MS + 1;
     assert.equal((await c.get(pathOf(b.url), {})).status, 403, 'past its own time + TTL: refused');
     tick();
@@ -185,11 +197,7 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal((await c.get('/api/state', { cookie })).status, 200);
     c.clock.t = NOW + SESSION_MS + 1;
     assert.equal((await c.get('/api/state', { cookie })).status, 401, 'the server ends the session too');
-    const big = await new Promise((resolve) => {
-      const sock = net.connect(c.port, '127.0.0.1', () => sock.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1:${c.port}\r\nCookie: ${'a'.repeat(9000)}\r\n\r\n`));
-      t.after(() => sock.destroy());
-      let b = ''; sock.on('data', (x) => { b += x; }); sock.on('close', () => resolve(b)); sock.on('error', () => resolve(b));
-    });
+    const big = await rawSocket(t, c.port, `GET / HTTP/1.1\r\nHost: 127.0.0.1:${c.port}\r\nCookie: ${'a'.repeat(9000)}\r\n\r\n`);
     assert.match(big, /^HTTP\/1\.1 431 /);
     assert.match(big, /too many cookies for 127\.0\.0\.1/);
   });
@@ -229,10 +237,12 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal(declared.status, 413); assert.equal(declared.headers.connection, 'close');
     // streamed: more than 4096 bytes without a length; the answer is awaited, then the request is dropped (a later
     // socket error from the closed connection is expected and ignored)
-    const streamed = await new Promise((resolve) => {
+    // an error before the answer fails the test with that error; one after it (the dropped connection) is ignored
+    const streamed = await new Promise((resolve, reject) => {
+      let settled = false;
       const req = http.request({ host: '127.0.0.1', port: c.port, method: 'POST', path: '/api/retry', headers: { host: `127.0.0.1:${c.port}`, 'x-ujwalam-token': c.d.token, 'content-type': 'application/json', 'x-ujwalam-dash': '1', 'transfer-encoding': 'chunked' } });
-      req.on('error', () => {});
-      req.once('response', (res) => { res.resume(); req.destroy(); resolve(res.statusCode); });
+      req.on('error', (e) => { if (!settled) { settled = true; reject(e); } });
+      req.once('response', (res) => { res.resume(); if (!settled) { settled = true; resolve(res.statusCode); } req.destroy(); });
       req.write(big);
     });
     assert.equal(streamed, 413);
@@ -247,11 +257,7 @@ describe('D540 M2 dashboard: who may open it', () => {
     assert.equal(s.maxConnections, MAX_CONNECTIONS); assert.equal(MAX_CONNECTIONS, 16);
     assert.equal(s.listenerCount('clientError'), 1);
     assert.equal(s.listenerCount('error'), 1, 'after listen: one logging error handler, not the start reject');
-    const bad = await new Promise((resolve) => {
-      const sock = net.connect(c.port, '127.0.0.1', () => sock.write('NOT HTTP\r\n\r\n'));
-      t.after(() => sock.destroy());
-      let b = ''; sock.on('data', (x) => { b += x; }); sock.on('close', () => resolve(b)); sock.on('error', () => resolve(b));
-    });
+    const bad = await rawSocket(t, c.port, 'NOT HTTP\r\n\r\n');
     assert.match(bad, /^HTTP\/1\.1 400/);
   });
 
@@ -523,6 +529,10 @@ describe('D540 M2 dashboard: the tray and the studio', () => {
       const ok = await get();
       assert.equal(ok.status, 200, ok.text);
       assert.equal(ok.json().url, `http://127.0.0.1:5123/open?c=${'b'.repeat(32)}`);
+      writeFileSync(path.join(dataDir, 'posting', DASH_NAME), JSON.stringify({ pid: process.pid, port: 5123, code: 'b'.repeat(32), codeAt: NOW - CODE_TTL_MS }));
+      const old = await get();
+      assert.equal(old.status, 409); assert.equal(old.json().error, 'dashboard-link-old');
+      assert.match(old.json().text, /Try again in a few seconds/);
       running = false;
       assert.equal((await get()).status, 409, 'the monitor is not running: no link');
     } finally { await srv.close(); }

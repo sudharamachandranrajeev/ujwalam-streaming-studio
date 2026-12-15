@@ -14,7 +14,7 @@
 // link request, and the studio hands out only a code with at least CODE_MIN_LIFE_MS left. /open?c=<code> starts a
 // browser session: a random session id (never the token) in the cookie ujw_dash_<port> (HttpOnly, SameSite=Strict,
 // Max-Age SESSION_MS, also the session's limit here; cookies ignore ports, so the name carries it, and /open expires
-// every other ujw_dash_* cookie the browser sent, so old ones do not pile up). A request whose headers are too big
+// every other ujw_dash_* cookie the browser sent, so old ones do not pile up; accepted: this also signs out a dashboard tab of another monitor start or port). A request whose headers are too big
 // (too many cookies) gets 431 with plain words. Every other request needs
 // the token (header x-ujwalam-token, tests and tools) or a live session id. A Host header other than 127.0.0.1:<port>
 // or localhost:<port> is refused (DNS rebinding); Sec-Fetch-Site, when sent, must be same-origin or none. No CORS
@@ -48,7 +48,7 @@ export const CODE_REFRESH_MS = CODE_TTL_MS / 2;
 export const CODE_MIN_LIFE_MS = 30 * 1000;
 /** A browser session (cookie Max-Age and the server's own limit). */
 export const SESSION_MS = 12 * 60 * 60 * 1000;
-const CODES_MAX = 4;
+const CODES_MAX = 8;
 export const SESSIONS_MAX = 8;
 export const MAX_CONNECTIONS = 16;
 export const MAX_HEADER_BYTES = 8192;
@@ -92,7 +92,8 @@ export function readDashboardLink(dataDir, { pidAlive = pidAliveOs, nowMs = Date
   // only the posting monitor's own file: its pid is the owner record's, alive, and its code is still valid
   let owner = null; try { owner = readOwner(dataDir)?.rec ?? null; } catch { owner = null; }
   if (!Number.isInteger(j.pid) || owner?.pid !== j.pid || !pidAlive(j.pid)) return null;
-  if (!Number.isFinite(j.codeAt) || CODE_TTL_MS - Math.abs(nowMs - j.codeAt) < CODE_MIN_LIFE_MS) return null;
+  // too old (or a clock moved): { tooOld: true }, no url; the monitor's timer writes a fresh code within seconds
+  if (!Number.isFinite(j.codeAt) || CODE_TTL_MS - Math.abs(nowMs - j.codeAt) < CODE_MIN_LIFE_MS) return { tooOld: true, port: j.port };
   return { url: `http://127.0.0.1:${j.port}/open?c=${j.code}`, port: j.port };
 }
 
@@ -439,8 +440,8 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
           server.on('error', (e) => log(`posting dashboard: server error (${String(e?.code ?? 'error').slice(0, 40)})`));
           port = server.address().port;
           rotate();
-          // ticks at half the refresh time, so no code is ever handed out with less than CODE_MIN_LIFE_MS left
-          refresh = timers.setInterval(() => { try { if (due()) rotate(); } catch { /* next time */ } }, CODE_REFRESH_MS / 2);
+          // ticks at a quarter of the refresh time, so no code is ever handed out with less than CODE_MIN_LIFE_MS left
+          refresh = timers.setInterval(() => { try { if (due()) rotate(); } catch { /* next time */ } }, CODE_REFRESH_MS / 4);
           log(`posting dashboard: listening on 127.0.0.1:${port}`);
           resolve({ port });
         });

@@ -2532,7 +2532,8 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       let running = false; try { running = (opts.monitorView ?? monitorView)(opts.dataDir, { nowMs: now() }).running === true; } catch { running = false; }
       const link = running ? readDashboardLink(opts.dataDir, { nowMs: now(), ...(opts.dashboardPidAlive ? { pidAlive: opts.dashboardPidAlive } : {}) }) : null;
-      return link ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
+      if (link?.tooOld) return json(res, 409, { error: 'dashboard-link-old', text: 'The dashboard link is being renewed. Try again in a few seconds.' });
+      return link?.url ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.

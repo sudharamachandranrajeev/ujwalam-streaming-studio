@@ -137,6 +137,18 @@ the banner lines up with the cards.
   paused, held, on), the header reads "Off: posting is off (Ujwalam Settings > Features)" and the Now card "Posting
   is off". Tested (`posting-dashboard` 26/26) and the screenshot retaken and checked.
 
+## Final review (same day)
+
+- The studio opener (`studioOpener`) logs a later spawn error instead of ending the monitor (test: fake child emits
+  `error`, the monitor goes on).
+- A link too old for the studio comes back as `{ tooOld: true }`; the studio says "The dashboard link is being
+  renewed. Try again in a few seconds." The refresh timer ticks every 15 s (a quarter of the refresh time). Up to 8
+  codes are kept.
+- `/open` signing out other dashboards' cookies is accepted and noted in the code.
+- Tests: the chunked body-cap test settles once (an error before the answer fails it); the raw-socket tests reject
+  on an error before any answer. `posting-dashboard` + `posting-monitor` via `tools/run-tests.mjs`: 95/95. Lint of
+  the changed files: 0 findings.
+
 ## Memory
 
 Method: as M1. Both runs used `node services/posting/<file> --data-dir <scratch> --no-tray` at BelowNormal priority,
