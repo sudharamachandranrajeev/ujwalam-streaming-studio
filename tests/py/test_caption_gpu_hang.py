@@ -8,6 +8,7 @@ after it had failed for clip L01, and the native call hung. Fakes only (no model
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -19,6 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
 
 import clip_captions as caps  # noqa: E402
+import clip_common  # noqa: E402
 import reel_captions as rcap  # noqa: E402
 
 GPU = {"whisper_model": "m/turbo", "device": "cuda", "compute_type": "int8_float16",
@@ -92,7 +94,6 @@ class HungChild(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="caphang-")
         self.wav = os.path.join(self.tmp, "reel.wav")
         write_wav(self.wav, 1.0)
-        self.pidfile = os.path.join(self.tmp, "pids.txt")
         self.starts = []  # the device of each child started, in order
 
     def tearDown(self):
@@ -100,67 +101,31 @@ class HungChild(unittest.TestCase):
         import shutil  # noqa: PLC0415
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # The hung child writes "<pid> <creation time>" and sleeps an hour: only the kill ends it within the test. D530: the
-    # creation time names the process, not just its pid. Under full CI load Windows reused a killed child's pid before
-    # the check (2026-12-09: "[11284] is not false"), and a check by pid alone then saw the new process as the child.
-    HANG = (
-        "import ctypes, os, sys, time\n"
-        "ct = 0\n"
-        "if os.name == 'nt':\n"
-        "    from ctypes import wintypes\n"
-        "    k = ctypes.WinDLL('kernel32')\n"
-        "    k.GetCurrentProcess.restype = wintypes.HANDLE\n"
-        "    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4\n"
-        "    ft = [wintypes.FILETIME() for _ in range(4)]\n"
-        "    if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(f) for f in ft]):\n"
-        "        ct = (ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime\n"
-        "with open(sys.argv[1], 'a', encoding='utf-8') as f:\n"
-        "    f.write(f'{os.getpid()} {ct}\\n')\n"
-        "time.sleep(3600)\n")
+    # The hung child sleeps an hour: only the kill ends it within the test.
+    HANG = "import time; time.sleep(3600)"
 
     def _hang_argv(self, req_path):
         with open(req_path, encoding="utf-8") as f:
             self.starts.append(json.load(f)["opts"]["device"])
-        return [sys.executable, "-I", "-c", self.HANG, self.pidfile]
-
-    @staticmethod
-    def _alive(pid, created):
-        """True while the process that wrote (pid, created) still runs. Its exit is the signal: WaitForSingleObject
-        returns when it ends (TerminateJobObject ends a job's members asynchronously). The 60 s bound only ends the wait
-        for a child that was not killed (it would sleep an hour). A pid now held by a process with another creation time
-        is a reused pid: the child is gone."""
-        if os.name == "nt":
-            import ctypes  # noqa: PLC0415
-            from ctypes import wintypes  # noqa: PLC0415
-            k = ctypes.WinDLL("kernel32")
-            k.OpenProcess.restype = wintypes.HANDLE
-            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
-            k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-            k.CloseHandle.argtypes = [wintypes.HANDLE]
-            h = k.OpenProcess(0x1000 | 0x00100000, False, pid)  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
-            if not h:
-                return False
-            try:
-                ft = [wintypes.FILETIME() for _ in range(4)]
-                if created and k.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]) \
-                        and ((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime) != created:
-                    return False
-                return k.WaitForSingleObject(h, 60000) == 0x102  # WAIT_TIMEOUT: still running
-            finally:
-                k.CloseHandle(h)
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
+        return [sys.executable, "-I", "-c", self.HANG]
 
     def test_a_hung_child_is_killed_and_the_job_goes_on(self):
         iso = {"setupSec": 1.5, "perAudioSec": 0.5}  # 1.5 + 0.5 x 1 s of audio = 2 s
         self.assertAlmostEqual(caps.child_limit(iso, self.wav), 2.0, places=2)
         buf = io.StringIO()
+        # D530 review 2026-12-15: every child is recorded where run_tool starts it (its Popen), not by a line the child
+        # writes itself, so a child that was killed before it wrote anything is still checked. The Popen keeps the
+        # process handle open, so Windows cannot give its pid to another process; wait() returns only once that very
+        # process has ended (the 60 s bound only ends the wait for a child that was not killed: it would sleep an hour).
+        started = []
+        real_popen = clip_common.subprocess.Popen
+
+        def record_popen(*a, **kw):
+            proc = real_popen(*a, **kw)
+            started.append(proc)
+            return proc
         with patch.object(caps, "_child_argv", self._hang_argv), patch("importlib.util.find_spec", return_value=True), \
-                redirect_stderr(buf):
+                patch.object(clip_common.subprocess, "Popen", record_popen), redirect_stderr(buf):
             segs, info = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L01: GPU, then CPU
             segs2, info2 = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L02: CPU only
         # Each child sleeps an hour: the reason (stopped after its 2 s limit) proves the limit ended it (D530: the reason,
@@ -168,13 +133,16 @@ class HungChild(unittest.TestCase):
         self.assertEqual((segs, info["status"]), ([], "unavailable"))
         self.assertIn("stopped after 2 s", info["reason"])
         self.assertEqual((segs2, info2["status"]), ([], "unavailable"))
-        with open(self.pidfile, encoding="utf-8") as f:
-            pids = [tuple(int(v) for v in x.split()) for x in f.read().splitlines() if x.strip()]
-        # Counted where each child starts, not by the pid lines: a child's start-up can outlast its 2 s limit under load
-        # and be killed before it writes its line (D530).
         self.assertEqual(self.starts, ["cuda", "cpu", "cpu"], "GPU once, CPU for L01 and L02; the GPU is not tried again")
-        self.assertLessEqual(len(pids), 3)
-        self.assertFalse([p for p in pids if self._alive(*p)], "every hung child was killed")
+        self.assertEqual([proc.args[-1] for proc in started], [self.HANG] * 3, "the three hung children, as started")
+        not_ended = []
+        for proc in started:
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                not_ended.append(proc.pid)
+                proc.kill()  # a failure leaves no hour-long child behind
+        self.assertEqual(not_ended, [], "every hung child was killed")
         log = buf.getvalue()
         self.assertIn("on the GPU failed (CaptionTimeout: speech to text did not finish in 2 s)", log)
         self.assertEqual(log.count("this clip has no captions, the job goes on"), 2)
