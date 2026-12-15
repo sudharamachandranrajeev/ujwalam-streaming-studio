@@ -15,7 +15,8 @@
 // Everything else it prints goes to stderr (the tray writes it to <data>\core\logs\posting-monitor-*.log).
 // Exit 0: a normal end (quit, another monitor owns posting, the setting is off, setup is busy): the tray ends too.
 // Any other exit is a crash: the tray starts it again (and with no monitor the studio posts, after the stale record).
-// M2 (the dashboard) adds its 127.0.0.1 server to this process; M1 has no network listener at all.
+// M2 (D540): the dashboard (dashboard.mjs) runs in this process on 127.0.0.1 with a token; the tray's "Open dashboard"
+// opens its one-time link in the default browser (the studio when the dashboard is not up).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
@@ -24,7 +25,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { liveBlock } from './auto-post.mjs';
 import { MONITOR_FLAG } from './monitor-autostart.mjs';
-import { BEAT_MS, FORWARD_FRESH_MS, MY_START, OTHER_HOST, STALE_MS, beatOwner, claimOwner, defaultStartCheck, doneAfterRun, hostState, listAfterRuns, liveView, parseHostsLine, pidAliveOs, readPause, readStudioStatus, releaseOwner, setPause, takeQuit } from './monitor-owner.mjs';
+import { BEAT_MS, FORWARD_FRESH_MS, MY_START, OTHER_HOST, STALE_MS, UNREADABLE, beatOwner, claimOwner, defaultStartCheck, doneAfterRun, hostState, listAfterRuns, liveView, parseHostsLine, pidAliveOs, readPause, readStudioStatus, releaseOwner, setPause, takeQuit } from './monitor-owner.mjs';
 
 export { MONITOR_FLAG };
 /** How often the monitor ticks the chain (the chain itself throttles its passes to TICK_EVERY_MS, 30 s). */
@@ -51,7 +52,7 @@ const NOT_A_PASS = new Set(['throttled', 'busy']);
  */
 export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mono = () => performance.now(), timers = globalThis, log = () => {}, tray = () => {}, isOn = () => true,
   openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, isCheckout }) {
-  let chain = null; let timer = null; let paused = false; let startedAt = null; let stopped = false; let shown = '';
+  let chain = null; let timer = null; let paused = false; let startedAt = null; let stopped = false; let shown = ''; let tip = '';
   let beatMono = -Infinity; let beatWall = -Infinity; // the last good heartbeat
   let scan = null; let scanSaid = ''; // the tray's latest process scan: { at (mono), wall (ms), list | null }; its last log line
   let refusedSince = null; let refusedSaid = false;
@@ -60,7 +61,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
   const pending = new Set(); // the chain's passes in progress (a stop waits for them)
   let endWith; const done = new Promise((r) => { endWith = r; });
 
-  const show = (text) => { const line = `state paused=${paused ? 1 : 0} ${text}`; if (line !== shown) { shown = line; tray(line); } };
+  const show = (text) => { tip = text; const line = `state paused=${paused ? 1 : 0} ${text}`; if (line !== shown) { shown = line; tray(line); } };
   const tipFor = async (status) => {
     if (paused) return 'Ujwalam posting: paused';
     if (status === OTHER_HOST) return 'Ujwalam posting: waiting, another Ujwalam is open';
@@ -132,6 +133,12 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
     return isOn() ? null : 'turned-off';
   }
 
+  /** The outputs status the chain gets: this data folder's studio and host, and the tray's process scan while fresh. */
+  function currentStatus(t, m) {
+    const fresh = scan && m - scan.at <= HOSTS_FRESH_MS && Number.isFinite(scan.wall) && Math.abs(t - scan.wall) <= HOSTS_FRESH_MS;
+    return liveView(dataDir, { nowMs: t, pidAlive, hosts: fresh ? scan.list : null, hostsAtMs: fresh ? scan.wall : null, ...(isCheckout ? { isCheckout } : {}) });
+  }
+
   async function tick() {
     if (stopped || ticking) return;
     ticking = true;
@@ -142,8 +149,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
       const why = heartbeat(t, m);
       if (why) return void stop(why);
       applyPause(readPause(dataDir).paused);
-      const fresh = scan && m - scan.at <= HOSTS_FRESH_MS && Number.isFinite(scan.wall) && Math.abs(t - scan.wall) <= HOSTS_FRESH_MS;
-      const status = liveView(dataDir, { nowMs: t, pidAlive, hosts: fresh ? scan.list : null, hostsAtMs: fresh ? scan.wall : null, ...(isCheckout ? { isCheckout } : {}) });
+      const status = currentStatus(t, m);
       show(await tipFor(status));
       if (paused || stopped) return;
       chain ??= makeChain();
@@ -196,6 +202,10 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
     },
     stop,
     state: () => ({ paused, stopped, chain: chain !== null, startedAt, refused: refusedSaid, passes: pending.size }),
+    /** D540 M2 dashboard: the Now view (the tooltip text, pause, passes in progress) and the live check of its buttons
+     *  (the same status the chain gets now; stopped: unreadable, so a write is refused). */
+    view: () => ({ paused, tip, passes: pending.size, stopped }),
+    liveStatus: () => (stopped ? UNREADABLE : currentStatus(nowMs(), mono())),
   };
 }
 
@@ -213,7 +223,7 @@ export function pruneMonitorLogs(dir, keep = LOG_KEEP) {
   return old;
 }
 
-/** "Open dashboard" in M1: starts the studio (the install root's ujwalam-start.exe), unless it is already open. */
+/** "Open dashboard" when the dashboard is not up (M1 behaviour): starts the studio (the install root's ujwalam-start.exe), unless it is already open. */
 export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spawn, pidAlive = pidAliveOs, startCheck = defaultStartCheck() }) {
   return () => {
     const fwd = readStudioStatus(dataDir);
@@ -223,6 +233,12 @@ export function studioOpener({ root, dataDir, nowMs = Date.now, spawnImpl = spaw
     try { spawnImpl(exe, [], { cwd: root, detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { return 'Ujwalam could not be started; open it from the Start menu.'; }
     return null;
   };
+}
+
+/** "Open dashboard": the dashboard's one-time link in the default browser (no console window). -> true when started. */
+export function openInBrowser(url, { spawnImpl = spawn } = {}) {
+  if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/open\?c=[a-f0-9]{32,64}$/.test(url)) return false;
+  try { spawnImpl('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
 }
 
 function argsOf(argv) {
@@ -264,14 +280,26 @@ export async function main(argv = process.argv.slice(2)) {
   if (!isOn()) { log('posting monitor: "Keep posting when Ujwalam is closed" is off; not started'); say('exit turned-off'); return 0; }
   const { createPostChain } = await import('./auto-chain.mjs');
   const { passGuard } = await import('./posting-switch.mjs');
+  const studio = studioOpener({ root, dataDir });
+  const opener = { dashboard: () => false };
   if (!a.tray) log('posting monitor: no tray, so no process scan: posting holds (a stream may run elsewhere)');
   const monitor = createPostingMonitor({
     dataDir, log, isOn, tray: say,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
-    openStudio: studioOpener({ root, dataDir }),
+    openStudio: () => (opener.dashboard() ? null : studio()),
   });
   const r = monitor.start();
   if (!r.started) { say(`exit ${r.reason}`); return 0; }
+  // D540 M2: the dashboard in this same process (127.0.0.1, a token per start). It ends with the monitor.
+  const { createDashboard } = await import('./dashboard.mjs');
+  const { createRulesSource } = await import('./auto-post.mjs');
+  const rulesSrc = createRulesSource({ dataDir });
+  const dash = createDashboard({ dataDir, log, view: monitor.view, liveStatus: monitor.liveStatus, flagOn: (n) => { try { return flags.isOn(n); } catch { return false; } },
+    rules: () => { try { return rulesSrc.get(); } catch { return null; } } });
+  let dashUp = false;
+  try { await dash.start(); dashUp = true; } catch (e) { log(`posting monitor: the dashboard did not start (${String(e?.code ?? 'error')}); Open dashboard opens Ujwalam`); }
+  opener.dashboard = () => (dashUp ? openInBrowser(dash.link()) : false);
+  void monitor.done.then(() => dash.stop());
   if (a.tray) {
     const rl = createInterface({ input: process.stdin });
     rl.on('line', (l) => { monitor.control(String(l).trim()); });

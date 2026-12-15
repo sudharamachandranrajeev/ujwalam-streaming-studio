@@ -36,6 +36,8 @@ import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } fro
 import { createYoutubeAuth } from '../posting/oauth.mjs';
 import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
 import { postingStatus } from '../posting/posting-status.mjs';
+import { readDashboardLink } from '../posting/dashboard.mjs';
+import { monitorView } from '../posting/monitor-owner.mjs';
 import { MONITOR_FLAG, keepPostingClient, keepPostingWhy } from '../posting/monitor-autostart.mjs';
 import { IG_FLAG } from '../posting/instagram.mjs';
 import { MAIN as MAIN_CHANNEL } from '../posting/accounts.mjs';
@@ -2523,6 +2525,14 @@ export function createStudioServer(opts) {
           monitorOn: !flags || flags.isOn(MONITOR_FLAG), ...(opts.monitorView ? { monitorView: opts.monitorView } : {}) });
         return json(res, 200, { ...s, autoPostOn: !!flags && flags.isOn(AUTO_FLAG) });
       } catch { return json(res, 500, { error: 'status-unavailable' }); }
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/dashboard-link') {
+      // D540 M2 "Open dashboard": the posting monitor's one-time dashboard link (its file in the data folder), only while
+      // the monitor runs. The link is handed to the page and never logged. Files only.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let running = false; try { running = (opts.monitorView ?? monitorView)(opts.dataDir, { nowMs: now() }).running === true; } catch { running = false; }
+      const link = running ? readDashboardLink(opts.dataDir, opts.dashboardPidAlive ? { pidAlive: opts.dashboardPidAlive } : {}) : null;
+      return link ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.

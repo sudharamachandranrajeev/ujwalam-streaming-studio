@@ -679,6 +679,19 @@ Column {
         });
         return true;
     }
+    // D540 M2 "Open dashboard": asks the UI server for the monitor's one-time link and opens it (never shown or logged).
+    function openDashboard() {
+        if (act("dash").busy) return false;
+        const g = gen;
+        setAct("dash", true, "Opening the posting dashboard...", false);
+        Api.get("ui/api/posts/dashboard-link", (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok || !b || typeof b.url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+\/open\?c=[a-f0-9]+$/.test(b.url)) { pstFail("dash", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
+            if (!studioHidden) Qt.openUrlExternally(b.url); // tests (hidden mode): the link is checked, never opened
+            setAct("dash", false, "Opened in your browser.", false);
+        });
+        return true;
+    }
     // "Retry failed": every failed upload and Reel that can work again goes back in its queue; pacing still applies.
     function retryFailed() {
         if (act("retry").busy) return false;
@@ -721,6 +734,7 @@ Column {
         if (k === "schedule") return scheduleNow();
         if (k === "retry") return retryFailed();
         if (k === "read") return checkChannel();
+        if (k === "dash") return openDashboard();
         if (k === "source") return saveSource();
         return false;
     }
@@ -869,6 +883,16 @@ Column {
         Quiet { objectName: "pstClosed"; text: ap.pst ? ap.pst.closedText : "" }
         // D540 M1: the posting monitor (posts while the studio is closed) and its own toggle; kept in place when empty
         StatusLine { objectName: "pstMonitor"; text: ap.pst && ap.pst.monitorText ? ap.pst.monitorText : ""; bad: !!ap.pst && !!ap.pst.monitor && ap.pst.monitor.paused === true }
+        // D540 M2: the monitor's local dashboard (Now, Queue, Posted, Errors) in the browser, through its one-time link
+        ActionRow {
+            name: "pstDashboard"
+            st: ap.act("dash")
+            label: "Open dashboard"
+            busyLabel: "Opening..."
+            tip: "Opens the posting dashboard in your browser: what the posting monitor is doing, what is left per platform, recent posts and errors with Retry and Clear. Only this PC can open it."
+            onRun: ap.openDashboard()
+            onAgain: ap.retryAct("dash")
+        }
         FeatureSwitch {
             box: ap.box; fid: "posting-monitor"
             text: "Keep posting when Ujwalam is closed"

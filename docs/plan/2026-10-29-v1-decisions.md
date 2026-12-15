@@ -6077,7 +6077,7 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     not used. Without help the pair is about 87 MB, so the tray hands idle pages back to Windows 60 s after the start
     and every 10 minutes after (`SetProcessWorkingSetSize -1, -1`): measured 41-49 MB for both over 10 minutes in the
     installed layout (about 72 MB in the first minute), private bytes about 33 MB.
-  - **M2 later:** the dashboard adds its 127.0.0.1 server (with a token) to the same process. M1 opens no network
+  - **M2 (built, see "M2 posting dashboard" below):** the dashboard adds its 127.0.0.1 server (with a token) to the same process. M1 opens no network
     listener.
   - **Review fixes (fresh reviewer, 2026-12-15, "fix first", 12 items):**
     1. Every host status reaches the studio's chain in both modes (`chain.observe`); when the monitor takes over, a
@@ -6216,3 +6216,22 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     outlives the tree kill of that server, while the server's other child ends; a second start waits for the first
     tray and takes over),
     `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.
+- **M2 posting dashboard (approved D540 plan, 2026-12-15):**
+  - **What:** a small local web page served by the posting monitor's own process (`services/posting/dashboard.mjs`,
+    pages in `services/posting/dashboard/`; no new process). Views: Now (on, waiting and why, or paused; the next
+    post per platform; an upload's percent and time left), Queue (what is left per platform and when), Posted (the
+    newest 50, YouTube with a watch link) and Errors (the reason in plain words, Retry and Clear per row). "Schedule
+    now" (its 5-minute cooldown) and "Retry failed" at the top. Plain scripts, safe DOM, no CDN, the studio's theme
+    colours. The page refreshes at most every 5 s and not while its tab is hidden.
+  - **Security:** 127.0.0.1 on a random free port; a random token per monitor start, never written or logged. The
+    one-time link `/open?c=<code>` (code in `posting/dashboard.json` with the port; replaced after each use) sets an
+    HttpOnly SameSite=Strict cookie. Every request needs the token or that cookie; another Host gets 421 (DNS
+    rebinding); no CORS; a POST needs `x-ujwalam-dash: 1`, JSON and its own Origin. Strict CSP.
+  - **Writes:** only on a click (D332). All are refused with posting off. Schedule now, Retry failed and Retry are
+    refused while a stream is live or the state is unreadable (the monitor's own live view). Clear takes a failed
+    post out of its queue and is not live-gated, as the studio's Remove.
+  - **Open dashboard:** the tray's menu item opens the one-time link in the default browser (the studio when the
+    dashboard is not up). Settings > Posting & growth has an "Open dashboard" row; the UI server hands it the link
+    (`GET ui/api/posts/dashboard-link`) only while the monitor runs.
+  - **Evidence:** `tests/posting-dashboard.test.mjs`; memory and UNVERIFIED items (no screenshots: no headless
+    browser in the repo) in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.
