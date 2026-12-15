@@ -8,7 +8,7 @@
 // server and the fake host, temp data dir, no network. Skipped when the shell is not built.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -24,6 +24,7 @@ import { userScheduleFile } from '../services/posting/schedule.mjs';
 import { prefsFile } from '../services/posting/post-prefs.mjs';
 import { EXE, qtDir } from '../app/studio/tools/build.mjs';
 import { DB_NAME as ANALYTICS_DB, openAnalyticsDb } from '../services/posting/analytics-collector.mjs';
+import { ANALYTICS_SCOPE, READONLY_SCOPE, SCOPE } from '../services/posting/oauth.mjs';
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
 const PACKAGED = process.env.UJWALAM_STUDIO_TEST_EXE ? path.resolve(process.env.UJWALAM_STUDIO_TEST_EXE) : null;
@@ -50,7 +51,7 @@ function runShell(env) {
 describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagIds = ['posting', 'auto-post', 'post-schedule'], seed = null } = {}) {
+  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagIds = ['posting', 'auto-post', 'post-schedule'], seed = null, server = {} } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qmlap-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
     for (const id of flagIds) flags.set(id, true);
@@ -66,7 +67,7 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     const key = 't'.repeat(40);
     const youtube = { auth: { status: async () => ({ signedIn: false, hasClient: false }) }, fetchImpl: async () => { throw new Error('no network in tests'); }, outputsStatus: async () => ({ sinks: [] }) };
     const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: key, dataDir, flags, bots: createFakeBots(), projectSync: createProjectSync({ file }),
-      limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), now: () => NOW, youtube });
+      limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), now: () => NOW, youtube, ...server });
     const { port } = await srv.listen();
     try {
       const r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: String(ms),
@@ -266,6 +267,27 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     assert.ok(node(r.p, 'pstReconnect')?.visible, 'the Connect again button');
     assert.equal(node(r.p, 'pstReconnect').text, 'Connect again');
     assert.match(node(r.p, 'pstAnalyticsYt')?.text ?? '', /does not allow reading statistics/);
+  });
+
+  test('D540 M3: Connect again: the page asks again until the sign-in has ended; done hides the warning (fakes, no browser, no network)', async () => {
+    const MAIN = 'UCplaceholderMain00000001';
+    const saved = { sets: 0, set: async () => { saved.sets += 1; } };
+    const makeAuth = (mem) => ({ signIn: async () => { await mem.set('new-refresh-placeholder'); },
+      grantedScopes: async () => [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], accessToken: async () => 'tok-placeholder' });
+    const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ items: [{ id: MAIN }] }) });
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-reconnect', ...WAIT, ...WAIT, ...WAIT, ...WAIT, ...WAIT, ...WAIT], ms: 14000,
+      server: { analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: { grantedScopes: async () => [SCOPE] } } },
+      seed: (d) => {
+        mkdirSync(path.join(d, 'posting'), { recursive: true });
+        writeFileSync(path.join(d, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: MAIN }] }));
+        const db = openAnalyticsDb(path.join(d, 'posting', ANALYTICS_DB));
+        db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing', lastTryAt: new Date(NOW - 3600e3).toISOString() });
+        db.close();
+      } });
+    assert.equal(saved.sets, 1, 'the same channel: saved');
+    const st = settled(r.ap.status, 'reconnect');
+    assert.match(st.msg, /^Connected again\./); assert.equal(st.failed, false);
+    assert.ok(!node(r.p, 'pstAnalyticsYt')?.visible, 'the warning is gone once Connect again finished after the last read');
   });
 
   test('D540: Schedule now asks the chain for a filling pass (one click); Retry failed with nothing failed says so', async () => {

@@ -48,7 +48,10 @@ Column {
     // scheduling when Ujwalam did not. Every line keeps its place (no layout jumps); a failure shows its reason and Retry.
     property var pst: null                // ui/api/posts/posting-status
     property var anl: null                // D540 M3 ui/api/posts/analytics (the posting monitor's analytics status)
-    readonly property bool ytReconnect: !!anl && (anl.platforms || []).some(p => p.platform === "youtube" && p.state === "needs-reconnect")
+    // hidden once a Connect again finished after the last YouTube read (the monitor reads again within minutes)
+    readonly property bool ytReconnect: !!anl && (anl.platforms || []).some(p => p.platform === "youtube" && p.state === "needs-reconnect"
+        && !(anl.reconnect && anl.reconnect.doneAt && (!p.lastTryAt || Date.parse(anl.reconnect.doneAt) > Date.parse(p.lastTryAt))))
+    property bool reconnectWait: false     // Google is open in the browser: the analytics status is polled until it ends
     property string pstInfo: "Loading..."
     property var pstAct: ({})             // per button ("schedule" | "retry" | "read" | "source"): { busy, msg, failed }
     property string pstLast: ""           // the button clicked last (the probe's msg)
@@ -651,11 +654,19 @@ Column {
             pst = b;
             pstInfo = b.autoPostOn === false ? "Auto post is off (Settings > Features), so nothing is scheduled by itself." : "";
         });
+        loadAnl();
+    }
+    function loadAnl() {
+        const g = gen;
         Api.get("ui/api/posts/analytics", (ok, b) => {
             if (g !== gen || !ok || !b) return;
             anl = b;
-            // D540 M3: the Connect again result (a different channel is refused in plain words)
-            if (b.reconnect && b.reconnect.text && !act("reconnect").busy) setAct("reconnect", false, b.reconnect.text, !!b.reconnect.error);
+            const r = b.reconnect || {};
+            if (r.running) return; // still signing in: the Timer below asks again
+            const waited = reconnectWait;
+            reconnectWait = false;
+            // D540 M3: the Connect again result in plain words (done, a different channel, permissions not given)
+            if (r.text && (waited || !act("reconnect").busy)) setAct("reconnect", false, r.text, !!r.error);
         });
     }
     function pstWhy(b, err) {
@@ -709,6 +720,7 @@ Column {
             if (g !== gen) return;
             if (!ok) { pstFail("reconnect", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
             setAct("reconnect", false, b && b.text ? b.text : "Google opened in your browser.", false);
+            reconnectWait = true;
         });
         return true;
     }
@@ -775,6 +787,7 @@ Column {
         return true;
     }
     Timer { interval: 5000; repeat: true; running: ap.pstWatch > 0 && ap.visible; onTriggered: { ap.pstWatch--; ap.loadStatus() } }
+    Timer { interval: 2000; repeat: true; running: ap.reconnectWait && ap.visible; onTriggered: ap.loadAnl() }
     Timer { interval: 60000; repeat: true; running: ap.active && ap.started && ap.visible && ap.pstWatch === 0; onTriggered: ap.loadStatus() }
 
     component Words: Text {
@@ -1828,6 +1841,7 @@ Column {
         // D540: ap-status-refresh | ap-schedule-now | ap-retry-failed | ap-check-channel | ap-status-retry | ap-ytsource:<instagram-winners|clips> | ap-winners:<n> | ap-ytsource-save
         if (a === "ap-status-refresh") { loadStatus(); return true }
         if (a === "ap-schedule-now") return scheduleNow();
+        if (a === "ap-reconnect") return reconnectYoutube();
         if (a === "ap-retry-failed") return retryFailed();
         if (a === "ap-check-channel") return checkChannel();
         if (a === "ap-status-retry") return retryAct(pstLast); // the Retry beside the result of the button clicked last

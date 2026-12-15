@@ -19,7 +19,7 @@
 // services/analytics/index.mjs postedVideos, youtube-control channelStats; Instagram readReelInsights/postedReels;
 // follower counts services/event-core/counters-direct.mjs (Twitch, Instagram, Facebook; D508); Kick from the Streamer.bot
 // global named in data/counters.json (D508: Kick has no follower endpoint). TikTok: not set up.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { liveBlock } from './auto-post.mjs';
@@ -36,6 +36,9 @@ export const YT_UNITS_CAP = 60;
 /** At most this many posts are read per platform and run (the newest). */
 export const POSTS_MAX = 100;
 const STATES = new Set(['ok', 'needs-reconnect', 'not-connected', 'not-set-up', 'error', 'held', 'waiting']);
+// YT_UNITS_CAP is not added to quota-budget's uploadsFit: at most 60 read units a day (about 4 a run) sit well inside the
+// budget's read reserve (readReserveUnits), and each one is reserved through the same meter, so an upload is never
+// admitted against units these reads used.
 const QUIET = new Set(['needs-reconnect', 'not-connected', 'not-set-up']);
 
 export const STATE_TEXT = Object.freeze({
@@ -50,6 +53,8 @@ export const STATE_TEXT = Object.freeze({
 const REASON_TEXT = Object.freeze({
   'quota-cap': 'the daily YouTube read limit for statistics is used up; it reads again tomorrow',
   'quota-busy': 'the YouTube quota counter is busy',
+  'quota-exceeded': "YouTube's daily quota is used up; it reads again later",
+  'quota-blocked': 'the shared YouTube budget did not allow another read today',
   'rate-limited': 'the platform asked to slow down',
   'network-error': 'the platform could not be reached',
   'request-timeout': 'the platform did not answer in time',
@@ -70,19 +75,23 @@ export function openAnalyticsDb(file) {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec(`CREATE TABLE IF NOT EXISTS daily (date TEXT NOT NULL, platform TEXT NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL,
     source TEXT NOT NULL, fetched_at TEXT NOT NULL, PRIMARY KEY (date, platform, metric))`);
+  // the status view asks for each (platform, metric)'s newest date
+  db.exec('CREATE INDEX IF NOT EXISTS daily_latest ON daily (platform, metric, date)');
   db.exec(`CREATE TABLE IF NOT EXISTS post_stats (platform TEXT NOT NULL, media_id TEXT NOT NULL, date TEXT NOT NULL, post_id TEXT,
     views REAL, likes REAL, comments REAL, shares REAL, watch_minutes REAL, fetched_at TEXT NOT NULL, PRIMARY KEY (platform, media_id, date))`);
   db.exec(`CREATE TABLE IF NOT EXISTS state (platform TEXT PRIMARY KEY, state TEXT NOT NULL, reason TEXT, last_try_at TEXT,
-    last_ok_at TEXT, next_at TEXT, fails INTEGER NOT NULL DEFAULT 0)`);
+    last_ok_at TEXT, next_at TEXT, fails INTEGER NOT NULL DEFAULT 0, posts INTEGER NOT NULL DEFAULT 0)`);
+  // a file made by the first M3 commit has no posts column yet
+  if (!db.prepare('PRAGMA table_info(state)').all().some((c) => c.name === 'posts')) db.exec('ALTER TABLE state ADD COLUMN posts INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS yt_units (day TEXT PRIMARY KEY, units INTEGER NOT NULL)');
   const putDaily = db.prepare(`INSERT INTO daily (date, platform, metric, value, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(date, platform, metric) DO UPDATE SET value = excluded.value, source = excluded.source, fetched_at = excluded.fetched_at`);
   const putPost = db.prepare(`INSERT INTO post_stats (platform, media_id, date, post_id, views, likes, comments, shares, watch_minutes, fetched_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(platform, media_id, date) DO UPDATE SET post_id = excluded.post_id, views = excluded.views,
     likes = excluded.likes, comments = excluded.comments, shares = excluded.shares, watch_minutes = excluded.watch_minutes, fetched_at = excluded.fetched_at`);
-  const putState = db.prepare(`INSERT INTO state (platform, state, reason, last_try_at, last_ok_at, next_at, fails) VALUES (?, ?, ?, ?, ?, ?, ?)
+  const putState = db.prepare(`INSERT INTO state (platform, state, reason, last_try_at, last_ok_at, next_at, fails, posts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(platform) DO UPDATE SET state = excluded.state, reason = excluded.reason, last_try_at = excluded.last_try_at,
-    last_ok_at = excluded.last_ok_at, next_at = excluded.next_at, fails = excluded.fails`);
+    last_ok_at = excluded.last_ok_at, next_at = excluded.next_at, fails = excluded.fails, posts = excluded.posts`);
   return {
     db,
     /** One fetch's results in one transaction. */
@@ -96,7 +105,7 @@ export function openAnalyticsDb(file) {
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
-    setState: (platform, s) => putState.run(platform, s.state, s.reason ?? null, s.lastTryAt ?? null, s.lastOkAt ?? null, s.nextAt ?? null, s.fails ?? 0),
+    setState: (platform, s) => putState.run(platform, s.state, s.reason ?? null, s.lastTryAt ?? null, s.lastOkAt ?? null, s.nextAt ?? null, s.fails ?? 0, s.posts ?? 0),
     getState: (platform) => db.prepare('SELECT * FROM state WHERE platform = ?').get(platform) ?? null,
     units: (day) => db.prepare('SELECT units FROM yt_units WHERE day = ?').get(day)?.units ?? 0,
     addUnit: (day) => db.prepare('INSERT INTO yt_units (day, units) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET units = units + 1').run(day),
@@ -104,14 +113,13 @@ export function openAnalyticsDb(file) {
   };
 }
 
-/** The status view (dashboard and studio): per platform its state, reason, times and latest totals. db: a DatabaseSync
- *  (read only is enough). Pure read. */
+/** The status view (dashboard and studio): per platform its state, reason, times, latest totals and the posts its last
+ *  read tracked. db: a DatabaseSync (read only is enough). Pure read. */
 export function analyticsView(db) {
   const states = new Map(db.prepare('SELECT * FROM state').all().map((r) => [r.platform, r]));
-  const rows = db.prepare(`SELECT d.platform, d.metric, d.value, d.date, d.fetched_at FROM daily d
+  const rows = db.prepare(`SELECT d.platform, d.metric, d.value FROM daily d
     JOIN (SELECT platform, metric, MAX(date) AS date FROM daily GROUP BY platform, metric) m
     ON d.platform = m.platform AND d.metric = m.metric AND d.date = m.date`).all();
-  const posts = new Map(db.prepare('SELECT platform, COUNT(DISTINCT media_id) AS n FROM post_stats GROUP BY platform').all().map((r) => [r.platform, r.n]));
   return {
     platforms: PLATFORMS.map((p) => {
       const s = states.get(p);
@@ -120,7 +128,7 @@ export function analyticsView(db) {
       for (const r of rows) if (r.platform === p) totals[r.metric] = r.value;
       const why = state === 'error' && s?.reason ? ` (${reasonText(s.reason)})` : '';
       return { platform: p, state, reason: s?.reason ?? null, stateText: STATE_TEXT[state] + why, lastTryAt: s?.last_try_at ?? null,
-        lastFetchedAt: s?.last_ok_at ?? null, nextAt: s?.next_at ?? null, totals, postsTracked: posts.get(p) ?? 0 };
+        lastFetchedAt: s?.last_ok_at ?? null, nextAt: s?.next_at ?? null, totals, postsTracked: s?.posts ?? 0 };
     }),
   };
 }
@@ -132,10 +140,18 @@ export function readAnalyticsView(dataDir) {
   try { return analyticsView(db); } catch { return null; } finally { db.close(); }
 }
 
+/** The studio's "Connect again" succeeded: the monitor reads the platforms waiting for a reconnect at its next check
+ *  instead of after 6 h. A request file (the monitor removes it once taken). */
+export const RECHECK_NAME = 'analytics-recheck.json';
+export function requestRecheck(dataDir, platform, nowMs = Date.now()) {
+  writeFileSync(path.join(dataDir, 'posting', RECHECK_NAME), JSON.stringify({ platform, at: new Date(nowMs).toISOString() }));
+}
+
 /**
- * The collector. fetchers: { platform: async ({ nowMs, ytRequest }) -> { totals, posts, source } } (throw CollectError
- * with a state for needs-reconnect / not-connected). ytRequest() must be called before every YouTube request (counts
- * it; throws quota-cap at YT_UNITS_CAP). liveStatus: the monitor's (held while live or unreadable).
+ * The collector. fetchers: { platform: async ({ nowMs, yt, stillClear }) -> { totals, posts, source } } (throw
+ * CollectError with a state for needs-reconnect / not-connected / held). yt: { check(), count() }: check() before a
+ * YouTube Data API request (throws quota-cap at YT_UNITS_CAP), count() once the shared budget let it go. stillClear():
+ * false once a stream is live or its state cannot be read (a fetcher asks between requests). liveStatus: the monitor's.
  * -> { start(), stop(), runDue(), view() }
  */
 export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs = Date.now, timers = globalThis, log = () => {},
@@ -143,55 +159,80 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
   const store = given ?? openAnalyticsDb(path.join(dataDir, 'posting', DB_NAME));
   let first = null; let timer = null; let running = null; let stopped = false; let startedAt = null;
   const iso = (t) => new Date(t).toISOString();
-  if (!store.getState('tiktok')) store.setState('tiktok', { state: 'not-set-up' });
+  const errName = (e) => String(e?.code ?? e?.name ?? 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  try { if (!store.getState('tiktok')) store.setState('tiktok', { state: 'not-set-up' }); } catch (e) { log(`analytics: state not saved (${errName(e)})`); }
 
-  const ytRequest = () => {
-    const day = pacificDay(nowMs());
-    if (store.units(day) >= ytCap) throw new CollectError('quota-cap');
-    store.addUnit(day);
+  const yt = {
+    check: () => { if (store.units(pacificDay(nowMs())) >= ytCap) throw new CollectError('quota-cap'); },
+    count: () => store.addUnit(pacificDay(nowMs())),
+  };
+  const stillClear = async () => !(await liveBlock(liveStatus));
+  const holdState = (p, why) => {
+    const s = store.getState(p);
+    // waiting for a reconnect or a connection stays as it is: a stream changes nothing there
+    if (s?.state === 'held' || QUIET.has(s?.state)) return;
+    store.setState(p, { state: 'held', reason: why, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: null, fails: s?.fails ?? 0, posts: s?.posts ?? 0 });
   };
 
   async function fetchOne(platform) {
     const t = nowMs(); const prev = store.getState(platform);
     const fails = prev?.fails ?? 0;
     try {
-      const r = await fetchers[platform]({ nowMs: t, ytRequest });
+      const r = await fetchers[platform]({ nowMs: t, yt, stillClear });
       const at = nowMs();
-      store.save({ platform, date: utcDate(at), at: iso(at), source: r?.source ?? 'api', totals: r?.totals ?? {}, posts: Array.isArray(r?.posts) ? r.posts : [] });
-      store.setState(platform, { state: 'ok', lastTryAt: iso(t), lastOkAt: iso(at), nextAt: iso(at + everyMs), fails: 0 });
+      const posts = Array.isArray(r?.posts) ? r.posts : [];
+      store.save({ platform, date: utcDate(at), at: iso(at), source: r?.source ?? 'api', totals: r?.totals ?? {}, posts });
+      store.setState(platform, { state: 'ok', lastTryAt: iso(t), lastOkAt: iso(at), nextAt: iso(at + everyMs), fails: 0, posts: posts.length });
       log(`analytics: ${platform} read`);
     } catch (e) {
       const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'error';
       const state = e instanceof CollectError && STATES.has(e.state) ? e.state : 'error';
+      if (state === 'held') { holdState(platform, code); log(`analytics: ${platform} held (a stream started)`); return; }
       const wait = QUIET.has(state) ? everyMs : Math.min(everyMs, backoffMs * 2 ** fails);
-      store.setState(platform, { state, reason: code, lastTryAt: iso(t), lastOkAt: prev?.last_ok_at ?? null, nextAt: iso(t + wait), fails: QUIET.has(state) ? 0 : fails + 1 });
+      store.setState(platform, { state, reason: code, lastTryAt: iso(t), lastOkAt: prev?.last_ok_at ?? null, nextAt: iso(t + wait), fails: QUIET.has(state) ? 0 : fails + 1, posts: prev?.posts ?? 0 });
       log(`analytics: ${platform} not read (${code})`);
     }
   }
 
-  /** Reads every platform that is due, one at a time. -> 'held' | 'ran' | 'busy' | 'stopped'. */
+  /** The studio asked for an early read after "Connect again": the platforms waiting for a reconnect are due now. */
+  function takeRecheck() {
+    const f = path.join(dataDir, 'posting', RECHECK_NAME);
+    if (!existsSync(f)) return;
+    try { rmSync(f, { force: true }); } catch { return; }
+    for (const p of PLATFORMS) {
+      const s = store.getState(p);
+      if (s?.state === 'needs-reconnect') store.setState(p, { state: s.state, reason: s.reason, lastTryAt: s.last_try_at, lastOkAt: s.last_ok_at, nextAt: null, fails: 0, posts: s.posts ?? 0 });
+    }
+    log('analytics: reading again after Connect again');
+  }
+
+  /** Reads every platform that is due, one at a time; the stream is checked again before each. Never throws:
+   *  -> 'held' | 'ran' | 'busy' | 'stopped' | 'error'. */
   function runDue() {
     if (stopped) return Promise.resolve('stopped');
     if (running) return running.then(() => 'busy');
     running = (async () => {
-      const due = PLATFORMS.filter((p) => typeof fetchers[p] === 'function').filter((p) => {
-        const n = Date.parse(store.getState(p)?.next_at ?? '');
-        return !Number.isFinite(n) || n <= nowMs();
-      });
-      if (!due.length) return 'ran';
-      const b = await liveBlock(liveStatus);
-      if (b) {
-        for (const p of due) {
-          const s = store.getState(p);
-          if (s?.state !== 'held') store.setState(p, { state: 'held', reason: b, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: null, fails: s?.fails ?? 0 });
+      try {
+        takeRecheck();
+        const due = PLATFORMS.filter((p) => typeof fetchers[p] === 'function').filter((p) => {
+          const n = Date.parse(store.getState(p)?.next_at ?? '');
+          return !Number.isFinite(n) || n <= nowMs();
+        });
+        for (let i = 0; i < due.length; i += 1) {
+          if (stopped) return 'stopped';
+          const b = await liveBlock(liveStatus);
+          if (b) { for (const p of due.slice(i)) holdState(p, b); return 'held'; }
+          await fetchOne(due[i]);
         }
-        return 'held';
+        return 'ran';
+      } catch (e) {
+        log(`analytics: run failed (${errName(e)}); posting is not affected`);
+        return 'error';
       }
-      for (const p of due) { if (stopped) break; await fetchOne(p); }
-      return 'ran';
     })().finally(() => { running = null; });
     return running;
   }
+  const kick = () => { runDue().catch(() => { /* runDue never throws; belt and braces */ }); };
 
   return {
     start() {
@@ -199,8 +240,8 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
       first = timers.setTimeout(() => {
         first = null;
         if (stopped) return;
-        void runDue();
-        timer = timers.setInterval(() => { void runDue(); }, checkMs);
+        kick();
+        timer = timers.setInterval(kick, checkMs);
         timer?.unref?.();
       }, firstDelayMs);
       first?.unref?.();
@@ -213,7 +254,7 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
       if (timer !== null) timers.clearInterval(timer);
       first = null; timer = null;
       try { await running; } catch { /* ending */ }
-      if (!given) store.close();
+      if (!given) { try { store.close(); } catch { /* closed */ } }
     },
     view: () => ({ ...analyticsView(store.db), startedAt: startedAt === null ? null : iso(startedAt), everyHours: everyMs / 3_600_000 }),
   };

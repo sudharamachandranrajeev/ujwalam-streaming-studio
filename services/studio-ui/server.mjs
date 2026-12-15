@@ -34,7 +34,7 @@ import { BOTS, BOT_LABELS, GRACEFUL_MS, createBots } from '../bots/index.mjs';
 import { createFlags } from '../flags/index.mjs';
 import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } from '../posting/index.mjs';
 import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, SCOPE as UPLOAD_SCOPE, createYoutubeAuth, joinScopes, REFRESH_TARGET } from '../posting/oauth.mjs';
-import { readAnalyticsView } from '../posting/analytics-collector.mjs';
+import { readAnalyticsView, requestRecheck } from '../posting/analytics-collector.mjs';
 import { createQuotaBudget } from '../posting/quota-budget.mjs';
 import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
 import { postingStatus } from '../posting/posting-status.mjs';
@@ -564,30 +564,42 @@ export function createStudioServer(opts) {
   // (channels.list mine=true, 1 unit in the shared budget) is the main channel already on record. Any other channel, an
   // unknown main channel or a failed read: the new token is dropped and the old sign-in stays (fail closed). Neither the
   // channel id nor the token is logged. opts.analyticsReconnect = { makeAuth(refreshStore), saveStore, fetchImpl } seams.
-  const RECONNECT_OTHER = 'That Google account is a different channel; nothing changed. Sign in with the posting channel.';
+  const RECONNECT_TEXT = Object.freeze({
+    'reconnect-other-channel': 'That Google account is a different channel; nothing changed. Sign in with the posting channel.',
+    'reconnect-scope-not-granted': 'Google did not allow everything Ujwalam asked for; nothing changed. Click Connect again and tick every box on the Google page.',
+  });
+  const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
   async function reconnectMain() {
     const seam = opts.analyticsReconnect ?? {};
+    // captions (youtube.force-ssl) are asked for again only when the saved sign-in had them or reel captions are on
+    let before = null;
+    try { before = await (seam.savedAuth ?? youtubeAuth()).grantedScopes(); } catch { before = null; }
+    const hadCaptions = Array.isArray(before) && before.includes(CAPTIONS_SCOPE);
+    let captionsOn = false; try { captionsOn = !!flags && flags.isOn('reel-captions'); } catch { captionsOn = false; }
+    const scope = joinScopes(UPLOAD_SCOPE, (hadCaptions || captionsOn) && CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE);
     let held = null;
     const mem = { get: async () => held, set: async (v) => { held = v; }, delete: async () => { held = null; } };
-    const auth = seam.makeAuth ? seam.makeAuth(mem) : createYoutubeAuth({ refreshStore: mem, browserOpen: systemBrowserOpen,
-      scope: joinScopes(UPLOAD_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE) });
-    await auth.signIn();
-    let mainId = null;
-    try { mainId = readAccounts(opts.dataDir).accounts.find((a) => a.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
-    let mine = null;
+    const auth = seam.makeAuth ? seam.makeAuth(mem, scope) : createYoutubeAuth({ refreshStore: mem, browserOpen: systemBrowserOpen, scope });
     try {
-      const token = await auth.accessToken();
-      const f = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
-      const r = await f('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
-      const b = r.ok ? await r.json().catch(() => null) : null;
-      mine = Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' ? b.items[0].id : null;
-    } catch { mine = null; }
-    if (typeof mainId !== 'string' || !mainId || mine !== mainId || typeof held !== 'string' || !held) {
-      held = null;
-      throw Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
-    }
-    await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
-    held = null;
+      await auth.signIn();
+      let granted = null; try { granted = await auth.grantedScopes(); } catch { granted = null; }
+      const need = [UPLOAD_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE, ...(hadCaptions ? [CAPTIONS_SCOPE] : [])];
+      if (!Array.isArray(granted) || !need.every((x) => granted.includes(x))) throw Object.assign(new Error('scope'), { code: 'reconnect-scope-not-granted' });
+      let mainId = null;
+      try { mainId = readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
+      let mine = null;
+      try {
+        const token = await auth.accessToken();
+        const f = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
+        const r = await f('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+        const b = r.ok ? await r.json().catch(() => null) : null;
+        mine = Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' ? b.items[0].id : null;
+      } catch { mine = null; }
+      if (typeof mainId !== 'string' || !mainId || mine !== mainId || typeof held !== 'string' || !held) throw Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
+      await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
+    } finally { held = null; }
+    // the posting monitor reads YouTube again at its next check instead of after 6 h
+    try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
   }
   // D444 Instagram section (Settings > Posting & growth): Connect opens Facebook Login in the browser; the secret and the
   // token stay in the Credential Manager. opts.instagram = { auth, browserOpen } are test seams.
@@ -2646,11 +2658,13 @@ export function createStudioServer(opts) {
       // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
       if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
       reconnect = { running: true, error: null, doneAt: null };
-      void (async () => {
-        try { await reconnectMain(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, text: 'Connected again. Statistics are read at the next analytics run.', doneAt: new Date(now()).toISOString() }; } catch (e) {
-          reconnect = { running: false, text: e?.code === 'reconnect-other-channel' ? RECONNECT_OTHER : null, error: typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed', doneAt: null };
+      const p = (async () => {
+        try { await reconnectMain(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, text: 'Connected again. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() }; } catch (e) {
+          const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed';
+          reconnect = { running: false, error: code, text: reconnectText(code), doneAt: null };
         }
       })();
+      opts.analyticsReconnect?.settled?.(p); // test seam: the sign-in's end, awaited instead of polled
       return json(res, 202, { ok: true, text: 'Google opened in your browser. Sign in with the main channel and allow reading statistics, then come back here.' });
     }
     if (await settingsRoutes.handle('POST', route, body, res)) return undefined;

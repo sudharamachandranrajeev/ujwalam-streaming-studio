@@ -20,65 +20,100 @@ import { facebookFollowersRead, instagramFollowersRead, twitchFollowersRead } fr
 import { toCount } from '../event-core/counters.mjs';
 import { createYoutubeControl } from '../platform-connect/youtube-control.mjs';
 import { ANALYTICS_SCOPE, READONLY_SCOPE } from './oauth.mjs';
+import { isApiRead } from './quota-budget.mjs';
 import { CollectError, POSTS_MAX } from './analytics-collector.mjs';
 import { DEFAULT_ENDPOINTS as META_ENDPOINTS, graphBase, graphRequest, loadIgConfig } from './instagram.mjs';
 
 export const ANALYTICS_API = 'https://youtubeanalytics.googleapis.com/v2';
 const DAY = 86_400_000;
 const ymd = (t) => new Date(t).toISOString().slice(0, 10);
+// Classified by cause: a refused or missing permission asks for "Connect again"; the network, a 5xx, a quota or rate
+// limit is a passing error that backs off.
 const RECONNECT = new Set(['reauth-needed', 'not-permitted', 'signed-out', 'unauthorized', 'analytics-scope-missing', 'insights-scope-missing',
-  'youtube-unauthorized', 'oauth-reauth-needed']);
+  'youtube-unauthorized', 'youtube-forbidden']);
 const NOT_CONNECTED = new Set(['not-signed-in', 'no-page']);
+const QUOTA_REASONS = new Set(['quotaExceeded', 'rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded']);
 /** A reader's error -> CollectError with its state. */
 export function classify(e) {
   if (e instanceof CollectError) return e;
+  if (e?.name === 'QuotaError') return new CollectError('quota-blocked'); // the shared budget refused the read
   const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'error';
+  // the Google token endpoint: a 4xx answer (invalid_grant) needs a new sign-in; the network or a 5xx does not
+  if (code === 'oauth-reauth-needed') return e.transient === true ? new CollectError('network-error') : new CollectError(code, 'needs-reconnect');
+  if (code === 'youtube-quota') return new CollectError('quota-exceeded');
+  if (code === 'network-failed') return new CollectError('network-error');
   if (RECONNECT.has(code)) return new CollectError(code, 'needs-reconnect');
   if (NOT_CONNECTED.has(code)) return new CollectError(code, 'not-connected');
   return new CollectError(code, 'error');
 }
 const guard = (fn) => async (ctx) => { try { return await fn(ctx); } catch (e) { throw classify(e); } };
+/** Between requests: a stream started (or its state cannot be read) -> stop this platform, keep nothing of it. */
+const clearOrHold = async (ctx) => { if (typeof ctx.stillClear === 'function' && !(await ctx.stillClear())) throw new CollectError('stream-live', 'held'); };
+const newestFirstThenTake = (list, key, n) => [...(list ?? [])].sort((a, b) => String(a?.[key] ?? '').localeCompare(String(b?.[key] ?? ''))).slice(-n);
+
+/** One Analytics/Data API answer that is not 2xx -> CollectError by cause. */
+export function youtubeAnswerError(status, body) {
+  const reason = String(body?.error?.errors?.[0]?.reason ?? body?.error?.status ?? '');
+  if (status === 429 || QUOTA_REASONS.has(reason)) return new CollectError(reason === 'quotaExceeded' || reason === 'dailyLimitExceeded' ? 'quota-exceeded' : 'rate-limited');
+  if (status === 401 || status === 403) return new CollectError('analytics-scope-missing', 'needs-reconnect');
+  return new CollectError(`http-${status >= 500 ? '5xx' : '4xx'}`);
+}
 
 /** YouTube. makeAuth() -> a fresh posting sign-in (createYoutubeAuth; fresh each run, so a "Connect again" counts at
- *  the next run). posted() -> [{ videoId, postId }]. */
+ *  the next run). posted() -> [{ videoId, postId, uploadedAt }]. fetchImpl: the shared budget's meter in a real run.
+ *  Only Data API requests (www.googleapis.com/youtube/v3) count against the collector's cap; the Analytics API has
+ *  its own quota. A request is counted once the meter let it go. */
 export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted, postsMax = POSTS_MAX }) {
-  return guard(async ({ nowMs, ytRequest }) => {
+  return guard(async (ctx) => {
+    const { nowMs, yt } = ctx;
     const auth = makeAuth();
     const st = await auth.status().catch(() => null);
     if (!st?.signedIn) throw new CollectError('not-signed-in', 'not-connected');
     const scopes = await auth.grantedScopes();
     if (!Array.isArray(scopes) || !scopes.includes(READONLY_SCOPE) || !scopes.includes(ANALYTICS_SCOPE)) throw new CollectError('analytics-scope-missing', 'needs-reconnect');
     const token = await auth.accessToken();
-    const f = (url, init) => { ytRequest(); return fetchImpl(url, init); };
+    let refused = null; // the cap's or the shared budget's refusal (the channel reader turns any throw into network-failed)
+    const f = async (url, init) => {
+      const data = isApiRead(url, init);
+      if (data) { try { yt.check(); } catch (e) { refused = e; throw e; } }
+      let r;
+      try { r = await fetchImpl(url, init); } catch (e) { if (e?.name === 'QuotaError') { refused = e; throw e; } if (data) yt.count(); throw e; }
+      if (data) yt.count();
+      return r;
+    };
     const control = createYoutubeControl({ accessToken: async () => token, fetchImpl: f, now: () => nowMs });
     let ch;
-    try { ch = await control.channelStats({ refresh: true }); } finally { control.close?.(); }
+    try { ch = await control.channelStats({ refresh: true }); } catch (e) { throw refused ?? e; } finally { control.close?.(); }
     const totals = { subscribers: ch.subscribers, views: ch.views, videos: ch.videos };
+    await clearOrHold(ctx);
     // the channel's last 28 days (YouTube fills the Analytics numbers a day or two late)
     const q = new URLSearchParams({ ids: 'channel==MINE', startDate: ymd(nowMs - 28 * DAY), endDate: ymd(nowMs - DAY), metrics: 'views,estimatedMinutesWatched,subscribersGained' });
     let res;
-    try { res = await f(`${ANALYTICS_API}/reports?${q}`, { method: 'GET', headers: { Authorization: `Bearer ${token}` } }); } catch { throw new CollectError('network-error'); }
-    if (res.status === 401 || res.status === 403) throw new CollectError('analytics-scope-missing', 'needs-reconnect');
-    if (res.status === 429) throw new CollectError('rate-limited');
-    if (!res.ok) throw new CollectError(`http-${res.status >= 500 ? '5xx' : '4xx'}`);
+    try { res = await f(`${ANALYTICS_API}/reports?${q}`, { method: 'GET', headers: { Authorization: `Bearer ${token}` } }); } catch (e) {
+      if (e instanceof CollectError || e?.name === 'QuotaError') throw e;
+      throw new CollectError('network-error');
+    }
     const j = await res.json().catch(() => null);
+    if (!res.ok) throw youtubeAnswerError(res.status, j);
     const cols = (Array.isArray(j?.columnHeaders) ? j.columnHeaders : []).map((c) => c?.name);
     const row = Array.isArray(j?.rows) ? j.rows[0] : null;
     const col = (n) => { const k = cols.indexOf(n); return row && k >= 0 && Number.isFinite(Number(row[k])) ? Number(row[k]) : null; };
     totals.views28d = col('views'); totals.watchMinutes28d = col('estimatedMinutesWatched'); totals.subscribersGained28d = col('subscribersGained');
-    // per posted video (the newest postsMax)
-    const list = (posted() ?? []).slice(-postsMax);
+    // per posted video: the newest postsMax by upload time
+    const list = newestFirstThenTake(posted(), 'uploadedAt', postsMax);
     const posts = [];
     if (list.length) {
+      await clearOrHold(ctx);
       const ids = list.map((v) => v.videoId);
       const state = await readVideos({ ids, accessToken: token, fetchImpl: f });
       const pub = ids.filter((id) => state.get(id)?.privacy === 'public');
       let an = new Map();
       if (pub.length) {
+        await clearOrHold(ctx);
         const starts = pub.map((id) => Date.parse(state.get(id).publishedAt ?? '')).filter(Number.isFinite);
         const start = starts.length ? Math.min(...starts) : nowMs - 28 * DAY;
         try { an = await readAnalytics({ ids: pub, startDate: ymd(Math.min(start, nowMs)), endDate: ymd(nowMs), accessToken: token, fetchImpl: f }); } catch (e) {
-          if (e instanceof AnalyticsError && e.code === 'analytics-scope-missing') throw e;
+          if (e instanceof CollectError || e?.name === 'QuotaError' || (e instanceof AnalyticsError && e.code === 'analytics-scope-missing')) throw e;
           an = new Map(); // the counts below are still kept
         }
       }
@@ -99,7 +134,7 @@ const readJson = async (store) => { let raw = null; try { raw = await store.get(
 /** Instagram. tokenStore: the posting Instagram sign-in (JSON { token, igUserId, expiresAt }). reels() -> postedReels. */
 export function instagramFetcher({ tokenStore, fetchImpl = globalThis.fetch, endpoints = META_ENDPOINTS, cfg, reels, postsMax = POSTS_MAX, now = Date.now }) {
   const followers = instagramFollowersRead({ tokenStore, fetchImpl, endpoints, cfg, now });
-  return guard(async () => {
+  return guard(async (ctx) => {
     const c = cfg ?? loadIgConfig();
     const totals = { followers: toCount(await followers()) };
     const t = await readJson(tokenStore);
@@ -109,7 +144,8 @@ export function instagramFetcher({ tokenStore, fetchImpl = globalThis.fetch, end
       totals.reachDay = parseInsights(j).reach ?? null;
     } catch (e) { if (e?.code === 'reauth-needed') throw e; /* reach is extra; followers still count */ }
     const posts = [];
-    for (const r of (reels() ?? []).slice(-postsMax)) {
+    for (const r of newestFirstThenTake(reels(), 'postedAt', postsMax)) {
+      await clearOrHold(ctx);
       let m;
       try { m = await readReelInsights({ fetchImpl, endpoints, cfg: c, token: t.token, mediaId: r.mediaId }); } catch (e) {
         if (['insights-scope-missing', 'reauth-needed', 'rate-limited'].includes(e?.code)) throw e;

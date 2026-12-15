@@ -6273,5 +6273,24 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     ui/api/posts/analytics/reconnect-youtube`). Nothing asks for a sign-in on its own.
   - **Dashboard:** `GET /api/analytics` and an Analytics view (per platform: state, last read, next read, latest
     totals). Growth charts are M4.
+  - **Connect again guard (97da6b04):** after Google answers, the signed-in channel is read (channels.list mine=true,
+    through the shared meter). The saved main posting sign-in is replaced only when that channel is the stored main
+    channel; a different channel, an unknown main channel or a failed read keeps the old sign-in and says so in plain
+    words. No channel id or token is logged.
+  - **Review fixes (2026-12-15):** a collector run never throws (logged, posting unaffected) and the monitor logs a
+    stray rejected promise and keeps running; the stream is checked again before each platform and between per-post
+    reads (a stream that starts mid-run holds the rest); errors by cause: invalid_grant (a 4xx from the token endpoint),
+    insufficientPermissions and forbidden -> needs-reconnect; the network, a 5xx, quotaExceeded and rateLimitExceeded ->
+    error with backoff; Connect again keeps the old sign-in unless upload, youtube.readonly and yt-analytics.readonly
+    were all given (and captions, when the old sign-in had them); captions are asked for only when held before or Reel
+    captions are on; the page asks again until the sign-in has ended and hides the warning once a Connect again
+    finished after the last read; on success the studio writes `posting/analytics-recheck.json` and the collector
+    reads the platforms waiting for a reconnect at its next check (5 min) instead of 6 h; a held run leaves
+    needs-reconnect and not-connected as they are; posts are the newest by upload time; `state.posts` replaces the
+    COUNT DISTINCT, and an index on daily (platform, metric, date).
+  - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
+    the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
+    not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps
+    `readReserveUnits` (100) for reads, so an upload is never admitted against units these reads used.
   - **Evidence:** `tests/posting-analytics-m3.test.mjs`, `tests/studio-qml-posting.test.mjs`; memory and UNVERIFIED
     items in `docs/evidence/2026-12-15-d540-analytics-m3.md`.
