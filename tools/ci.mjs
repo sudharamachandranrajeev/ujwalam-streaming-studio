@@ -151,7 +151,9 @@ export const GPU_STEPS = ['bench', 'test-host', 'test-capture'];
 /** Steps that slow the user's studio (GPU, or many test files and test studio windows); a run with any of them stops
  *  when the installed Ujwalam starts during it (studioOpenedStop). */
 export const HEAVY_STEPS = [...GPU_STEPS, 'test'];
-const INSTALLED_PS = '$ErrorActionPreference="SilentlyContinue"; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}" -f $_.ProcessId,$_.Name,$_.ExecutablePath }';
+// Fails closed (D530 review 2026-12-15): with SilentlyContinue a cancelled CIM query (WMI busy under load) printed
+// nothing and exited 0, which read as "not running". -ErrorAction Stop: any error exits 1, read as "could not check".
+export const INSTALLED_PS = 'try { Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}" -f $_.ProcessId,$_.Name,$_.ExecutablePath } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }';
 /** "pid|name|exe" lines -> [{ pid, name }] of the processes under one of roots (pure). */
 export function processesUnder(text, roots) {
   return String(text ?? '').split(/\r?\n/).filter(Boolean).map((l) => l.split('|'))
@@ -160,8 +162,10 @@ export function processesUnder(text, roots) {
 export function installedUjwalamProcesses(roots = installRoots()) {
   if (process.platform !== 'win32') return [];
   if (!roots.length) return [];
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', INSTALLED_PS], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
-  if (r.error || r.status !== 0) return null; // the check failed: callers treat that as busy, never as free
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', INSTALLED_PS], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  // The check failed: callers treat that as busy, never as free. An empty list is a failure too: a query that worked
+  // always lists other processes (Explorer, services) with an executable path.
+  if (r.error || r.status !== 0 || !String(r.stdout ?? '').trim()) return null;
   return processesUnder(r.stdout, roots);
 }
 /** Message when GPU steps are selected and an installed Ujwalam runs (cloud runs have no GPU steps); else null. */
@@ -176,10 +180,12 @@ export function gpuGuard(steps, cloud, find = installedUjwalamProcesses, env = p
     + `GPU steps (${gpu.join(', ')}) next to it can reset the GPU driver. Close Ujwalam, or run the other steps with --only.`;
 }
 
-/** stopIf for runSteps: the reason to stop when the installed Ujwalam started during the run (null check = running). */
+/** stopIf for runSteps: the reason to stop when the installed Ujwalam started during the run (null check = running).
+ *  Checked only before a heavy step (HEAVY_STEPS): the light steps do not slow the studio, and each check is a CIM query. */
 export function studioOpenedStop(find = installedUjwalamProcesses, env = process.env) {
   if (env.UJWALAM_CI_ALLOW_GPU === '1') return () => null;
-  return () => {
+  return (step) => {
+    if (!HEAVY_STEPS.includes(step?.name)) return null;
     const busy = find();
     if (busy === null) return 'could not check whether your installed Ujwalam is running';
     return busy.length ? `your installed Ujwalam started during the run (${busy.map((b) => `${b.name} pid ${b.pid}`).join(', ')})` : null;
@@ -196,6 +202,14 @@ export function gpuResetsSince(sinceMs) {
 }
 
 export const notRunLine = (s) => `${s.name.padEnd(18)} NOT RUN (laptop only: ${s.reason})`;
+
+/** Lines for a run stopped by stopIf: the summary of the steps that ran (so a failure before the stop is not lost),
+ *  then the reason and the steps not run. */
+export function stoppedLines({ results, seconds = 0 }) {
+  const notRun = results.filter((r) => r.notRun);
+  return [...summaryLines({ results: results.filter((r) => !r.notRun), seconds }),
+    `ci: STOPPED: ${notRun[0].notRun}. Not run: ${notRun.map((r) => r.name).join(', ')}. Close Ujwalam and run the CI again; no pass stamp.`];
+}
 
 /** Summary lines. Cloud adds the not-run count and states that the run is not stampable. */
 export function summaryLines({ results, skipped = [], cloud = false, seconds = 0 }) {
@@ -336,7 +350,7 @@ async function main() {
   const results = await runSteps(steps, { root, log: (l) => console.log(l), tail, stopIf: cloud || !steps.some((s) => HEAVY_STEPS.includes(s.name)) ? () => null : studioOpenedStop() });
   const notRun = results.filter((r) => r.notRun);
   if (notRun.length) {
-    console.log(`\nci: STOPPED: ${notRun[0].notRun}. Not run: ${notRun.map((r) => r.name).join(', ')}. Close Ujwalam and run the CI again; no pass stamp.`);
+    console.log(`\n${stoppedLines({ results, seconds: (performance.now() - t0) / 1000 }).join('\n')}`);
     process.exit(3);
   }
   const failed = results.filter((r) => !r.ok);
