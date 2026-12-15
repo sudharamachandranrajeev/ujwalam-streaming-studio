@@ -33,7 +33,8 @@ import { fileURLToPath } from 'node:url';
 import { BOTS, BOT_LABELS, GRACEFUL_MS, createBots } from '../bots/index.mjs';
 import { createFlags } from '../flags/index.mjs';
 import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } from '../posting/index.mjs';
-import { createYoutubeAuth } from '../posting/oauth.mjs';
+import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, SCOPE as UPLOAD_SCOPE, createYoutubeAuth, joinScopes } from '../posting/oauth.mjs';
+import { readAnalyticsView } from '../posting/analytics-collector.mjs';
 import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
 import { postingStatus } from '../posting/posting-status.mjs';
 import { readDashboardLink } from '../posting/dashboard.mjs';
@@ -95,7 +96,7 @@ import { readUpdatesStatus, updatesClient } from '../supervisor/updates.mjs';
 import { TEST_KIT_FLAG, createFeedbackAutoCollect, liveAlerts, loadTestKitConfig } from './live-test-kit.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
 import { loadBotConfig, tcpAnswers } from '../bots/index.mjs';
-import { CONNECT_FLAG, ERROR_TEXT as CONNECT_ERROR_TEXT, PROBLEM_TEXT as CONNECT_PROBLEM_TEXT, STREAM_REF_RE, createConnect, outputsFromPlan } from '../platform-connect/index.mjs';
+import { CONNECT_FLAG, ERROR_TEXT as CONNECT_ERROR_TEXT, PROBLEM_TEXT as CONNECT_PROBLEM_TEXT, STREAM_REF_RE, createConnect, outputsFromPlan, systemBrowserOpen } from '../platform-connect/index.mjs';
 import { ID_RE as YT_ID_RE, cleanCategoryId as ytCleanCategoryId, cleanDescription as ytCleanDescription, cleanPrivacy as ytCleanPrivacy, cleanTags as ytCleanTags, cleanTitle as ytCleanTitle, createYoutubeEvents, readAutoEvent as readYtAuto, readChoices as readYtChoices, readMode as readYtMode, withoutTemplate as ytWithoutTemplate, writeAutoEvent as writeYtAuto, writeChoices as writeYtChoices } from '../platform-connect/youtube-events.mjs';
 import { createYoutubeControl, setLive as setYtLive } from '../platform-connect/youtube-control.mjs';
 import { GET_ROUTES as YT_GET_ROUTES, POST_ROUTES as YT_POST_ROUTES, createYoutubeRoutes } from './youtube-routes.mjs';
@@ -553,6 +554,13 @@ export function createStudioServer(opts) {
   // reach the browser. opts.youtube = { auth, fetchImpl, outputsStatus } are test seams.
   let ytAuth = opts.youtube?.auth ?? null;
   const youtubeAuth = () => (ytAuth ??= createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in runs from the command line'); } }));
+  // D540 M3 "Connect again" (Settings > Posting & growth): the posting monitor's analytics found that the main channel's
+  // saved sign-in lacks a read permission. On the user's click Google opens in the browser and asks for upload, captions,
+  // youtube.readonly and yt-analytics.readonly; the new sign-in replaces the old one in the Credential Manager. The token
+  // never reaches the page. opts.analyticsReconnect = { auth } is the test seam.
+  let reconnect = { running: false, error: null, doneAt: null };
+  const reconnectAuth = () => opts.analyticsReconnect?.auth ?? createYoutubeAuth({ browserOpen: systemBrowserOpen,
+    scope: joinScopes(UPLOAD_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE) });
   // D444 Instagram section (Settings > Posting & growth): Connect opens Facebook Login in the browser; the secret and the
   // token stay in the Credential Manager. opts.instagram = { auth, browserOpen } are test seams.
   const igRoutes = createInstagramRoutes({ dataDir: opts.dataDir, flags, auth: opts.instagram?.auth, browserOpen: opts.instagram?.browserOpen });
@@ -2535,6 +2543,13 @@ export function createStudioServer(opts) {
       if (link?.tooOld) return json(res, 409, { error: 'dashboard-link-old', text: 'The dashboard link is being renewed. Try again in a few seconds.' });
       return link?.url ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
     }
+    if (req.method === 'GET' && route === '/ui/api/posts/analytics') {
+      // D540 M3: the posting monitor's analytics status per platform (its database opened read only) and a Connect again
+      // in progress. Files only, no network.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let v = null; try { v = readAnalyticsView(opts.dataDir); } catch { v = null; }
+      return json(res, 200, { platforms: v?.platforms ?? [], reconnect: { ...reconnect } });
+    }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.
       const rulesFile = rulesSrc.file();
@@ -2599,6 +2614,17 @@ export function createStudioServer(opts) {
     if (typeof h !== 'string' || !sameSecret(h, s.csrf)) return text(res, 403, 'bad-csrf');
     const body = await readBody(req, res);
     if (body === null) return undefined;
+    if (route === '/ui/api/posts/analytics/reconnect-youtube') {
+      // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
+      if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      reconnect = { running: true, error: null, doneAt: null };
+      void (async () => {
+        try { await reconnectAuth().signIn(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, doneAt: new Date(now()).toISOString() }; } catch (e) {
+          reconnect = { running: false, error: typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed', doneAt: null };
+        }
+      })();
+      return json(res, 202, { ok: true, text: 'Google opened in your browser. Sign in with the main channel and allow reading statistics, then come back here.' });
+    }
     if (await settingsRoutes.handle('POST', route, body, res)) return undefined;
     if (await goLivePlatforms.handle('POST', route, body, res)) return undefined; // D520
     if (await streamPresets.handle('POST', route, body, res)) return undefined; // D486

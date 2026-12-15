@@ -252,7 +252,7 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
  * -> { start() -> Promise<{ port }>, stop() -> Promise, handler(req, res), link() (a fresh one-time link), token, port,
  *      refreshCode() (what the timer runs) }
  */
-export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
+export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, analytics = null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
   timers = globalThis, alive = pidAliveOs }) {
   const token = random(32).toString('hex');
   // link codes, newest last: { code, at }; each valid until its own at + CODE_TTL_MS, removed when used
@@ -380,10 +380,10 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
         rotate();
         const sid = random(32).toString('hex');
         sessions.push({ sid, at: nowMs() }); while (sessions.length > SESSIONS_MAX) sessions.shift();
-        const v = url.searchParams.get('v'); // the view to open (only the four names)
+        const v = url.searchParams.get('v'); // the view to open (only the five names)
         // other dashboards' cookies (earlier monitor starts, other ports) are expired, so the header does not grow
         const others = otherCookieNames(req, cookieName(port)).map((n) => `${n}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/`);
-        return send(res, 303, '', 'text/plain; charset=utf-8', { location: ['now', 'queue', 'posted', 'errors'].includes(v) ? `/#${v}` : '/',
+        return send(res, 303, '', 'text/plain; charset=utf-8', { location: ['now', 'queue', 'posted', 'errors', 'analytics'].includes(v) ? `/#${v}` : '/',
           'set-cookie': [`${cookieName(port)}=${sid}; Max-Age=${SESSION_MS / 1000}; HttpOnly; SameSite=Strict; Path=/`, ...others] });
       }
       if (!authed(req)) return send(res, 401, 'Open the dashboard from the Ujwalam posting icon in the taskbar tray, or from Ujwalam Settings > Posting & growth.', 'text/plain; charset=utf-8');
@@ -393,6 +393,11 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
         let v = {}; try { v = view() ?? {}; } catch { v = {}; }
         const blocked = liveCode(await live());
         try { return json(res, 200, dashboardState(dataDir, { nowMs: nowMs(), view: v, flagOn, title, timing, blocked, alive })); } catch { return json(res, 500, { error: 'state-unavailable' }); }
+      }
+      if (req.method === 'GET' && route === '/api/analytics') {
+        // D540 M3: the analytics collector's status per platform (state, last read, latest totals). Read only.
+        if (typeof analytics !== 'function') return json(res, 404, { error: 'analytics-off' });
+        try { return json(res, 200, analytics()); } catch { return json(res, 500, { error: 'analytics-unavailable' }); }
       }
       if (req.method === 'POST' && route.startsWith('/api/')) {
         const origin = req.headers.origin;

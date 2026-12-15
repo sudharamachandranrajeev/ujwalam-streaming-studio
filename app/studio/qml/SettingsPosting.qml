@@ -47,6 +47,8 @@ Column {
     // D540 POSTING STATUS (user 2026-12-15): per platform the next post or why it is held, and the buttons that run the
     // scheduling when Ujwalam did not. Every line keeps its place (no layout jumps); a failure shows its reason and Retry.
     property var pst: null                // ui/api/posts/posting-status
+    property var anl: null                // D540 M3 ui/api/posts/analytics (the posting monitor's analytics status)
+    readonly property bool ytReconnect: !!anl && (anl.platforms || []).some(p => p.platform === "youtube" && p.state === "needs-reconnect")
     property string pstInfo: "Loading..."
     property var pstAct: ({})             // per button ("schedule" | "retry" | "read" | "source"): { busy, msg, failed }
     property string pstLast: ""           // the button clicked last (the probe's msg)
@@ -649,6 +651,7 @@ Column {
             pst = b;
             pstInfo = b.autoPostOn === false ? "Auto post is off (Settings > Features), so nothing is scheduled by itself." : "";
         });
+        Api.get("ui/api/posts/analytics", (ok, b) => { if (g === gen && ok && b) anl = b });
     }
     function pstWhy(b, err) {
         const e = (b && b.error) ? b.error : err;
@@ -689,6 +692,18 @@ Column {
             if (!ok || !b || typeof b.url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+\/open\?c=[a-f0-9]+$/.test(b.url)) { pstFail("dash", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
             if (!studioHidden) Qt.openUrlExternally(b.url); // tests (hidden mode): the link is checked, never opened
             setAct("dash", false, "Opened in your browser.", false);
+        });
+        return true;
+    }
+    // D540 M3 "Connect again": Google opens in the browser and asks again, this time with reading statistics allowed.
+    function reconnectYoutube() {
+        if (act("reconnect").busy) return false;
+        const g = gen;
+        setAct("reconnect", true, "Opening Google in your browser...", false);
+        Api.post("ui/api/posts/analytics/reconnect-youtube", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("reconnect", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
+            setAct("reconnect", false, b && b.text ? b.text : "Google opened in your browser.", false);
         });
         return true;
     }
@@ -735,6 +750,7 @@ Column {
         if (k === "retry") return retryFailed();
         if (k === "read") return checkChannel();
         if (k === "dash") return openDashboard();
+        if (k === "reconnect") return reconnectYoutube();
         if (k === "source") return saveSource();
         return false;
     }
@@ -892,6 +908,19 @@ Column {
             tip: "Opens the posting dashboard in your browser: what the posting monitor is doing, what is left per platform, recent posts and errors with Retry and Clear. Only this PC can open it."
             onRun: ap.openDashboard()
             onAgain: ap.retryAct("dash")
+        }
+        // D540 M3: shown only when the posting monitor's analytics found the YouTube sign-in without the statistics permission
+        StatusLine { objectName: "pstAnalyticsYt"; visible: ap.ytReconnect; bad: true
+            text: "Analytics: the YouTube sign-in does not allow reading statistics, so channel numbers are not collected." }
+        ActionRow {
+            name: "pstReconnect"
+            visible: ap.ytReconnect || ap.act("reconnect").msg !== ""
+            st: ap.act("reconnect")
+            label: "Connect again"
+            busyLabel: "Opening..."
+            tip: "Opens Google in your browser. Sign in with the main posting channel and allow reading statistics. Uploads keep working as before."
+            onRun: ap.reconnectYoutube()
+            onAgain: ap.retryAct("reconnect")
         }
         FeatureSwitch {
             box: ap.box; fid: "posting-monitor"

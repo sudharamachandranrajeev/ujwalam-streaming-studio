@@ -4,7 +4,7 @@
 // (D332, no confirm); the monitor refuses them while a stream is live where the posting chain forbids it.
 (function () {
   'use strict';
-  var VIEWS = ['now', 'queue', 'posted', 'errors'];
+  var VIEWS = ['now', 'queue', 'posted', 'errors', 'analytics'];
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -145,6 +145,37 @@
     v.appendChild(c);
   }
 
+  // D540 M3: the analytics collector's status per platform (last read, state, latest totals); growth charts come in M4.
+  var A_NAME = { youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook', twitch: 'Twitch', kick: 'Kick', tiktok: 'TikTok' };
+  var M_NAME = { subscribers: 'Subscribers', followers: 'Followers', views: 'Channel views', videos: 'Videos', views28d: 'Views, last 28 days',
+    watchMinutes28d: 'Watch minutes, last 28 days', subscribersGained28d: 'New subscribers, last 28 days', reachDay: 'Reach, one day' };
+  function renderAnalytics(a) {
+    var v = document.getElementById('view-analytics'); clear(v);
+    if (!a) { empty(v, 'Analytics is not running in the posting monitor.'); return; }
+    var grid = el('div', 'grid');
+    a.platforms.forEach(function (p) {
+      var c = card(A_NAME[p.platform] || p.platform);
+      line(c, p.stateText, p.state === 'ok' ? 'line strong' : p.state === 'needs-reconnect' || p.state === 'error' ? 'line warn' : 'line');
+      line(c, 'Last read: ' + (p.lastFetchedAt ? when(p.lastFetchedAt) : 'never'));
+      if (p.nextAt) line(c, 'Next read: ' + when(p.nextAt));
+      var keys = Object.keys(p.totals || {});
+      if (keys.length) {
+        var ul = el('ul', 'list');
+        keys.forEach(function (k) {
+          var r = el('li', 'row');
+          r.appendChild(el('span', 'title', M_NAME[k] || k));
+          r.appendChild(el('span', 'meta', Number(p.totals[k]).toLocaleString()));
+          ul.appendChild(r);
+        });
+        c.appendChild(ul);
+      }
+      if (p.postsTracked) line(c, p.postsTracked + ' post(s) tracked');
+      grid.appendChild(c);
+    });
+    v.appendChild(grid);
+    line(v, 'Read every ' + a.everyHours + ' hours, never while a stream is live. Growth charts come later.', 'line');
+  }
+
   function render(s) {
     document.getElementById('doing').textContent = s.now.headline.text;
     document.getElementById('doing').className = 'doing ' + (s.now.headline.state === 'on' ? 'on' : 'held');
@@ -172,7 +203,12 @@
       if (r.status === 401) { showResult('This page is no longer signed in. Open the dashboard again from the Ujwalam posting icon or Ujwalam Settings.', true); poller.stop(); return null; }
       if (!r.ok) throw new Error('status ' + r.status);
       return r.json();
-    }).then(function (s) { if (s) render(s); }).catch(function () {
+    }).then(function (s) {
+      if (!s) return null;
+      render(s);
+      return fetch('/api/analytics', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; }).then(renderAnalytics, function () { renderAnalytics(null); });
+    }).catch(function () {
       document.getElementById('updated').textContent = 'Could not reach the posting monitor; trying again.';
     });
   }

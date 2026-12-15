@@ -17,6 +17,7 @@
 // Any other exit is a crash: the tray starts it again (and with no monitor the studio posts, after the stale record).
 // M2 (D540): the dashboard (dashboard.mjs) runs in this process on 127.0.0.1 with a token; the tray's "Open dashboard"
 // opens its one-time link in the default browser (the studio when the dashboard is not up).
+// M3 (D540): the analytics collector (analytics-collector.mjs) runs in this process too: audience totals every 6 h.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
@@ -311,12 +312,22 @@ export async function main(argv = process.argv.slice(2)) {
   });
   const r = monitor.start();
   if (!r.started) { say(`exit ${r.reason}`); return 0; }
+  // D540 M3: the analytics collector in this same process (its own database file; first read FIRST_DELAY_MS after start,
+  // then every 6 h, never while a stream is live). It ends with the monitor.
+  let collector = null;
+  try {
+    const { createAnalyticsCollector } = await import('./analytics-collector.mjs');
+    const { buildFetchers } = await import('./analytics-fetchers.mjs');
+    collector = createAnalyticsCollector({ dataDir, log, liveStatus: monitor.liveStatus, fetchers: await buildFetchers({ dataDir }) });
+    collector.start();
+  } catch (e) { collector = null; log(`posting monitor: analytics off (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
+  void monitor.done.then(() => collector?.stop());
   // D540 M2: the dashboard in this same process (127.0.0.1, a token per start). It ends with the monitor.
   const { createDashboard } = await import('./dashboard.mjs');
   const { createRulesSource } = await import('./auto-post.mjs');
   const rulesSrc = createRulesSource({ dataDir });
   dash = createDashboard({ dataDir, log, view: monitor.view, liveStatus: monitor.liveStatus, flagOn: (n) => { try { return flags.isOn(n); } catch { return false; } },
-    rules: () => { try { return rulesSrc.get(); } catch { return null; } } });
+    rules: () => { try { return rulesSrc.get(); } catch { return null; } }, analytics: collector ? () => collector.view() : null });
   try { await dash.start(); dashUp = true; } catch (e) { log(`posting monitor: the dashboard did not start (${String(e?.code ?? 'error')}); Open dashboard opens Ujwalam`); }
   void monitor.done.then(() => { dashUp = false; return dash.stop(); });
   if (a.tray) {

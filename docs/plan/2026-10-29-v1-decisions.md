@@ -6247,3 +6247,31 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     disabled with the reason, and the header says "Off: posting is off (Ujwalam Settings > Features)".
   - **Evidence:** `tests/posting-dashboard.test.mjs`; memory, screenshots (headless Edge, kept in scratch) and
     UNVERIFIED items in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.
+- **M3 analytics collector (approved D540 plan, 2026-12-15):**
+  - **What:** audience numbers read inside the posting monitor's own process (`services/posting/analytics-collector.mjs`,
+    readers in `analytics-fetchers.mjs`; no new process). First read 10 minutes after the monitor starts, then every
+    6 hours, one platform at a time, never while a stream is live or the stream state cannot be read (the monitor's
+    own live view, as the posting chain). Each platform on its own: a failure is stored with a plain-words reason and
+    backs off (15 min, doubling, at most 6 h); it never stops posting or another platform.
+  - **Storage:** `<data>/posting/analytics-monitor.sqlite` (node:sqlite), written by the monitor only; the studio opens
+    it read only. Kept forever: `daily` (date, platform, metric, value, source, fetched_at; the day's latest reading),
+    `post_stats` (platform, media id, date, posting queue id, views, likes, comments, shares, watch minutes), `state`
+    per platform, `yt_units` per Pacific day.
+  - **Platforms (existing clients reused):** YouTube channel subscribers, views and videos (youtube-control
+    `channelStats`), the last 28 days' views, watch minutes and new subscribers (Analytics API), per posted video
+    (`readVideos`/`readAnalytics`, the post store's uploads); Instagram followers (counters-direct), one day's reach
+    and per Reel insights (`readReelInsights`); Facebook Page followers and, when allowed, one day's reach;
+    Twitch followers (counters-direct, refresh token rotated under the shared lock); Kick from the Streamer.bot global
+    in `data/counters.json` (D508) through a short read-only connection; TikTok `not-set-up`.
+  - **States:** ok, needs-reconnect, not-connected, not-set-up, error, held. YouTube needs youtube.readonly and
+    yt-analytics.readonly on the posting sign-in; without them it is `needs-reconnect` and nothing is fetched.
+  - **Quota:** every YouTube request is counted before it is sent: at most 60 a Pacific day for analytics, and each
+    is also charged to the shared daily budget (`quota-budget.mjs` meter), so uploads keep their reserve.
+  - **Connect again:** Settings > Posting & growth shows "Connect again" only while YouTube is `needs-reconnect`. On
+    the click Google opens in the browser and asks for upload, captions, youtube.readonly and yt-analytics.readonly;
+    the new sign-in replaces the main posting sign-in (`GET ui/api/posts/analytics`, `POST
+    ui/api/posts/analytics/reconnect-youtube`). Nothing asks for a sign-in on its own.
+  - **Dashboard:** `GET /api/analytics` and an Analytics view (per platform: state, last read, next read, latest
+    totals). Growth charts are M4.
+  - **Evidence:** `tests/posting-analytics-m3.test.mjs`, `tests/studio-qml-posting.test.mjs`; memory and UNVERIFIED
+    items in `docs/evidence/2026-12-15-d540-analytics-m3.md`.

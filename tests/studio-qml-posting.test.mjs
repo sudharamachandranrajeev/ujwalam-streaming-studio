@@ -23,6 +23,7 @@ import { userRulesFile } from '../services/posting/auto-post.mjs';
 import { userScheduleFile } from '../services/posting/schedule.mjs';
 import { prefsFile } from '../services/posting/post-prefs.mjs';
 import { EXE, qtDir } from '../app/studio/tools/build.mjs';
+import { DB_NAME as ANALYTICS_DB, openAnalyticsDb } from '../services/posting/analytics-collector.mjs';
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
 const PACKAGED = process.env.UJWALAM_STUDIO_TEST_EXE ? path.resolve(process.env.UJWALAM_STUDIO_TEST_EXE) : null;
@@ -49,11 +50,12 @@ function runShell(env) {
 describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagIds = ['posting', 'auto-post', 'post-schedule'] } = {}) {
+  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagIds = ['posting', 'auto-post', 'post-schedule'], seed = null } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qmlap-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
     for (const id of flagIds) flags.set(id, true);
     const queueFile = path.join(dataDir, 'posting', QUEUE_NAME);
+    if (seed) seed(dataDir);
     const q = createUploadQueue(queueFile, () => NOW);
     q.add('clip1'); q.patch('clip1', { state: 'queued', publishAt: '2026-11-13T12:00:00.000Z' });
     const file = path.join(dataDir, 'p.project.json');
@@ -251,6 +253,19 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     assert.deepEqual([st.ytSource, st.ytWinners, st.ytSourceDirty, save.failed], ['instagram-winners', 3, false, false]);
     const rules = JSON.parse(readFileSync(userRulesFile(r.dataDir), 'utf8'));
     assert.deepEqual([rules.youtubeSource, rules.youtubeWinnersPerDay], ['instagram-winners', 3]);
+  });
+
+  test('D540 M3: Connect again shows only when the monitor\'s analytics found the YouTube sign-in without the statistics permission', async () => {
+    const plain = await probe({ actions: [...open, ...WAIT] });
+    assert.ok(!node(plain.p, 'pstReconnect')?.visible && !node(plain.p, 'pstAnalyticsYt')?.visible, 'no analytics file: nothing shown');
+    const r = await probe({ actions: [...open, ...WAIT], seed: (d) => {
+      const db = openAnalyticsDb(path.join(d, 'posting', ANALYTICS_DB));
+      db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing' });
+      db.close();
+    } });
+    assert.ok(node(r.p, 'pstReconnect')?.visible, 'the Connect again button');
+    assert.equal(node(r.p, 'pstReconnect').text, 'Connect again');
+    assert.match(node(r.p, 'pstAnalyticsYt')?.text ?? '', /does not allow reading statistics/);
   });
 
   test('D540: Schedule now asks the chain for a filling pass (one click); Retry failed with nothing failed says so', async () => {
