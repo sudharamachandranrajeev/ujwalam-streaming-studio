@@ -10,14 +10,22 @@
 // Each lane's output is printed whole when it ends, then a short summary with the failing tests' names, files and
 // first error lines, so the CI's tail of the output always names them. Extra arguments go to both `node --test` runs.
 // `--host` runs the libobs host suite (app/host/tests) HOST_AT_ONCE at a time (D276).
-// Usage: node tools/run-tests.mjs [--host] [node --test options]
+// Every run (pass or fail) writes each file's wall time, lane and result to out/test-times/ (TIMES_DIR) and prints the
+// slowest files at the end (D530: the CI test step went from ~1450-1820 s to ~4600 s after the lane rework).
+// Usage: node tools/run-tests.mjs [--host] [test files] [node --test options]
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installedUjwalamProcesses } from './ci.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Where each run's per-file times land: last.json (`npm test`), last-host.json (`--host`). out/ is gitignored and
+ *  holds the other tools' run output (perf-idle, shader-cost, fx-test). Each run overwrites its file. */
+export const TIMES_DIR = path.join(ROOT, 'out', 'test-times');
+const TIMES_REPORTER = pathToFileURL(path.join(ROOT, 'tools', 'test-times-reporter.mjs')).href;
+export const SLOWEST_SHOWN = 15;
 
 // Test budget (D530): about half of the i7-12650H (10 cores, 16 threads), the user's daily PC. See
 // docs/procedures/test-rules.md; change the numbers there and here together.
@@ -98,14 +106,70 @@ export function summaryOf(name, output) {
   return [`${name}: ${counts.join(', ') || 'no counts (did it start?)'}`, ...failing];
 }
 
+/** One lane's per-file records from the timing reporter's lines (tools/test-times-reporter.mjs, one JSON object a
+ *  line): { file (repo-relative, '/'), lane, seconds, result: 'pass' | 'fail' }, in the lane's file order. A file of
+ *  the lane with no line (its run died first, or the reporter was replaced) is { seconds: null, result: 'not run' }. */
+export function laneTimes(lane, files, text, root = ROOT) {
+  const seen = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    if (typeof r?.file !== 'string') continue;
+    const file = path.relative(root, r.file).split(path.sep).join('/');
+    seen.set(file, { file, lane, seconds: typeof r.ms === 'number' ? Math.round(r.ms) / 1000 : null, result: r.ok ? 'pass' : 'fail' });
+  }
+  return files.map((f) => seen.get(f) ?? { file: f, lane, seconds: null, result: 'not run' });
+}
+
+/** The n slowest timed files, slowest first (equal times by file name), one line each: seconds, lane, result, file. */
+export function slowestLines(records, n = SLOWEST_SHOWN) {
+  const ranked = records.filter((r) => typeof r.seconds === 'number')
+    .sort((a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)).slice(0, n);
+  return [`slowest ${ranked.length} files (wall time of each file):`,
+    ...ranked.map((r) => `  ${r.seconds.toFixed(1).padStart(7)} s  ${r.lane.padEnd(5)}  ${r.result.padEnd(4)}  ${r.file}`)];
+}
+
+/** The `node --test` options for a timed lane: the spec output on stdout as before, plus the timing reporter writing to
+ *  dest. None when the caller passed its own reporter (node pairs reporters with destinations by order). */
+const timedArgs = (extra, dest) => (extra.some((a) => a.startsWith('--test-reporter'))
+  ? [] : ['--test-reporter=spec', '--test-reporter-destination=stdout', `--test-reporter=${TIMES_REPORTER}`, `--test-reporter-destination=${dest}`]);
+
+const laneDest = (lane) => path.join(TIMES_DIR, `${lane}.jsonl`);
+
+/** Reads and removes one lane's reporter file; '' when there is none. */
+function takeLane(lane) {
+  const f = laneDest(lane);
+  let text = '';
+  try { text = readFileSync(f, 'utf8'); } catch { /* the lane did not start or wrote nothing */ }
+  rmSync(f, { force: true });
+  return text;
+}
+
+/** Writes the run's times file and returns the end-of-run lines (slowest files, where the file is). A failed write
+ *  never changes the run's result. */
+function recordTimes(name, report) {
+  const files = [...report.files].sort((a, b) => (b.seconds ?? -1) - (a.seconds ?? -1));
+  const target = path.join(TIMES_DIR, name);
+  let where;
+  try {
+    writeFileSync(target, `${JSON.stringify({ ...report, files }, null, 2)}\n`);
+    where = `per-file times: ${path.relative(ROOT, target).split(path.sep).join('/')}`;
+  } catch (e) { where = `per-file times: could not write ${target}: ${e.message}`; }
+  const notRun = files.filter((r) => r.result === 'not run').length;
+  return [...slowestLines(files), ...(notRun ? [`  ${notRun} file(s) have no time (not run)`] : []), where];
+}
+
 function run(args) {
   return new Promise((resolve) => {
+    const t0 = performance.now();
     const child = spawn(process.execPath, args, { cwd: ROOT, windowsHide: true });
     let out = '';
+    const done = (code, extraOut = '') => resolve({ code, out: out + extraOut, seconds: Math.round(performance.now() - t0) / 1000 });
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    child.on('close', (code) => resolve({ code, out }));
-    child.on('error', (e) => resolve({ code: 1, out: `${out}\n${e.message}\n` }));
+    child.on('close', (code) => done(code));
+    child.on('error', (e) => done(1, `\n${e.message}\n`));
   });
 }
 
@@ -134,31 +198,41 @@ export function hostFiles(root = ROOT) {
 async function main() {
   const argv = process.argv.slice(2);
   const host = argv.includes('--host');
-  const extra = argv.filter((a) => a !== '--host');
+  // test files named on the command line run instead of the whole suite (same lanes); their times go to last-picked.json
+  const isFile = (a) => !a.startsWith('-') && a.endsWith('.test.mjs');
+  const picked = argv.filter(isFile).map((a) => path.relative(ROOT, path.resolve(a)).split(path.sep).join('/'));
+  const extra = argv.filter((a) => a !== '--host' && !isFile(a));
   const refused = appGuard(undefined, undefined, { host });
   if (refused) { process.stdout.write(`${refused}\n`); process.exitCode = 3; return; }
   const base = ['--test', '--test-timeout=300000', ...extra];
+  mkdirSync(TIMES_DIR, { recursive: true });
+  for (const lane of ['light', 'heavy', 'host']) rmSync(laneDest(lane), { force: true }); // a stale lane file from a killed run
   if (host) {
-    const files = hostFiles();
-    const h = await run([...base, `--test-concurrency=${HOST_AT_ONCE}`, ...files]);
+    const files = picked.length ? picked : hostFiles();
+    const h = await run([...base, ...timedArgs(extra, laneDest('host')), `--test-concurrency=${HOST_AT_ONCE}`, ...files]);
     process.stdout.write(h.out);
-    process.stdout.write(`\nrun-tests:\n${summaryOf(`host files (${files.length}, ${HOST_AT_ONCE} at once)`, h.out).join('\n')}\n`);
     process.exitCode = h.code === 0 ? 0 : 1;
+    const times = recordTimes(picked.length ? 'last-picked.json' : 'last-host.json', { finished: new Date().toISOString(), exitCode: process.exitCode,
+      lanes: { host: { files: files.length, atOnce: HOST_AT_ONCE, seconds: h.seconds } }, files: laneTimes('host', files, takeLane('host')) });
+    process.stdout.write(`\nrun-tests:\n${[...summaryOf(`host files (${files.length}, ${HOST_AT_ONCE} at once)`, h.out), ...times].join('\n')}\n`);
     return;
   }
-  const { heavy, light } = splitFiles(testFiles());
+  const { heavy, light } = splitFiles(picked.length ? picked : testFiles());
   process.stdout.write(`run-tests: ${light.length} light files (${LIGHT_AT_ONCE} at once), ${heavy.length} heavy files (${HEAVY_AT_ONCE} at once); `
     + 'heavy = starts a process or the studio exe (docs/procedures/test-rules.md)\n');
-  const none = Promise.resolve({ code: 0, out: '' });
+  const none = Promise.resolve({ code: 0, out: '', seconds: 0 });
   const [l, h] = await Promise.all([
-    light.length ? run([...base, `--test-concurrency=${LIGHT_AT_ONCE}`, ...light]) : none,
-    heavy.length ? run([...base, `--test-concurrency=${HEAVY_AT_ONCE}`, ...heavy]) : none,
+    light.length ? run([...base, ...timedArgs(extra, laneDest('light')), `--test-concurrency=${LIGHT_AT_ONCE}`, ...light]) : none,
+    heavy.length ? run([...base, ...timedArgs(extra, laneDest('heavy')), `--test-concurrency=${HEAVY_AT_ONCE}`, ...heavy]) : none,
   ]);
   process.stdout.write(l.out);
   process.stdout.write(h.out);
-  const sum = [...summaryOf(`light files (${light.length}, ${LIGHT_AT_ONCE} at once)`, l.out), ...summaryOf(`heavy files (${heavy.length}, ${HEAVY_AT_ONCE} at once)`, h.out)];
-  process.stdout.write(`\nrun-tests:\n${sum.join('\n')}\n`);
   process.exitCode = l.code === 0 && h.code === 0 ? 0 : 1;
+  const times = recordTimes(picked.length ? 'last-picked.json' : 'last.json', { finished: new Date().toISOString(), exitCode: process.exitCode,
+    lanes: { light: { files: light.length, atOnce: LIGHT_AT_ONCE, seconds: l.seconds }, heavy: { files: heavy.length, atOnce: HEAVY_AT_ONCE, seconds: h.seconds } },
+    files: [...laneTimes('light', light, takeLane('light')), ...laneTimes('heavy', heavy, takeLane('heavy'))] });
+  const sum = [...summaryOf(`light files (${light.length}, ${LIGHT_AT_ONCE} at once)`, l.out), ...summaryOf(`heavy files (${heavy.length}, ${HEAVY_AT_ONCE} at once)`, h.out)];
+  process.stdout.write(`\nrun-tests:\n${[...sum, ...times].join('\n')}\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

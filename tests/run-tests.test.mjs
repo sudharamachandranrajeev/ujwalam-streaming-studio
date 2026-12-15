@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HEAVY_AT_ONCE, HOST_AT_ONCE, LIGHT_AT_ONCE, appGuard, classOf, heavyHelpers, hostFiles, splitFiles, summaryOf, testFiles } from '../tools/run-tests.mjs';
+import { HEAVY_AT_ONCE, HOST_AT_ONCE, LIGHT_AT_ONCE, SLOWEST_SHOWN, appGuard, classOf, heavyHelpers, hostFiles, laneTimes, slowestLines, splitFiles, summaryOf, testFiles } from '../tools/run-tests.mjs';
+import { fileLine } from '../tools/test-times-reporter.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -88,6 +89,48 @@ test('the summary repeats the counts, the failing tests\' names, their files and
   assert.deepEqual(summaryOf('studio', out), ['studio: tests 3, pass 1, fail 2, cancelled 0', '  ✖ bad one (2ms)',
     '      at tests\\x.test.mjs:3:1', '      AssertionError [ERR_ASSERTION]: no', '  ✖ no file (1ms)']);
   assert.deepEqual(summaryOf('other', ''), ['other: no counts (did it start?)']);
+});
+
+test('the timing reporter keeps only each file\'s own end event: its path, node\'s duration and pass/fail (D530)', () => {
+  const root = path.join(os.tmpdir(), 'ujw-times-root');
+  const abs = path.join(root, 'tests', 'a.test.mjs');
+  const ev = (type, data) => ({ type, data });
+  const line = (e) => fileLine(e, root);
+  assert.deepEqual(JSON.parse(line(ev('test:complete', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 1234.5 } }))),
+    { file: abs, ms: 1234.5, ok: true });
+  assert.deepEqual(JSON.parse(line(ev('test:complete', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: false } }))),
+    { file: abs, ms: null, ok: false });
+  // a top-level test of the file, a nested test, another event type: not the file's own end
+  assert.equal(line(ev('test:complete', { nesting: 0, name: 'saves the flag', file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:complete', { nesting: 1, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:pass', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:summary', { counts: {} })), null);
+});
+
+test('per-file times: each lane file gets its time and result, a file with no time is "not run", slowest first (D530)', () => {
+  const root = path.join(os.tmpdir(), 'ujw-times-root');
+  const rec = (f, ms, ok) => JSON.stringify({ file: path.join(root, ...f.split('/')), ms, ok });
+  const text = [rec('tests/a.test.mjs', 2500.4, true), '', 'not json', rec('tests/b.test.mjs', 61000, false),
+    rec('tests/c.test.mjs', 2500.4, true), JSON.stringify({ ms: 5 })].join('\r\n');
+  const light = laneTimes('light', ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/c.test.mjs', 'tests/d.test.mjs'], text, root);
+  assert.deepEqual(light, [
+    { file: 'tests/a.test.mjs', lane: 'light', seconds: 2.5, result: 'pass' },
+    { file: 'tests/b.test.mjs', lane: 'light', seconds: 61, result: 'fail' },
+    { file: 'tests/c.test.mjs', lane: 'light', seconds: 2.5, result: 'pass' },
+    { file: 'tests/d.test.mjs', lane: 'light', seconds: null, result: 'not run' },
+  ]);
+  const heavy = laneTimes('heavy', ['tests/outputs/e.test.mjs'], rec('tests/outputs/e.test.mjs', 300000, true), root);
+  assert.deepEqual(slowestLines([...light, ...heavy]), [
+    'slowest 4 files (wall time of each file):',
+    '    300.0 s  heavy  pass  tests/outputs/e.test.mjs',
+    '     61.0 s  light  fail  tests/b.test.mjs',
+    '      2.5 s  light  pass  tests/a.test.mjs', // equal times: by file name
+    '      2.5 s  light  pass  tests/c.test.mjs',
+  ]);
+  assert.deepEqual(slowestLines([...light, ...heavy], 2).slice(1).map((l) => l.trim().split(/\s+/).pop()), ['tests/outputs/e.test.mjs', 'tests/b.test.mjs']);
+  assert.equal(SLOWEST_SHOWN, 15);
+  assert.equal(slowestLines(Array.from({ length: 20 }, (_, i) => ({ file: `tests/f${i}.test.mjs`, lane: 'light', seconds: i, result: 'pass' }))).length, 1 + 15);
+  assert.deepEqual(laneTimes('host', [], '', root), []);
 });
 
 test('--host runs every app/host/tests file (the old npm glob)', () => {
