@@ -214,12 +214,13 @@ export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeout
       resolve({ ok: reason === null && code === 0, code, out: text, err: err.slice(-4000), reason: reason ?? (code === 0 ? null : 'exit') });
     };
     let stopped = false;
-    const stop = (why) => { if (reason === null) reason = why; stopped = true; killImpl(child); };
+    const stop = (why) => { if (stopped) return; if (reason === null) reason = why; stopped = true; killImpl(child); };
     const onAbort = () => stop('cancelled');
     const timer = setTimeout(() => stop('timeout'), timeoutMs);
     timer.unref?.();
     if (signal) { if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); }
     child.stdout?.on('data', (d) => {
+      if (stopped) return;
       if (out.length + d.length > maxBytes) { out = Buffer.concat([out, d.subarray(0, Math.max(0, maxBytes - out.length))]); stop('too-big'); return; }
       out = Buffer.concat([out, d]);
     });

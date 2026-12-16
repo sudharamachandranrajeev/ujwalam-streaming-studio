@@ -77,8 +77,9 @@ describe('providers', () => {
     let r = await runCli({ exe: process.execPath, args: [hang], cwd: d, timeoutMs: 300 });
     assert.equal(r.reason, 'timeout'); assert.equal(r.ok, false);
     const flood = path.join(d, 'flood.mjs'); writeFileSync(flood, 'const b="x".repeat(65536);setInterval(()=>process.stdout.write(b),1)');
-    r = await runCli({ exe: process.execPath, args: [flood], cwd: d, maxBytes: 100000 });
-    assert.equal(r.reason, 'too-big'); assert.ok(r.out.length <= 100000);
+    let killCalls = 0;
+    r = await runCli({ exe: process.execPath, args: [flood], cwd: d, maxBytes: 100000, killImpl: (c) => { killCalls++; try { c.kill(); } catch { /* gone */ } } });
+    assert.equal(r.reason, 'too-big'); assert.ok(r.out.length <= 100000); assert.equal(killCalls, 1, 'stop() kills the child at most once across flood chunks');
     const ac = new AbortController(); setTimeout(() => ac.abort(), 200);
     r = await runCli({ exe: process.execPath, args: [hang], cwd: d, signal: ac.signal });
     assert.equal(r.reason, 'cancelled');
