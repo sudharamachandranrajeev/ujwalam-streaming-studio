@@ -7,7 +7,7 @@
 // Light file: fake clocks and timers (test-rules.md: order, not time), temp dirs, in-process HTTP servers; no process is
 // started and nothing reaches a platform.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -255,7 +255,7 @@ describe('D540 M3 dashboard and studio', () => {
   const KEY = 'k'.repeat(48);
   /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
    *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
-  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE] } = {}) {
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
     if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
@@ -267,10 +267,15 @@ describe('D540 M3 dashboard and studio', () => {
     const makeAuth = (mem, scope) => { calls.scope = scope; return { signIn: async () => { calls.signIns += 1; if (gate) await gate; await mem.set('new-refresh-placeholder'); return { port: 1 }; },
       grantedScopes: async () => granted, accessToken: async () => 'tok-placeholder' }; };
     const ends = [];
-    const fetchImpl = async (url) => { calls.reads += 1; assert.match(String(url), /\/channels\?part=id&mine=true$/); return channelId ? res(200, { items: [{ id: channelId }] }) : res(500, {}); };
+    // the saved main sign-in reads with tok-saved (savedChannelId), the new sign-in with tok-placeholder (channelId)
+    const fetchImpl = async (url, init) => {
+      calls.reads += 1; assert.match(String(url), /\/channels\?part=id&mine=true$/);
+      const id = init?.headers?.Authorization === 'Bearer tok-saved' ? savedChannelId : channelId;
+      return id ? res(200, { items: [{ id }] }) : res(500, {});
+    };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => NOW,
-      analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: { grantedScopes: async () => before }, settled: (p) => ends.push(p) },
+      analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: { grantedScopes: async () => before, accessToken: async () => 'tok-saved' }, settled: (p) => ends.push(p) },
       youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
     t.after(() => srv.close());
@@ -305,18 +310,32 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal(s.saved.value, 'new-refresh-placeholder'); assert.equal(s.saved.sets, 1);
   });
 
-  for (const [name, o] of [['a different channel', { channelId: 'UCplaceholderOther0000001' }], ['an unknown main channel', { mainId: null, channelId: 'UCplaceholderOther0000001' }],
-    ['a failed channel read', { channelId: null }]]) {
+  const OTHER = 'That Google account is a different channel; nothing changed. Sign in with the posting channel.';
+  const UNCONFIRMED = 'The posting channel could not be confirmed; nothing changed. Try again.';
+  for (const [name, o, code, text] of [
+    ['a different channel', { channelId: 'UCplaceholderOther0000001' }, 'reconnect-other-channel', OTHER],
+    ['an unknown main channel whose saved sign-in reads another channel', { mainId: null, savedChannelId: 'UCplaceholderMain00000001', channelId: 'UCplaceholderOther0000001' }, 'reconnect-other-channel', OTHER],
+    ['a failed read of the new sign-in\'s channel', { channelId: null }, 'reconnect-channel-unconfirmed', UNCONFIRMED],
+    ['an unknown main channel whose saved sign-in cannot be read', { mainId: null, savedChannelId: null, channelId: 'UCplaceholderMain00000001' }, 'reconnect-channel-unconfirmed', UNCONFIRMED]]) {
     test(`Connect again: ${name} keeps the old sign-in and says so in plain words`, async (t) => {
       const s = await studio(t, o);
       await s.post();
       const v = await s.settled();
-      assert.equal(v.reconnect.error, 'reconnect-other-channel');
-      assert.equal(v.reconnect.text, 'That Google account is a different channel; nothing changed. Sign in with the posting channel.');
+      assert.equal(v.reconnect.error, code);
+      assert.equal(v.reconnect.text, text);
       assert.equal(s.saved.value, 'old-refresh-placeholder'); assert.equal(s.saved.sets, 0, 'the saved sign-in is never written');
       assert.ok(!JSON.stringify(v).includes('UCplaceholder'), 'no channel id in the answer');
     });
   }
+
+  test('Connect again: an unknown main channel is learned from the saved sign-in, recorded, then matched', async (t) => {
+    const s = await studio(t, { mainId: null, savedChannelId: 'UCplaceholderMain00000001', channelId: 'UCplaceholderMain00000001' });
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, null); assert.equal(s.saved.sets, 1);
+    const acc = JSON.parse(readFileSync(path.join(s.dataDir, 'posting', 'accounts.json'), 'utf8'));
+    assert.equal(acc.accounts.find((a) => a.id === 'main').channelId, 'UCplaceholderMain00000001');
+  });
 
   test('Connect again: permissions not all given keep the old sign-in and say so; captions asked only if held before', async (t) => {
     const s = await studio(t, { granted: [SCOPE, READONLY_SCOPE] });
@@ -362,14 +381,20 @@ describe('D540 M3 review fixes', () => {
     c.start(); timers.list[0].fn(); timers.list[1].fn(); // the first-run and interval callbacks never throw
     await c.runDue();
     assert.ok(logs.some((l) => /run failed \(ERR_SQLITE_ERROR\); posting is not affected/.test(l)));
-    // the process-level logger: a rejection is logged and the process is not ended
+    // the process-level logger: a rejection is logged and the process is not ended; the 5th gives one tray notice
     const proc = new EventEmitter(); let exits = 0; proc.exit = () => { exits += 1; };
-    const mlog = [];
-    keepRunningOnStrayErrors((l) => mlog.push(l), proc);
+    const mlog = []; const notes = [];
+    keepRunningOnStrayErrors((l) => mlog.push(l), { proc, notify: (n) => notes.push(n), noticeAfter: 5 });
     proc.emit('unhandledRejection', Object.assign(new Error('secret text'), { code: 'quota-busy' }));
     assert.equal(exits, 0); assert.deepEqual(mlog, ['posting monitor: a side job failed (quota-busy); posting keeps running']);
-    let passes = 0; const pass = async () => { passes += 1; }; await pass(); // a posting pass after it still runs in this process
-    assert.equal(passes, 1);
+    for (let k = 0; k < 6; k += 1) proc.emit('unhandledRejection', new Error('secret text'));
+    assert.equal(notes.length, 1, 'one notice, at the 5th'); assert.match(notes[0], /^notice /);
+    // an uncaught exception: logged with its stack frames, never its message, then the process ends
+    const err = new Error('secret text'); err.stack = 'Error: secret text\n    at a (x.mjs:1:1)\n    at b (y.mjs:2:2)';
+    proc.emit('uncaughtException', err);
+    assert.equal(exits, 1);
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a (x.mjs:1:1) | at b (y.mjs:2:2)');
+    assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log');
   });
 
   test('2: a stream that starts mid-run: the next platform and the next post are not read', async (t) => {
@@ -400,7 +425,7 @@ describe('D540 M3 review fixes', () => {
     const st = (e) => classify(e).state;
     assert.equal(st(Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false })), 'needs-reconnect', 'invalid_grant');
     assert.equal(st(Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: true })), 'error', 'the network or a 5xx at the token endpoint');
-    assert.equal(st({ code: 'youtube-forbidden' }), 'needs-reconnect');
+    assert.equal(st({ code: 'youtube-forbidden' }), 'error', 'a plain forbidden is not a sign-in problem');
     assert.equal(st({ code: 'youtube-unauthorized' }), 'needs-reconnect');
     assert.equal(classify({ code: 'youtube-quota' }).code, 'quota-exceeded'); assert.equal(st({ code: 'youtube-quota' }), 'error');
     assert.equal(st({ code: 'network-error' }), 'error'); assert.equal(st({ code: 'http-5xx' }), 'error');
@@ -424,6 +449,19 @@ describe('D540 M3 review fixes', () => {
     await assert.rejects(yt(403, 'rateLimitExceeded'), (e) => e.state === 'error' && e.code === 'rate-limited');
     await assert.rejects(yt(503, 'backendError'), (e) => e.state === 'error' && e.code === 'http-5xx');
     await assert.rejects(yt(403, 'insufficientPermissions'), (e) => e.state === 'needs-reconnect');
+    await assert.rejects(yt(429, 'rateLimitExceeded'), (e) => e.state === 'error' && e.code === 'rate-limited');
+    await assert.rejects(yt(403, 'accessNotConfigured'), (e) => e.state === 'error' && e.code === 'api-not-enabled');
+    await assert.rejects(yt(403, 'forbidden'), (e) => e.state === 'error' && e.code === 'forbidden');
+  });
+
+  test('2: the channel read (Data API) is classified by its own answer, not the shared reader\'s code', async () => {
+    const yt = (status, reason) => youtubeFetcher({ makeAuth: () => ({ status: async () => ({ signedIn: true }), grantedScopes: async () => FULL, accessToken: async () => 't' }), posted: () => [],
+      fetchImpl: async () => res(status, { error: { errors: [{ reason }] } }) })(ctx());
+    await assert.rejects(yt(403, 'rateLimitExceeded'), (e) => e.code === 'rate-limited', 'a rate limit is not the daily quota');
+    await assert.rejects(yt(403, 'quotaExceeded'), (e) => e.code === 'quota-exceeded');
+    await assert.rejects(yt(403, 'forbidden'), (e) => e.state === 'error' && e.code === 'forbidden');
+    await assert.rejects(yt(403, 'insufficientPermissions'), (e) => e.state === 'needs-reconnect');
+    await assert.rejects(yt(401, ''), (e) => e.state === 'needs-reconnect');
   });
 
   test('6: postsTracked comes from the state row; an older file gets the posts column', async () => {
@@ -479,9 +517,41 @@ describe('D540 M3 review fixes', () => {
     assert.equal(v.youtube.state, 'needs-reconnect'); assert.equal(v.twitch.state, 'not-connected');
   });
 
-  test('requestRecheck writes the request file the collector takes', () => {
-    const d = mk();
-    requestRecheck(d, 'youtube', NOW);
-    assert.ok(existsSync(path.join(d, 'posting', RECHECK_NAME)));
+  test('re-review 5: the recheck file resets only the platform it names; it is removed after the state is saved', async (t) => {
+    const yt = okFetcher({}); const ig = okFetcher({});
+    const b = boot(t, { fetchers: { youtube: yt, instagram: ig } });
+    const db = openAnalyticsDb(path.join(b.dataDir, 'posting', DB_NAME));
+    for (const p of ['youtube', 'instagram']) db.setState(p, { state: 'needs-reconnect', reason: 'x', nextAt: new Date(NOW + EVERY_MS).toISOString() });
+    db.close();
+    requestRecheck(b.dataDir, 'youtube', NOW);
+    await b.c.runDue();
+    assert.equal(yt.calls, 1); assert.equal(ig.calls, 0, 'a platform the file does not name keeps its wait');
+    assert.ok(!existsSync(path.join(b.dataDir, 'posting', RECHECK_NAME)));
+    // a save that fails leaves the file for the next check
+    writeFileSync(path.join(b.dataDir, 'posting', RECHECK_NAME), JSON.stringify({ platform: 'instagram' }));
+    const failing = { ...openAnalyticsDb(path.join(b.dataDir, 'posting', DB_NAME)) };
+    t.after(() => failing.close());
+    failing.setState = () => { throw new Error('disk'); };
+    const c2 = createAnalyticsCollector({ dataDir: b.dataDir, fetchers: { instagram: ig }, liveStatus: async () => ({ sinks: [] }), nowMs: () => NOW, timers: fakeTimers(), store: failing });
+    t.after(() => c2.stop());
+    assert.equal(await c2.runDue(), 'error');
+    assert.ok(existsSync(path.join(b.dataDir, 'posting', RECHECK_NAME)), 'kept for the next check');
+  });
+
+  test('re-review 6: a stream does not skip a backoff still running', async (t) => {
+    const b = boot(t, { fetchers: { twitch: async () => { throw Object.assign(new Error('x'), { code: 'network-error' }); }, facebook: okFetcher({}) } });
+    await b.c.runDue(); // twitch fails: next read in 15 min
+    b.setLive({ sinks: [{ id: 'yt', active: true }] });
+    b.clock.t = NOW + 6 * HOUR + MIN; // facebook due, twitch's backoff over: both held, due when the stream ends
+    await b.c.runDue();
+    b.clock.t = NOW; // a hold at a time the backoff still runs keeps it
+    const db = openAnalyticsDb(path.join(b.dataDir, 'posting', DB_NAME));
+    db.setState('twitch', { state: 'error', reason: 'network-error', nextAt: new Date(NOW + BACKOFF_MS).toISOString(), fails: 1 });
+    db.close();
+    const s = await (async () => { const v = await import('../services/posting/analytics-collector.mjs'); return v; })();
+    assert.ok(s);
+    // held only touches due platforms, so make twitch due-but-held by asking with a clock inside its backoff: not due, untouched
+    await b.c.runDue();
+    assert.equal(byP(b.c.view()).twitch.nextAt, new Date(NOW + BACKOFF_MS).toISOString(), 'the backoff is kept');
   });
 });

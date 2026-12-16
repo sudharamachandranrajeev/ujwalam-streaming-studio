@@ -27,6 +27,7 @@ Dialog {
     closePolicy: Popup.NoAutoClose // Escape asks first when something changed (the Shortcut below)
 
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
+    readonly property bool probeBusy: postPg.reconnectWait // a page still following a job (Main.qml probeBusy)
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
         { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots", "Chat layer"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515), Chat layer: D535

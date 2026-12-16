@@ -276,10 +276,19 @@ function argsOf(argv) {
 /** D540 M3 review: a stray rejected promise (a side job such as the analytics collector) is logged and the monitor keeps
  *  running, so an upload in flight is never cut off without a word. An uncaught exception is logged, then the process
  *  ends as Node would (its state can no longer be trusted). Only the error's name or code is logged, never its text. */
-export function keepRunningOnStrayErrors(log, proc = process) {
+export const STRAY_NOTICE_AFTER = 5;
+export function keepRunningOnStrayErrors(log, { proc = process, notify = () => {}, noticeAfter = STRAY_NOTICE_AFTER } = {}) {
   const name = (e) => String(e?.code ?? e?.name ?? 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
-  proc.on('unhandledRejection', (e) => { log(`posting monitor: a side job failed (${name(e)}); posting keeps running`); });
-  proc.on('uncaughtException', (e) => { log(`posting monitor: stopped by an error (${name(e)})`); proc.exitCode = 1; proc.exit?.(1); });
+  // where it happened: the stack's frames only (line 0 carries the message, which may hold a response's text)
+  const frames = (e) => (typeof e?.stack === 'string' ? e.stack.split('\n').slice(1, 6).map((l) => l.trim()).join(' | ') : '');
+  let strays = 0;
+  proc.on('unhandledRejection', (e) => {
+    strays += 1;
+    log(`posting monitor: a side job failed (${name(e)}); posting keeps running`);
+    // one tray notice, once it keeps happening
+    if (strays === noticeAfter) notify('notice Something in the posting monitor keeps failing; posting still runs. The monitor log has the details.');
+  });
+  proc.on('uncaughtException', (e) => { log(`posting monitor: stopped by an error (${name(e)}) at ${frames(e)}`); proc.exitCode = 1; proc.exit?.(1); });
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -306,7 +315,7 @@ export async function main(argv = process.argv.slice(2)) {
     pruneMonitorLogs(path.join(dataDir, 'logs'));
   }
   const { createFlags } = await import('../flags/index.mjs');
-  keepRunningOnStrayErrors(log);
+  keepRunningOnStrayErrors(log, { notify: say });
   const flags = createFlags({ dataDir });
   const isOn = () => { try { return flags.isOn(MONITOR_FLAG); } catch { return true; } };
   if (!isOn()) { log('posting monitor: "Keep posting when Ujwalam is closed" is off; not started'); say('exit turned-off'); return 0; }

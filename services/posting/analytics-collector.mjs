@@ -19,7 +19,7 @@
 // services/analytics/index.mjs postedVideos, youtube-control channelStats; Instagram readReelInsights/postedReels;
 // follower counts services/event-core/counters-direct.mjs (Twitch, Instagram, Facebook; D508); Kick from the Streamer.bot
 // global named in data/counters.json (D508: Kick has no follower endpoint). TikTok: not set up.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { liveBlock } from './auto-post.mjs';
@@ -56,6 +56,8 @@ const REASON_TEXT = Object.freeze({
   'quota-exceeded': "YouTube's daily quota is used up; it reads again later",
   'quota-blocked': 'the shared YouTube budget did not allow another read today',
   'rate-limited': 'the platform asked to slow down',
+  'forbidden': 'YouTube refused the read (not a sign-in problem); it tries again later',
+  'api-not-enabled': 'the YouTube API is not turned on for this Google Cloud project; turn it on in Google Cloud Console',
   'network-error': 'the platform could not be reached',
   'request-timeout': 'the platform did not answer in time',
   'streamerbot-off': 'Streamer.bot is not running or not connected, so the Kick count cannot be read',
@@ -171,7 +173,9 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     const s = store.getState(p);
     // waiting for a reconnect or a connection stays as it is: a stream changes nothing there
     if (s?.state === 'held' || QUIET.has(s?.state)) return;
-    store.setState(p, { state: 'held', reason: why, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: null, fails: s?.fails ?? 0, posts: s?.posts ?? 0 });
+    // a backoff still running is kept (a stream never shortens it); otherwise due once the stream ends
+    const later = Date.parse(s?.next_at ?? '') > nowMs() ? s.next_at : null;
+    store.setState(p, { state: 'held', reason: why, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: later, fails: s?.fails ?? 0, posts: s?.posts ?? 0 });
   };
 
   async function fetchOne(platform) {
@@ -194,16 +198,21 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     }
   }
 
-  /** The studio asked for an early read after "Connect again": the platforms waiting for a reconnect are due now. */
+  /** The studio asked for an early read after "Connect again": the platform named in the file, when it waits for a
+   *  reconnect, is due now. The file is removed only after the state is saved (a failed save retries next check). */
   function takeRecheck() {
     const f = path.join(dataDir, 'posting', RECHECK_NAME);
     if (!existsSync(f)) return;
-    try { rmSync(f, { force: true }); } catch { return; }
-    for (const p of PLATFORMS) {
+    let p = null;
+    try { p = JSON.parse(readFileSync(f, 'utf8'))?.platform ?? null; } catch { p = null; }
+    if (PLATFORMS.includes(p)) {
       const s = store.getState(p);
-      if (s?.state === 'needs-reconnect') store.setState(p, { state: s.state, reason: s.reason, lastTryAt: s.last_try_at, lastOkAt: s.last_ok_at, nextAt: null, fails: 0, posts: s.posts ?? 0 });
+      if (s?.state === 'needs-reconnect') {
+        store.setState(p, { state: s.state, reason: s.reason, lastTryAt: s.last_try_at, lastOkAt: s.last_ok_at, nextAt: null, fails: 0, posts: s.posts ?? 0 });
+        log(`analytics: ${p} read again after Connect again`);
+      }
     }
-    log('analytics: reading again after Connect again');
+    rmSync(f, { force: true });
   }
 
   /** Reads every platform that is due, one at a time; the stream is checked again before each. Never throws:

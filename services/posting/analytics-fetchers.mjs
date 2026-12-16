@@ -30,7 +30,7 @@ const ymd = (t) => new Date(t).toISOString().slice(0, 10);
 // Classified by cause: a refused or missing permission asks for "Connect again"; the network, a 5xx, a quota or rate
 // limit is a passing error that backs off.
 const RECONNECT = new Set(['reauth-needed', 'not-permitted', 'signed-out', 'unauthorized', 'analytics-scope-missing', 'insights-scope-missing',
-  'youtube-unauthorized', 'youtube-forbidden']);
+  'youtube-unauthorized']);
 const NOT_CONNECTED = new Set(['not-signed-in', 'no-page']);
 const QUOTA_REASONS = new Set(['quotaExceeded', 'rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded']);
 /** A reader's error -> CollectError with its state. */
@@ -40,7 +40,8 @@ export function classify(e) {
   const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'error';
   // the Google token endpoint: a 4xx answer (invalid_grant) needs a new sign-in; the network or a 5xx does not
   if (code === 'oauth-reauth-needed') return e.transient === true ? new CollectError('network-error') : new CollectError(code, 'needs-reconnect');
-  if (code === 'youtube-quota') return new CollectError('quota-exceeded');
+  if (code === 'youtube-quota') return new CollectError('quota-exceeded'); // no answer kept: the cautious reading
+  if (code === 'youtube-forbidden') return new CollectError('forbidden');
   if (code === 'network-failed') return new CollectError('network-error');
   if (RECONNECT.has(code)) return new CollectError(code, 'needs-reconnect');
   if (NOT_CONNECTED.has(code)) return new CollectError(code, 'not-connected');
@@ -51,11 +52,21 @@ const guard = (fn) => async (ctx) => { try { return await fn(ctx); } catch (e) {
 const clearOrHold = async (ctx) => { if (typeof ctx.stillClear === 'function' && !(await ctx.stillClear())) throw new CollectError('stream-live', 'held'); };
 const newestFirstThenTake = (list, key, n) => [...(list ?? [])].sort((a, b) => String(a?.[key] ?? '').localeCompare(String(b?.[key] ?? ''))).slice(-n);
 
-/** One Analytics/Data API answer that is not 2xx -> CollectError by cause. */
+/** One Analytics/Data API answer that is not 2xx -> CollectError by cause. Only a 401 or a missing permission asks
+ *  for Connect again; a disabled API or a plain forbidden is an error with its reason; a rate limit is not the daily
+ *  quota. */
+const SCOPE_REASONS = /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient.?scope/i;
 export function youtubeAnswerError(status, body) {
-  const reason = String(body?.error?.errors?.[0]?.reason ?? body?.error?.status ?? '');
-  if (status === 429 || QUOTA_REASONS.has(reason)) return new CollectError(reason === 'quotaExceeded' || reason === 'dailyLimitExceeded' ? 'quota-exceeded' : 'rate-limited');
-  if (status === 401 || status === 403) return new CollectError('analytics-scope-missing', 'needs-reconnect');
+  const e0 = body?.error;
+  const reason = String(e0?.errors?.[0]?.reason ?? '');
+  const detail = Array.isArray(e0?.details) ? e0.details.map((d) => String(d?.reason ?? '')).join(' ') : '';
+  const all = `${reason} ${String(e0?.status ?? '')} ${detail}`;
+  if (status === 401) return new CollectError('unauthorized', 'needs-reconnect');
+  if (reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') return new CollectError('quota-exceeded');
+  if (status === 429 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') return new CollectError('rate-limited');
+  if (SCOPE_REASONS.test(all)) return new CollectError('analytics-scope-missing', 'needs-reconnect');
+  if (/accessNotConfigured|SERVICE_DISABLED/.test(all)) return new CollectError('api-not-enabled');
+  if (status === 403) return new CollectError('forbidden');
   return new CollectError(`http-${status >= 500 ? '5xx' : '4xx'}`);
 }
 
@@ -72,6 +83,7 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
     const scopes = await auth.grantedScopes();
     if (!Array.isArray(scopes) || !scopes.includes(READONLY_SCOPE) || !scopes.includes(ANALYTICS_SCOPE)) throw new CollectError('analytics-scope-missing', 'needs-reconnect');
     const token = await auth.accessToken();
+    let lastAnswer = null;
     let refused = null; // the cap's or the shared budget's refusal (the channel reader turns any throw into network-failed)
     const f = async (url, init) => {
       const data = isApiRead(url, init);
@@ -79,11 +91,16 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
       let r;
       try { r = await fetchImpl(url, init); } catch (e) { if (e?.name === 'QuotaError') { refused = e; throw e; } if (data) yt.count(); throw e; }
       if (data) yt.count();
+      if (r && r.ok === false) {
+        // kept so a failure is classified by YouTube's own status and reason (the shared readers keep only a code)
+        let body = null; try { body = await (typeof r.clone === 'function' ? r.clone() : r).json(); } catch { body = null; }
+        lastAnswer = { status: r.status, body };
+      } else lastAnswer = null;
       return r;
     };
     const control = createYoutubeControl({ accessToken: async () => token, fetchImpl: f, now: () => nowMs });
     let ch;
-    try { ch = await control.channelStats({ refresh: true }); } catch (e) { throw refused ?? e; } finally { control.close?.(); }
+    try { ch = await control.channelStats({ refresh: true }); } catch (e) { throw refused ?? (lastAnswer ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : e); } finally { control.close?.(); }
     const totals = { subscribers: ch.subscribers, views: ch.views, videos: ch.videos };
     await clearOrHold(ctx);
     // the channel's last 28 days (YouTube fills the Analytics numbers a day or two late)
@@ -105,7 +122,10 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
     if (list.length) {
       await clearOrHold(ctx);
       const ids = list.map((v) => v.videoId);
-      const state = await readVideos({ ids, accessToken: token, fetchImpl: f });
+      let state;
+      try { state = await readVideos({ ids, accessToken: token, fetchImpl: f }); } catch (e) {
+        throw refused ?? (lastAnswer && !(e instanceof CollectError) ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : e);
+      }
       const pub = ids.filter((id) => state.get(id)?.privacy === 'public');
       let an = new Map();
       if (pub.length) {
@@ -113,7 +133,8 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
         const starts = pub.map((id) => Date.parse(state.get(id).publishedAt ?? '')).filter(Number.isFinite);
         const start = starts.length ? Math.min(...starts) : nowMs - 28 * DAY;
         try { an = await readAnalytics({ ids: pub, startDate: ymd(Math.min(start, nowMs)), endDate: ymd(nowMs), accessToken: token, fetchImpl: f }); } catch (e) {
-          if (e instanceof CollectError || e?.name === 'QuotaError' || (e instanceof AnalyticsError && e.code === 'analytics-scope-missing')) throw e;
+          if (e instanceof CollectError || e?.name === 'QuotaError') throw e;
+          if (e instanceof AnalyticsError && e.code === 'analytics-scope-missing') throw lastAnswer ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : e;
           an = new Map(); // the counts below are still kept
         }
       }

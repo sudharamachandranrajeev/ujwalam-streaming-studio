@@ -275,7 +275,7 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     const makeAuth = (mem) => ({ signIn: async () => { await mem.set('new-refresh-placeholder'); },
       grantedScopes: async () => [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], accessToken: async () => 'tok-placeholder' });
     const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ items: [{ id: MAIN }] }) });
-    const r = await probe({ actions: [...open, ...WAIT, 'ap-reconnect', ...WAIT, ...WAIT, ...WAIT, ...WAIT, ...WAIT, ...WAIT], ms: 14000,
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-reconnect', ...WAIT], // the probe waits while the page follows the sign-in (probeBusy)
       server: { analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: { grantedScopes: async () => [SCOPE] } } },
       seed: (d) => {
         mkdirSync(path.join(d, 'posting'), { recursive: true });

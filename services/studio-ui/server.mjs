@@ -42,7 +42,7 @@ import { readDashboardLink } from '../posting/dashboard.mjs';
 import { monitorView } from '../posting/monitor-owner.mjs';
 import { MONITOR_FLAG, keepPostingClient, keepPostingWhy } from '../posting/monitor-autostart.mjs';
 import { IG_FLAG } from '../posting/instagram.mjs';
-import { MAIN as MAIN_CHANNEL, readAccounts } from '../posting/accounts.mjs';
+import { MAIN as MAIN_CHANNEL, readAccounts, updateAccounts } from '../posting/accounts.mjs';
 import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, createRulesSource, describeMode, liveBlock, planAuto, rankerMinScore } from '../posting/auto-post.mjs';
 import { previewRules } from '../posting/preview.mjs';
 import { CLEANUP_FLAG, cleanupPlan, readKeepList, setKeep } from './recording-cleanup.mjs';
@@ -566,6 +566,7 @@ export function createStudioServer(opts) {
   // channel id nor the token is logged. opts.analyticsReconnect = { makeAuth(refreshStore), saveStore, fetchImpl } seams.
   const RECONNECT_TEXT = Object.freeze({
     'reconnect-other-channel': 'That Google account is a different channel; nothing changed. Sign in with the posting channel.',
+    'reconnect-channel-unconfirmed': 'The posting channel could not be confirmed; nothing changed. Try again.',
     'reconnect-scope-not-granted': 'Google did not allow everything Ujwalam asked for; nothing changed. Click Connect again and tick every box on the Google page.',
   });
   const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
@@ -585,17 +586,29 @@ export function createStudioServer(opts) {
       let granted = null; try { granted = await auth.grantedScopes(); } catch { granted = null; }
       const need = [UPLOAD_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE, ...(hadCaptions ? [CAPTIONS_SCOPE] : [])];
       if (!Array.isArray(granted) || !need.every((x) => granted.includes(x))) throw Object.assign(new Error('scope'), { code: 'reconnect-scope-not-granted' });
+      const unconfirmed = () => Object.assign(new Error('unconfirmed'), { code: 'reconnect-channel-unconfirmed' });
+      const meter = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
+      // channels.list mine=true for one sign-in -> its channel id, or null when the read fails (1 unit, shared budget)
+      const mineOf = async (a) => {
+        try {
+          const token = await a.accessToken();
+          const r = await meter('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+          const b = r.ok ? await r.json().catch(() => null) : null;
+          return Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' && b.items[0].id ? b.items[0].id : null;
+        } catch { return null; }
+      };
       let mainId = null;
       try { mainId = readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
-      let mine = null;
-      try {
-        const token = await auth.accessToken();
-        const f = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
-        const r = await f('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
-        const b = r.ok ? await r.json().catch(() => null) : null;
-        mine = Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' ? b.items[0].id : null;
-      } catch { mine = null; }
-      if (typeof mainId !== 'string' || !mainId || mine !== mainId || typeof held !== 'string' || !held) throw Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
+      if (typeof mainId !== 'string' || !mainId) {
+        // not learned yet: read it with the SAVED main sign-in (as Add channel does) and record it
+        mainId = await mineOf(seam.savedAuth ?? youtubeAuth());
+        if (!mainId) throw unconfirmed();
+        const learned = mainId;
+        updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = learned; });
+      }
+      const mine = await mineOf(auth);
+      if (!mine || typeof held !== 'string' || !held) throw unconfirmed();
+      if (mine !== mainId) throw Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
       await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
     } finally { held = null; }
     // the posting monitor reads YouTube again at its next check instead of after 6 h

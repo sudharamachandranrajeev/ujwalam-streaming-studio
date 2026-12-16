@@ -6275,18 +6275,24 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     totals). Growth charts are M4.
   - **Connect again guard (97da6b04):** after Google answers, the signed-in channel is read (channels.list mine=true,
     through the shared meter). The saved main posting sign-in is replaced only when that channel is the stored main
-    channel; a different channel, an unknown main channel or a failed read keeps the old sign-in and says so in plain
-    words. No channel id or token is logged.
+    channel; a different channel keeps the old sign-in and says so in plain words. Re-review: when the main channel id
+    is not stored yet, it is read with the saved main sign-in (as Add channel does) and recorded, then compared; if
+    that read or the new sign-in's read fails, nothing changes ("The posting channel could not be confirmed; nothing
+    changed. Try again."). No channel id or token is logged.
   - **Review fixes (2026-12-15):** a collector run never throws (logged, posting unaffected) and the monitor logs a
     stray rejected promise and keeps running; the stream is checked again before each platform and between per-post
-    reads (a stream that starts mid-run holds the rest); errors by cause: invalid_grant (a 4xx from the token endpoint),
-    insufficientPermissions and forbidden -> needs-reconnect; the network, a 5xx, quotaExceeded and rateLimitExceeded ->
-    error with backoff; Connect again keeps the old sign-in unless upload, youtube.readonly and yt-analytics.readonly
+    reads (a stream that starts mid-run holds the rest); errors by cause (re-review): invalid_grant (a 4xx from the
+    token endpoint), a 401 and insufficientPermissions/scope reasons -> needs-reconnect; a plain forbidden
+    (`forbidden`), accessNotConfigured/SERVICE_DISABLED (`api-not-enabled`), the network, a 5xx, the daily quota
+    (`quota-exceeded`) and a rate limit (`rate-limited`, kept apart from the quota) -> error with backoff, classified
+    from YouTube's own answer; Connect again keeps the old sign-in unless upload, youtube.readonly and yt-analytics.readonly
     were all given (and captions, when the old sign-in had them); captions are asked for only when held before or Reel
     captions are on; the page asks again until the sign-in has ended and hides the warning once a Connect again
     finished after the last read; on success the studio writes `posting/analytics-recheck.json` and the collector
-    reads the platforms waiting for a reconnect at its next check (5 min) instead of 6 h; a held run leaves
-    needs-reconnect and not-connected as they are; posts are the newest by upload time; `state.posts` replaces the
+    reads the platform it names (when waiting for a reconnect) at its next check (5 min) instead of 6 h, removing the
+    file only after the state is saved; a held run leaves needs-reconnect and not-connected as they are and keeps a
+    backoff still running; the monitor logs an uncaught exception's stack frames (never its message) and gives one
+    tray notice after 5 stray rejections; posts are the newest by upload time; `state.posts` replaces the
     COUNT DISTINCT, and an index on daily (platform, metric, date).
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
