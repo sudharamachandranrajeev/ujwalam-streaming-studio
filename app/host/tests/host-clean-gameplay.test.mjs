@@ -167,7 +167,7 @@ before(async () => {
 });
 
 // Every test leaves the shared host idle, also when it fails: a test that failed while recording or streaming left the
-// outputs active, and every later test failed on "outputs are active" (CI 2026-12-12, D530). Each test still
+// outputs active, and every later test failed on "outputs are active" (CI 2026-12-12, D539). Each test still
 // configures its own plan; this only ends what a failed one left running and clears its test loads.
 afterEach(async () => {
   if (!h) return;
@@ -594,7 +594,7 @@ test('the card unplugged at the start: the clean track does not start, H and V d
     await c.call('record.stop', {});
     await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
   } finally {
-    // the card plugged in again also when the check above failed: the tests after this one need it (D530)
+    // the card plugged in again also when the check above failed: the tests after this one need it (D539)
     await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }] });
   }
   // a project with no capture-card layer

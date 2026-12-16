@@ -11,11 +11,11 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXE as STUDIO_EXE, START_EXE } from '../app/studio/tools/build.mjs';
+import { EXE as STUDIO_EXE, POSTING_EXE, START_EXE } from '../app/studio/tools/build.mjs';
 import { changelogExcerpt, keepZipFor, releaseInfo, studioQmlFiles } from '../tools/package/build-alpha.mjs';
 import { KILL_SOUNDS, KILL_SOUND_META, OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
 import { peInfo } from '../tools/package/pe.mjs';
-import { clipMakerNote, importOpen, installedSpec, nodeOk, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
+import { clipMakerNote, importOpen, installedSpec, nodeOk, pidRunning, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
 import { CLIP_MAKER_FIX, clipTools } from '../services/studio-ui/record-clips.mjs';
 import { extractEntry, readZip, writeZip } from '../tools/package/zip.mjs';
 
@@ -340,7 +340,7 @@ test('launcher scripts: CRLF line endings, SPDX header, Install-Ujwalam.ps1 pars
   assert.equal(r.stdout.trim(), '0');
 });
 
-test('Install-Ujwalam.ps1 running check: only WMI "Call cancelled" is tried again; any other error stops at once with exit 8 (D530)', { skip: process.platform !== 'win32' && 'Windows PowerShell only' }, () => {
+test('Install-Ujwalam.ps1 running check: only WMI "Call cancelled" is tried again; any other error stops at once with exit 8 (D539)', { skip: process.platform !== 'win32' && 'Windows PowerShell only' }, () => {
   // The installer's own functions (read from the file by the PowerShell parser, not copied), with Get-ProcessTable,
   // the one WMI query, replaced by a stand-in that prints "call" each time it is asked and then throws or answers.
   const d = tmp('wmi');
@@ -628,11 +628,24 @@ test('launcher logs: the newest 10 launcher-*.log files are kept, other files un
   try {
     for (let i = 0; i < 13; i++) writeFileSync(path.join(d, `launcher-2026-11-${String(i + 1).padStart(2, '0')}T10-00-00-p${100 + i}.log`), 'x');
     writeFileSync(path.join(d, 'host-2026-11-01T10-00-00.log'), 'x');
-    const removed = pruneLaunchLogs(d);
+    const asked = [];
+    const removed = pruneLaunchLogs(d, 10, { running: (pid) => { asked.push(pid); return false; } }); // no launcher runs
     assert.deepEqual(removed, ['launcher-2026-11-01T10-00-00-p100.log', 'launcher-2026-11-02T10-00-00-p101.log', 'launcher-2026-11-03T10-00-00-p102.log']);
+    assert.deepEqual(asked, [100, 101, 102], 'only the logs past the newest 10 are checked, by the pid in their name');
     assert.equal(readdirSync(d).filter((n) => n.startsWith('launcher-')).length, 10);
     assert.ok(existsSync(path.join(d, 'host-2026-11-01T10-00-00.log')));
     assert.deepEqual(pruneLaunchLogs(path.join(d, 'none')), []);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('launcher logs: an old log whose -p<pid> is a running launcher is kept (D540 M1: it still writes it)', () => {
+  const d = tmp('launchlogs-run');
+  try {
+    for (let i = 0; i < 12; i++) writeFileSync(path.join(d, `launcher-2026-11-${String(i + 1).padStart(2, '0')}T10-00-00-p${100 + i}.log`), 'x');
+    assert.deepEqual(pruneLaunchLogs(d, 10, { running: (pid) => pid === 100 }), ['launcher-2026-11-02T10-00-00-p101.log']);
+    assert.ok(existsSync(path.join(d, 'launcher-2026-11-01T10-00-00-p100.log')), 'the running launcher\'s log stays');
+    assert.equal(pidRunning(process.pid), true, 'this process runs');
+    assert.deepEqual(pruneLaunchLogs(d, 10, { running: () => false }), ['launcher-2026-11-01T10-00-00-p100.log'], 'removed once it ended');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -689,12 +702,12 @@ test('app icon: .ico has all sizes as PNG entries, matches the generator, and sh
   assert.equal((ps.match(/\.IconLocation = \$iconLoc/g) ?? []).length, 3, 'the two start shortcuts and the setup shortcut (2026-11-18) set IconLocation');
   assert.match(readFileSync(path.join(REPO, 'tools', 'package', 'build-alpha.mjs'), 'utf8'), /put\('ujwalam\.ico'/);
   const cm = readFileSync(path.join(REPO, 'app', 'studio', 'CMakeLists.txt'), 'utf8');
-  assert.equal((cm.match(/res\/ujwalam\.rc/g) ?? []).length, 2, 'both exes get the .rc');
+  assert.equal((cm.match(/res\/ujwalam\.rc/g) ?? []).length, 3, 'the studio, start and posting tray (D540 M1) exes get the .rc');
 });
 
-test('app icon: the built studio and start exes carry an icon resource', (t) => {
-  const exes = [STUDIO_EXE, START_EXE].filter((f) => existsSync(f));
-  if (exes.length < 2) { t.skip('build the studio first (npm run build:studio)'); return; }
+test('app icon: the built studio, start and posting tray exes carry an icon resource', (t) => {
+  const exes = [STUDIO_EXE, START_EXE, POSTING_EXE].filter((f) => existsSync(f));
+  if (exes.length < 3) { t.skip('build the studio first (npm run build:studio)'); return; }
   for (const f of exes) {
     const ids = peResourceTypes(f);
     assert.ok(ids.includes(14) && ids.includes(3), `${path.basename(f)} has RT_GROUP_ICON and RT_ICON (types: ${ids})`);

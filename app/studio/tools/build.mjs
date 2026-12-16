@@ -17,6 +17,8 @@ export const BUILD_DIR = process.env.UJWALAM_STUDIO_BUILD ? path.resolve(process
 export const EXE = path.join(BUILD_DIR, process.platform === 'win32' ? 'ujwalam-studio.exe' : 'ujwalam-studio');
 // The windowless start stub the shortcuts run (src/start_stub.cpp; built by the same cmake project).
 export const START_EXE = path.join(BUILD_DIR, 'ujwalam-start.exe');
+// The posting monitor's tray program (src/posting_tray.cpp, D540 M1; the same cmake project).
+export const POSTING_EXE = path.join(BUILD_DIR, 'ujwalam-posting.exe');
 
 export function qtDir() {
   if (process.env.UJWALAM_QT_DIR) return path.resolve(process.env.UJWALAM_QT_DIR);

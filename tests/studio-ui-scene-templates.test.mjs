@@ -67,13 +67,15 @@ async function setup({ targets = TARGETS } = {}) {
     if (m === 'host.status') return { live: state.live };
     if (m === 'outputs.status') return {};
     if (m === 'capture.listTargets') { if (!targets) throw new Error('unknown method'); return targets; }
+    // reads (status and list calls from the apply or a background tick) are answered, never counted as writes
+    if (/\.(status|list[A-Za-z]*)$/.test(m)) return {};
     if (state.fail) throw new Error('host says no');
-    calls.push([m, p.scene?.id ?? p.scene, p.layer, p.scene?.canvas]);
+    calls.push([m, p?.scene?.id ?? p?.scene, p?.layer, p?.scene?.canvas]);
     return {};
   } };
   const flags = createFlags({ dataDir: dir }); // scene-builder is not switched on here: scenarios need no flag
   const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, assetsDir: dir, projectSync: createProjectSync({ file }), limits: { statusPollMs: 50 } });
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, assetsDir: dir, projectSync: createProjectSync({ file }), limits: { statusPollMs: 60_000 }, voiceSync: false, watchData: false });
   const { port } = await srv.listen();
   const cookie = await new Promise((resolve) => http.get({ host: '127.0.0.1', port, path: `/login?k=${KEY}` }, (res) => { res.resume(); resolve(res.headers['set-cookie'][0].split(';')[0]); }));
   const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).body.csrf;

@@ -168,7 +168,7 @@ describe('start and stop', () => {
     assert.deepEqual(await bots.stop(bot), { ok: false, reason: 'not-started-by-ujwalam' });
   });
 
-  test('stop: a taskkill that ends nothing (its time limit on a loaded PC) still ends the bot, directly (D530)', async () => {
+  test('stop: a taskkill that ends nothing (its time limit on a loaded PC) still ends the bot, directly (D539)', async () => {
     const { w, exe, dataDir, bot } = rig();
     const calls = [];
     const bots = createBots({ dataDir, gracefulMs: 400, config: { [bot]: { exe, args: IDLE } }, listProcesses: (e) => w.list(e),

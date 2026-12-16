@@ -5988,3 +5988,349 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   this rework (user's choice), a fresh Opus reviewer checks each diff against test-rules.md before merge.
 - **Bench:** recalibration approved by the user 2026-12-14.
 - **Done when:** 3 full CI runs in a row pass with no retries, the PC in normal use; evidence file; then the push.
+
+## D540 Posting status card: run the scheduling when Ujwalam did not (user 2026-12-15)
+
+- **Asked:** "there are no scheduled posts on any social media from Ujwalam ... implement a user friendly UI where the user
+  can run the scheduling if Ujwalam fails to do so."
+- **Changed:** a POSTING STATUS card at the top of Settings > Posting & growth (`posting-status.mjs`, route
+  `GET ui/api/posts/posting-status`, files only). YouTube: the next public time or "Held: <reason>", what YouTube gets
+  (every clip, or Instagram winners N a day with today's pick), and the last channel read with its real result.
+  Instagram: the next post and why (the gap after the last post, today's limit reached, due now), and "Today X of Y ·
+  N waiting · M behind plan · K will retry". A line "Posting pauses while Ujwalam is closed" after a close of an hour or
+  more (studio-exits.jsonl against the UI server's start). Buttons: "Schedule now", "Retry failed", "Check the channel
+  again", each with a busy text, a plain result line and Retry on failure, no confirm (D332). A "YouTube gets" choice
+  (Instagram winners / Every clip) and winners a day, saved with its own click through `POST ui/api/posts/auto/rules`
+  (a source-only edit leaves the other rules alone; the card's own save keeps the choice). The scheduling manager shows
+  one line per platform and "Schedule now" at its top.
+- **Schedule now:** `POST ui/api/posts/auto/schedule-now` writes the run-now request with `fill: true`. On its next tick
+  the chain makes the clips that wait on a read, a sign-in, a busy lock or a timeout due now (`fillWaiting`), then runs
+  the normal pass: the 60-minute gap, the day's caps, the quota day and the live check still apply. Refused while a
+  stream is live or starting, and with auto post off. No tray or background posting: posting runs only while Ujwalam is
+  open, and the card says so.
+- **Retry failed:** `POST ui/api/posts/retry-failed` puts every failed YouTube upload and Instagram post that can work
+  again back in its queue with a fresh try count; the permanent ones (YouTube) and the final ones (Instagram) keep their
+  own row and Retry. An Instagram retry keeps its container id, so a container already made is checked first and never
+  posted twice. Pacing still applies; the answer says when the next ones go.
+- **Reasons split:** the channel read's page cap stays `schedule-read-incomplete` and is the only one that says "raise
+  maxPages"; a malformed or partial answer and the read deadline are now `schedule-read-bad-answer` ("incomplete or
+  late; tried again in a few minutes"). The reader's message is logged with the wait and kept per channel as the last
+  read (`upload-queue.json` `lastRead`), also for the manual check. A revived Reel whose old reason was
+  `container-stuck` reads "Not posted yet: its last Instagram upload never finished, so it gets one fresh upload in its
+  turn" (display only; the revive itself is unchanged).
+- **Review fixes (fresh reviewer, same day):**
+  - Schedule now has a cooldown. It is refused (409 `schedule-now-cooldown`, plain text, `untilAt`) within 5 minutes
+    (BASE_DELAY_MS) of the last ask or of the last channel read try. A refused ask writes nothing.
+  - With posting off, the route is refused like every posting route (404 `posting-off`).
+  - Retry failed in winners mode (`youtubeSource: instagram-winners`) retries only promoted Instagram winners. The
+    others stay with "not an Instagram winner".
+  - A failed upload whose resumable session is older than a week (Google's session lifetime) is left for its own row
+    ("upload too old to resume safely; use Retry on that row after checking the channel"). The answer says why per
+    group (`skippedText`).
+  - A retried Instagram job keeps a due time that is still ahead. Otherwise it gets the next free pacing slot (the gap
+    rule with no pacing), never "now".
+  - A source-only "YouTube gets" save with no rules file of the user's own writes the card's default rules plus the
+    source. It never copies the shipped template as the user's own, so the card does not switch to "your own rules".
+  - "Held" counts only clips with no public time yet, or whose wait is still ahead. A channel read that keeps a slot
+    unchanged clears its old read wait.
+  - The closed line rounds total minutes first, so it never says "1 h 60 min".
+  - Each card button has its own busy text, result line and Retry. "Schedule now" says "Asked; the lines above show the
+    result". Error codes read as plain words. Lines keep their place when empty, and the manager's button has a fixed
+    width.
+- **Evidence:** `tests/posting-status.test.mjs` (builder on a fixed clock, held filter, reason split, fill refusals,
+  the cooldown, retry helpers with winners mode, old sessions and a second click, the Instagram retry slot, the rules
+  edit with and without a user file, the routes); `tests/posting-e2e.test.mjs` (a fill pass against the local fake
+  YouTube on an injected clock: read waits end, two uploads 60 minutes apart, the day cap holds, a second fill sends
+  nothing; a quota wait is not ended by a fill); `tests/studio-qml-posting.test.mjs` (card lines, per-button results,
+  the cooldown on its own row); updated reason codes in `tests/posting-auto-d375.test.mjs`.
+- **M1 posting monitor (user 2026-12-15: posting keeps running when the studio is closed; one poster only):**
+  - **What:** a small posting monitor, part of Ujwalam, that starts at Windows sign-in. "Keep posting when Ujwalam is
+    closed" (`posting-monitor`, Settings > Posting & growth) is ON by default. It runs the same posting chain as the
+    studio (`createPostChain`, unchanged) on its own 5 s timer: `services/posting/monitor.mjs` under the installed
+    Node.js runtime. Its tray program `ujwalam-posting.exe` (`app/studio/src/posting_tray.cpp`, Win32, static C++
+    runtime) starts it with no console window. The tray menu has "Open dashboard" (M1: opens the studio), "Pause
+    posting" / "Resume posting" and "Quit". The tooltip says on, paused, or waiting while a stream is live.
+  - **One poster:** the monitor writes `posting/monitor.json` with pid, process start time, token and a heartbeat every
+    30 s (`monitor-owner.mjs`). The record is alive only with a live pid, a matching start time (a reused pid is never
+    trusted; the monitors check it, the studio side does not: review item 5) and a beat younger than 90 s. While it is
+    alive, the studio's chain does not run (`posting-switch.mjs`).
+    The studio forwards its host outputs status (`studio-outputs.json`, at most every 2 s) and hands over finished clip
+    jobs (`monitor-inbox/`). Stop all pauses the monitor. A crashed or hung monitor goes stale and the studio posts
+    again; a second monitor is refused. Both processes run each pass inside `posting/pass.lock`, so a hand-over never
+    overlaps two passes (Instagram included). A Schedule now / Run auto-post now ask taken on a refused pass is kept.
+  - **Live hold:** the monitor posts only with a fresh forward (no live sink) or with no studio host running. A running
+    host with no fresh forward, or an unreadable `host.json`, reads as unreadable and the chain holds (fail closed).
+    Another installed copy's running host holds too (review item 3).
+  - **Buttons:** Schedule now, Retry failed and Check the channel again already work through files and queue rows, so
+    they reach whichever process runs the chain. The status card shows a "Posting monitor:" line, and the closed line
+    is dropped when the monitor ran through the close.
+  - **Start at sign-in:** this user's Run value "Ujwalam posting" = `"<root>\ujwalam-posting.exe"`. It is written by
+    Setup on a fresh install, and on an update that found it; an update of a copy whose user turned the setting off
+    leaves it off. The toggle writes or removes it (`monitor-autostart.mjs`; a checkout is never registered) and asks a
+    running monitor to quit. The uninstall closes the monitor and removes the value when it starts this copy. Setup
+    closes the monitor without asking before it installs (a polite close: the tray asks the monitor to stop) and
+    starts it again after a good install.
+  - **Memory (measured, `docs/evidence/2026-12-15-d540-posting-monitor-m1.md`):** budget under 80 MB working set
+    for both. Idle Node.js with the monitor loaded holds about 71 MB of working set (23 MB private); the Win32 tray
+    adds 16 MB (2.4 MB private). The PowerShell NotifyIcon tray alone was 88 MB (69 MB private), so it was not used.
+    Node flags (`--max-semi-space-size=1`, `--v8-pool-size=1`, `--lite-mode`, `--jitless`) saved at most 1.5 MB and are
+    not used. Without help the pair is about 87 MB, so the tray hands idle pages back to Windows 60 s after the start
+    and every 10 minutes after (`SetProcessWorkingSetSize -1, -1`): measured 41-49 MB for both over 10 minutes in the
+    installed layout (about 72 MB in the first minute), private bytes about 33 MB.
+  - **M2 (built, see "M2 posting dashboard" below):** the dashboard adds its 127.0.0.1 server (with a token) to the same process. M1 opens no network
+    listener.
+  - **Review fixes (fresh reviewer, 2026-12-15, "fix first", 12 items):**
+    1. Every host status reaches the studio's chain in both modes (`chain.observe`); when the monitor takes over, a
+       studio pass in progress stops at its next step (`chain.pausePasses(true)`; an upload at its next chunk, kept
+       queued for the monitor), and runs again when the studio posts again.
+    2. The Settings toggle starts the tray through a go-between that ends at once (`start-detached.mjs`), so closing
+       the studio (a tree kill of the UI server) never ends the tray.
+    3. What the live hold checks (the hint "Nothing is posted while you stream" stays): this data folder's studio
+       (the forward) and host (`host.json`), and every running `ujwalam-host.exe` whose program path is under a known
+       install root (the registered one, the older default and this copy's). The tray scans the processes every 10 s
+       and sends the list to the monitor; a host whose path cannot be read, an unreadable scan, or no scan younger than
+       30 s holds posting. A host run from a repo checkout is not counted (a developer build, as `tools/live-check.mjs`).
+    4. A dead holder of the pass or schedule lock is judged by pid and process start time (a reused pid is dead; an
+       unreadable start is not). A stop tells the pass to stop and waits for it (at most 8 s) before the owner record
+       goes. A pass lock refused for 15 minutes in a row shows one tray notice and a tooltip.
+    5. The studio side never asks Windows for a start time (no PowerShell call on the launcher's tick or the card):
+       it decides by a live pid and a fresh heartbeat; the start-time check runs only in the monitor.
+    6. The heartbeat is timed by a clock that never goes back; after a gap longer than 90 s (sleep, a hang) the
+       monitor claims the record again before the chain runs, and stops when another monitor owns it.
+    7. A heartbeat stops the monitor only on a whole record with another token; a torn or missing record is tried
+       again; the write re-reads the record and checks the token right before the rename.
+    8. The tray waits on the monitor's process handle (`RegisterWaitForSingleObject`), not on the end of its pipe, and
+       Node inherits only its two pipes and the log file (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
+    9. Setup closes the monitor before it knows whether Ujwalam can be closed; when the install does not go ahead it
+       starts the monitor again (`DeinitializeSetup`).
+    10. The host start check is one-way: a `host.json` written long after the process started still holds (fail
+        closed); only a process started after the file is another program.
+    11. A quit request counts only while the setting is off (a quick off-on keeps the monitor).
+    12. `reg.exe` and `powershell.exe` run by their System32 paths; a hand-over is taken only for a run folder inside
+        this data folder's clips root (real paths, prefix check).
+  - **Re-review fixes (same reviewer, 2026-12-15, 8 findings; they replace items 2 and 3 above where they differ):**
+    1. Every start-time check is one-way: a recorded start (Node's clock origin, `host.json`'s `startedAt`) is taken
+       some time after Windows created the process, so only an OS start more than 5 s AFTER it proves a reused pid.
+       A slow Node start (OS start well before the record) is the same process: the owner stays alive and its pass or
+       schedule lock is never taken over.
+    2. The live hold counts every running `ujwalam-host.exe` except this data folder's own host (judged by `host.json`
+       and the studio's forward) and a host proven to run from a repo checkout (a `.git` folder or worktree file above
+       the program). Any other folder holds, a portable copy and an install no list knows included. The monitor no
+       longer reads the install roots.
+    3. A second tray of the same data folder (the switch turned off and on again) waits up to 30 s for the first to end
+       (its mutex, now one per data folder; an abandoned mutex counts as free), then runs; the switch reports "started"
+       only when the tray's hand-over reports success (its exit code).
+    4. `runPowerShell` (install roots for other tools) runs PowerShell by its System32 path, never from PATH; the
+       monitor no longer calls it, so nothing blocks its start.
+    5. The monitor never asks PowerShell for a start time on its tick: the host's start time comes from the tray's
+       scan (pid, start, path every 10 s). A `host.json` pid missing from a scan that arrived more than 5 s after the
+       host's start is no host now. An unreadable start time elsewhere (the studio's Open dashboard click) is asked again only after 60 s.
+    6. No Microsoft document says `taskkill /T` checks creation times; it may follow parent pids, so a later process of
+       the studio's tree with a recycled pid could pull the tray in (pid reuse and parent pids: Raymond Chen,
+       devblogs.microsoft.com/oldnewthing/20150403-00/?p=44313). The tray now detaches itself: `ujwalam-posting.exe
+       --detach` starts a new copy with Windows Explorer as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`; the new
+       copy gets Explorer's token and job too) and ends with exit 0 (or 5 when it could not). The Node go-between is
+       gone. With no Explorer (no shell) it starts the copy as its own child.
+    7. When the monitor ends, the tray cancels the reader thread's blocked read until the thread ends (at most 50 tries
+       of 100 ms), so a cancel that lands between two reads is repeated.
+    8. With `UJWALAM_HEADLESS=1` (tests) the tray shows no icon.
+  - **Third review fixes (same reviewer, 2026-12-15, 8 findings; they replace re-review items 2, 3 and 6 where they
+    differ):**
+    1. A host counts as a repo checkout's only with proof: no install root above it (`ujwalam-install.json` or
+       `current.txt`), the repo build layout `<repo>\out\...\build\ujwalam-host.exe`, and `<repo>\.git` with
+       `<repo>\package.json` named `ujwalam`. A `.git` higher up (a dotfiles repo, `C:\.git`) never exempts a host.
+    2. The detach test never ends a process by a bare pid: it asks the fake monitors to end (the stop file, capped)
+       and ends only a process with the same pid AND creation time whose program lies inside the test's folder.
+    3. The fake monitor writes start and end lines; the test checks that the second monitor started after the first
+       ended, with no other start between.
+    4. No more relaunch under Explorer (`--detach` and `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` are gone: a pattern
+       that malware also uses, and the host program already had a false positive). The UI server starts the tray as a
+       plain detached child, and the launcher's tree kill spares it: the launcher marks its UI server with the tray's
+       path (`child.spareExes`), and `kill-tree.mjs` then walks the tree itself from one process list (pid, parent pid,
+       creation time, program path). A process is a child only when its parent pid matches and it was created no
+       earlier than that parent (a recycled pid never adopts a process); the tray (by its full path under the install)
+       and everything below it are left alone; `taskkill /F` runs only for the pids found, without `/T`; a child
+       started during the kill is caught by a second look (at most 3). When the process list cannot be read, the whole
+       tree is ended as before. The tray gets no session secret (tokens, keys and the parent-pipe marker are dropped
+       from its environment).
+    5. The tray stamps each scan with its own UTC time (`hosts @<ms> ...`); the monitor counts a scan only while it
+       is fresh by its own clock that never goes back AND by that stamp against the wall clock, and the host check
+       compares `host.json` with that stamp. A line without a stamp holds.
+    6. The Settings switch logs "handed over to the tray program" (Windows started it), not "started": an older tray of
+       the same data folder may hold the job for up to 30 s.
+    7. The tray's mutex name is made from the data folder's full path (`GetFullPathNameW`), without a trailing
+       separator, in lower case: one data folder written two ways is one tray.
+    8. The fake monitor ends when the test's folder is gone, and the test's clean-up writes the stop file before it
+       removes the folder.
+  - **Fourth review fixes (same reviewer, 2026-12-15; they replace third-review item 4):**
+    1. The launcher starts the tray, not the UI server. The UI server asks over its IPC channel (the pattern of the
+       update clicks); the launcher writes the Run value and starts `ujwalam-posting.exe` detached, as its own child,
+       without the session secrets, and replies `{ ok, code }` (`handed-over`, `not-started`, `off`, `not-installed`,
+       `no-tray-exe`, `failed`). Nothing ends the launcher's process tree: `ujwalam-start.exe` waits for it (no job
+       object), the launcher ends each of its children with that child's tree, and the installer ends processes by
+       pid without `/T`. So the tray is in no tree that is ever ended. The tree walk of the third round is reverted:
+       `kill-tree.mjs` is back to `taskkill /T` (no process list on the launcher's loop). A UI server without a
+       launcher applies nothing and logs why (`no launcher`).
+    2. (Process-list encoding) moot after the revert; the one process list left, in the heavy test, sets UTF-8 output.
+    3. The install root and the data folder come from the launcher (`installedRoot(REPO)`, its `--data-dir`), so a UI
+       server swapped in from `<data>\live\releases\` gets the same Run value and tray.
+    4. The heavy test: this test process plays the launcher; the fake UI server runs from a release folder, asks over
+       real IPC, and is ended with `killChildTree`; the tray (the launcher's child) and its monitor live on, the
+       server's worker ends. The stop file is written right after the second start; the second tray is read from the
+       second monitor's parent; the fixtures' lifetime and every wait's cap come from one constant.
+    5. A stale comment on the scan's time in `monitor-owner.mjs` is corrected.
+  - **Fifth review fixes (same reviewer, 2026-12-15):**
+    1. The launcher's event loop never waits on another program for the toggle: `reg.exe` runs with `execFile` (async,
+       System32 path, hidden, 15 s timeout), the tray with `spawn`. The launcher applies changes one at a time, in order
+       (one queue per launcher, shared by every UI server process); while one runs only the newest waiting change is
+       kept, and the changes it replaced are answered `superseded`. So the Run value always ends as the switch's last
+       position.
+    2. A fake launcher as its own process (the real queue and tray start) ends its UI server's tree and exits; the
+       tray and its monitor keep running. `launch.mjs` exports the two pieces `spawnUi` uses (`uiServerEnv`, the
+       launcher-link marker; `uiKeepPosting`, the queue with `installedRoot(REPO)`), and the UI server links only when
+       that marker is set.
+    3. The test fixtures end on the test's signal (stop or quit file, or the temp folder removed); an orphan guard of
+       10 min, far above the sum of every wait of the test (about 4 min), ends them otherwise and is logged as such;
+       the test checks that each monitor ended on its stop.
+    4. `ujwalam-start.exe` opens the launcher log with `FILE_SHARE_DELETE`, so a later start's log tidy can remove an
+       old log that a running launcher still writes.
+  - **Sixth review fixes (same reviewer, 2026-12-15; after `ci/load-rework` was merged in, CI rework renumbered D539):**
+    1. The detach test follows `docs/procedures/test-rules.md` (D539): each wait is for a signal and fails by name only
+       after at least a minute (file waits) or a minute of process lists (each list stopped after 20 s); the whole test
+       is bounded by its node:test timeout (300 s); the fixtures' 10 min orphan guard stays above that plus the
+       clean-up.
+    2. (none: the list given for this round has no item 2)
+    3. One constant sets the toggle's waits: `REG_TIMEOUT_MS` (15 s per reg.exe call); the longest apply is two calls;
+       a UI server waits 3 times that for the launcher's answer (one apply running, then its own, plus the IPC).
+    4. The launcher log tidy (`run-installed.mjs pruneLaunchLogs`) keeps an old log whose `-p<pid>` is a running
+       process (that launcher still writes it).
+    5. The detach test's clean-up ends every listed process whose program is inside its temp folder, each only while
+       its pid still has the listed creation time (checked in the same PowerShell call), and removes the folder
+       without throwing.
+    6. `tests/posting-keep-posting.test.mjs` is skipped off Windows (reg.exe, the Run key).
+    7. `launch.mjs spawnUiServer` starts a UI server process with the launcher-link marker and serves its toggle from
+       the launcher's queue; `spawnUi` and the detach test's fake launcher both use it; its test checks what it does
+       through a fake spawn (the source-text check is gone).
+  - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
+    `tests/posting-monitor-detach.test.mjs` (the real tray program, started by the launcher for a swapped-in UI server,
+    outlives the tree kill of that server, while the server's other child ends; a second start waits for the first
+    tray and takes over),
+    `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.
+- **M2 posting dashboard (approved D540 plan, 2026-12-15):**
+  - **What:** a small local web page served by the posting monitor's own process (`services/posting/dashboard.mjs`,
+    pages in `services/posting/dashboard/`; no new process). Views: Now (on, waiting and why, or paused; the next
+    post per platform; an upload's percent and time left), Queue (what is left per platform and when), Posted (the
+    newest 50, YouTube with a watch link) and Errors (the reason in plain words, Retry and Clear per row). "Schedule
+    now" (its 5-minute cooldown) and "Retry failed" at the top. Plain scripts, safe DOM, no CDN, the studio's theme
+    colours. The page refreshes at most every 5 s and not while its tab is hidden.
+  - **Security:** 127.0.0.1 on a random free port; a random token per monitor start, never written or logged. The
+    one-time link `/open?c=<code>` (code in `posting/dashboard.json` with the port and pid; used once, at most 2
+    minutes old; handed out only when the pid is the monitor owner's and running) sets a random session id (never
+    the token) in the HttpOnly SameSite=Strict cookie `ujw_dash_<port>`. Every request needs the token or a session;
+    another Host gets 421 (DNS rebinding); Sec-Fetch-Site must be same-origin or none; no CORS; a POST needs
+    `x-ujwalam-dash: 1`, JSON (at most 4 KB, else 413) and its own Origin. Strict CSP; the studio server's
+    timeouts and a 16-connection cap. Hardened after the security review of the first M2 commit (same day).
+  - **Writes:** only on a click (D332). All are refused with posting off. Schedule now, Retry failed and Retry are
+    refused while a stream is live or the state is unreadable (the monitor's own live view); the page then shows them
+    disabled with the reason as text. Clear takes a failed
+    post out of its queue and is not live-gated, as the studio's Remove.
+  - **Open dashboard:** the tray's menu item opens a fresh one-time link in the default browser (`explorer.exe`; the
+    studio when the dashboard is not up). Settings > Posting & growth has an "Open dashboard" row; the UI server hands it the link
+    (`GET ui/api/posts/dashboard-link`) only while the monitor runs.
+  - **Review fixes (2026-12-15, two security reviews):** link codes overlap (each valid until its own time + 2 min,
+    used once; the studio hands out one only with 30 s left; a clock moved back neither stretches nor stalls them);
+    session cookie Max-Age 12 h (also ended by the server), other `ujw_dash_*` cookies expired on `/open`, 431 on a
+    header overflow; studio-server limits (timeouts, 16 connections, 8 KB headers, 4 KB bodies with 413);
+    `%SystemRoot%\explorer.exe` by absolute path with a spawn-error fallback to the studio; row Retry checks live
+    first with no await before the change; upload tasks carry an owner, so a crashed upload is not shown as running
+    (its note: the poster picks it up again); the page shows Schedule now, Retry and (with posting off) Clear
+    disabled with the reason, and the header says "Off: posting is off (Ujwalam Settings > Features)".
+  - **Evidence:** `tests/posting-dashboard.test.mjs`; memory, screenshots (headless Edge, kept in scratch) and
+    UNVERIFIED items in `docs/evidence/2026-12-15-d540-posting-dashboard-m2.md`.
+- **M3 analytics collector (approved D540 plan, 2026-12-15):**
+  - **What:** audience numbers read inside the posting monitor's own process (`services/posting/analytics-collector.mjs`,
+    readers in `analytics-fetchers.mjs`; no new process). First read 10 minutes after the monitor starts, then every
+    6 hours, one platform at a time, never while a stream is live or the stream state cannot be read (the monitor's
+    own live view, as the posting chain). Each platform on its own: a failure is stored with a plain-words reason and
+    backs off (15 min, doubling, at most 6 h); it never stops posting or another platform.
+  - **Storage:** `<data>/posting/analytics-monitor.sqlite` (node:sqlite), written by the monitor only; the studio opens
+    it read only. Kept forever: `daily` (date, platform, metric, value, source, fetched_at; the day's latest reading),
+    `post_stats` (platform, media id, date, posting queue id, views, likes, comments, shares, watch minutes), `state`
+    per platform, `yt_units` per Pacific day.
+  - **Platforms (existing clients reused):** YouTube channel subscribers, views and videos (youtube-control
+    `channelStats`), the last 28 days' views, watch minutes and new subscribers (Analytics API), per posted video
+    (`readVideos`/`readAnalytics`, the post store's uploads); Instagram followers (counters-direct), one day's reach
+    and per Reel insights (`readReelInsights`); Facebook Page followers and, when allowed, one day's reach;
+    Twitch followers (counters-direct, refresh token rotated under the shared lock); Kick from the Streamer.bot global
+    in `data/counters.json` (D508) through a short read-only connection; TikTok `not-set-up`.
+  - **States:** ok, needs-reconnect, not-connected, not-set-up, error, held. YouTube needs youtube.readonly and
+    yt-analytics.readonly on the posting sign-in; without them it is `needs-reconnect` and nothing is fetched.
+  - **Quota:** every YouTube request is counted before it is sent: at most 60 a Pacific day for analytics, and each
+    is also charged to the shared daily budget (`quota-budget.mjs` meter), so uploads keep their reserve.
+  - **Connect again:** Settings > Posting & growth shows "Connect again" only while YouTube is `needs-reconnect`. On
+    the click Google opens in the browser and asks for upload, captions, youtube.readonly and yt-analytics.readonly;
+    the new sign-in replaces the main posting sign-in (`GET ui/api/posts/analytics`, `POST
+    ui/api/posts/analytics/reconnect-youtube`). Nothing asks for a sign-in on its own.
+  - **Dashboard:** `GET /api/analytics` and an Analytics view (per platform: state, last read, next read, latest
+    totals). Growth charts are M4.
+  - **Connect again guard (97da6b04):** after Google answers, the signed-in channel is read (channels.list mine=true,
+    through the shared meter). The saved main posting sign-in is replaced only when that channel is the stored main
+    channel; a different channel keeps the old sign-in and says so in plain words. Re-review: when the main channel id
+    is not stored yet, it is read with the saved main sign-in (as Add channel does) and recorded, then compared; if
+    that read or the new sign-in's read fails, nothing changes ("The posting channel could not be confirmed; nothing
+    changed. Try again."). Third review (2026-12-16): when Google refuses the saved sign-in itself (invalid_grant or
+    none stored), the newest video Ujwalam posted on main (ledger, uploads.json or queue says main) is read with the
+    NEW sign-in (videos.list part=snippet); its channel must be the new sign-in's own channel, then the id is recorded
+    and the sign-in saved; another owner is refused (`reconnect-other-channel`), a failed read changes nothing. With no
+    main video, the page names the new sign-in's channel and shows one button in Settings > Posting, "Use this
+    channel for posting" (one click, no typed yes, D332), which saves it and records the id
+    (`POST /ui/api/posts/analytics/use-channel`). The earlier pointer to Settings > Connections was wrong: that page
+    stores the stream sign-in, not the posting one. When the saved sign-in's permissions cannot be read, captions count as held and the new sign-in must keep them.
+    No channel id or token is logged.
+  - **Review fixes (2026-12-15):** a collector run never throws (logged, posting unaffected) and the monitor logs a
+    stray rejected promise and keeps running; the stream is checked again before each platform and between per-post
+    reads (a stream that starts mid-run holds the rest); errors by cause (re-review): invalid_grant (a 4xx from the
+    token endpoint), a 401 and insufficientPermissions/scope reasons -> needs-reconnect; a plain forbidden
+    (`forbidden`), accessNotConfigured/SERVICE_DISABLED (`api-not-enabled`), the network, a 5xx, the daily quota
+    (`quota-exceeded`) and a rate limit (`rate-limited`, kept apart from the quota) -> error with backoff, classified
+    from YouTube's own answer; Connect again keeps the old sign-in unless upload, youtube.readonly and yt-analytics.readonly
+    were all given (and captions, when the old sign-in had them); captions are asked for only when held before or Reel
+    captions are on; the page asks again until the sign-in has ended and hides the warning once a Connect again
+    finished after the last read; on success the studio writes `posting/analytics-recheck.json` and the collector
+    reads the platform it names (when waiting for a reconnect) at its next check (5 min) instead of 6 h, removing the
+    file only after the state is saved (the file is written atomically; an unreadable one is no request; a failure
+    taking it never blocks the reads); a held run leaves needs-reconnect and not-connected as they are; the monitor
+    logs an uncaught exception's "at" frames only, each path cut to its file name, and gives one tray notice after 5
+    stray rejections; per-video statistics read only the main channel's videos (the report is channel==MINE; YM4
+    added channels' videos are left out), and a refused per-video report keeps the totals unless it is a sign-in
+    problem; posts are the newest by upload time; `state.posts` replaces the
+    COUNT DISTINCT, and an index on daily (platform, metric, date).
+  - **Third review (2026-12-16):** a video's channel comes from the ledger note, uploads.json `posted[].account` or
+    the queue item (an added channel wins over main); the chain now notes the channel also when a clip turns out to be
+    uploaded already (both paths), so an added channel's video never enters main's per-video report; dropped per-video
+    watch time and shares are logged once until a read works again; the crash log cuts paths with spaces from "(" or
+    line start to the last separator; "early-read request was not taken" is logged once; a failed rename deletes its
+    .tmp file.
+  - **Fourth review (2026-12-16):** the "Use this channel for posting" choice lasts 15 minutes and is checked again at
+    the click (a different main id on record or a saved sign-in that works again refuses it); an unreadable posted-video
+    list is "could not be confirmed", never a choice; up to 4 newest main videos are read in one call (a deleted one is
+    skipped); the id is recorded before the save and put back if the save fails; a Connect again running keeps its
+    status; crash-log frames keep only what follows the last separator.
+  - **Fifth review (2026-12-16):** Connect again reads the posted list and the channel list strictly (a file that exists
+    but cannot be read is "could not be confirmed", never "nothing posted" or "main only"); updateAccounts never rewrites
+    a list it cannot read, and the main id is checked inside that write; at least half of the newest main videos must come
+    back and every owner must be the new channel (uploads are private); at the click only Google's refusal of the saved
+    sign-in counts as gone, a network error asks to click again; a click in flight blocks Connect again and a second
+    click, keeps the offer, and a failed save only undoes its own id; the held token leaves memory after 15 minutes even
+    unseen; the already-uploaded path reads the sha from post.json when the item has none and never stops the pass on a
+    clips-list write; crash-log frames keep the function name.
+  - **Sixth review (2026-12-16):** an id that is already an added channel is never recorded or offered as main (one-click
+    choice, video-owner match and the click itself); clearing the choice stops its timer and drops the held token.
+    UNVERIFIED: channels.list mine=true with an upload-only token; one real check with the user.
+  - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
+    the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
+    not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps
+    `readReserveUnits` (100) for reads, so an upload is never admitted against units these reads used.
+  - **Evidence:** `tests/posting-analytics-m3.test.mjs`, `tests/studio-qml-posting.test.mjs`; memory and UNVERIFIED
+    items in `docs/evidence/2026-12-15-d540-analytics-m3.md`.
+  - **M4 (2026-12-16, T4 approved):** growth dashboard charts and rule-based insights in `services/posting/analytics-growth.mjs` and `services/posting/dashboard/charts.js`; evidence in `docs/evidence/2026-12-16-d540-growth-m4.md`.

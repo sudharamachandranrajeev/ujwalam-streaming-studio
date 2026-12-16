@@ -232,4 +232,12 @@ if(WIN32)
 	if(MSVC)
 		target_compile_options(ujwalam-start PRIVATE /W4 /permissive- /utf-8)
 	endif()
+	# ujwalam-posting.exe (D540 M1): the posting monitor's tray icon; starts services/posting/monitor.mjs with no console
+	# window (src/posting_tray.cpp). Win32 only, no Qt, static C++ runtime (it runs from the install root, as above).
+	add_executable(ujwalam-posting WIN32 src/posting_tray.cpp res/ujwalam.rc)
+	target_link_libraries(ujwalam-posting PRIVATE shell32 user32)
+	set_property(TARGET ujwalam-posting PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+	if(MSVC)
+		target_compile_options(ujwalam-posting PRIVATE /W4 /permissive- /utf-8)
+	endif()
 endif()

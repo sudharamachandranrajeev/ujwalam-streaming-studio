@@ -201,7 +201,7 @@ class HeartbeatTests(unittest.TestCase):
     """D502 review 3: a child without its own progress repeats the step's last progress line, saying what it does,
     only while it is alive and its processor time rises past its start-up (STARTUP_CPU_SEC).
 
-    D530: the child's processor seconds come from a reader passed to run_tool (cpu_sec). A scripted reader fixes the
+    D539: the child's processor seconds come from a reader passed to run_tool (cpu_sec). A scripted reader fixes the
     readings, so the rule is checked without racing the child's start-up against the beat window (under full CI load a
     real Python start-up spanned two 0.5 s looks and its loading counted as work). Each child runs until the reader has
     been asked for every reading (a file it waits on), not for a fixed time."""

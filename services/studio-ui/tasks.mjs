@@ -377,6 +377,8 @@ export function stepOf(t) {
 // process started at another time (a reused pid). Row age alone never ends a task (D502 review 4: the rows are
 // rewritten only on host status ticks, so a host that stops answering for a while must not end live jobs).
 export const STALE_NOTE = 'Ended without finishing: the program running it closed or crashed. Unfinished clip work runs again by itself when Ujwalam starts.';
+/** An upload task (the posting chain) whose program ended: the poster sends that upload again on its next pass. */
+export const UPLOAD_STALE_NOTE = 'Ended without finishing: the program sending it closed or crashed. The poster picks the upload up again by itself.';
 export const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
 /** This process as a task owner: its pid and its start time (ms, whole). */
 export const SELF_OWNER = Object.freeze({ pid: process.pid, startMs: Math.round(performance.timeOrigin) });
@@ -386,7 +388,7 @@ export function reconcileTask(t, now, alive = pidAlive, self = SELF_OWNER) {
   if ((t?.state !== 'running' && t?.state !== 'waiting') || !t.owner?.pid) return t;
   const reused = t.owner.pid === self.pid && Number.isFinite(t.owner.startMs) && t.owner.startMs !== self.startMs;
   if (alive(t.owner.pid) && !reused) return t;
-  return { ...t, state: 'failed', stale: true, note: STALE_NOTE, controls: [] };
+  return { ...t, state: 'failed', stale: true, note: t.kind === 'upload' ? UPLOAD_STALE_NOTE : STALE_NOTE, controls: [] };
 }
 const RANK = { running: 0, waiting: 1, failed: 2, done: 3 };
 const order = (a, b) => RANK[a.state] - RANK[b.state]

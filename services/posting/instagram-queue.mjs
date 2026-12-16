@@ -74,6 +74,10 @@ export const IG_REASON_TEXT = Object.freeze({
   'media-processing-retry': 'Not posted yet: Instagram could not process the video; a cleaned-up copy is sent at its next try',
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
+/** D540: a stuck upload revived by sync keeps its old reason code (the revive tests rely on it); shown as it is now. */
+export const IG_REVIVED_TEXT = 'Not posted yet: its last Instagram upload never finished, so it gets one fresh upload in its turn';
+/** Plain words for a job's reason as the lists show it (a revived stuck job reads as waiting, not as failing now). */
+export const igJobReasonText = (job) => (job?.state === 'waiting' && job.revived === true && job.reason === 'container-stuck' ? IG_REVIVED_TEXT : igReasonText(job?.reason));
 
 function writeJsonAtomic(file, obj) {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -449,11 +453,12 @@ export function createInstagramPoster(opts) {
     const items = queue.items();
     const n = (s) => items.filter((i) => i.state === s).length;
     const waiting = items.filter((i) => i.state === 'waiting');
-    const reason = waiting.find((i) => i.reason)?.reason ?? null;
+    const withReason = waiting.find((i) => i.reason) ?? null;
+    const reason = withReason?.reason ?? null;
     // D530: the real next try (never a planned time that is already past)
     const first = [...nextTries().values()].map((x) => x.at).sort((a, b) => a - b)[0];
     return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), story: n('story'), nextAt: first === undefined ? null : iso(first),
-      lastPostedAt: queue.lastPostedAt(), reason, reasonText: igReasonText(reason), supplyNote: supplyNote() };
+      lastPostedAt: queue.lastPostedAt(), reason, reasonText: igJobReasonText(withReason), supplyNote: supplyNote() };
   }
 
   // auth/net: the same sign-in and test seams for the insights reader (Instagram winners, 2026-11-26)
@@ -465,14 +470,51 @@ export function createInstagramPoster(opts) {
  *  instagram.json and the schedule seed. -> Map(id -> { at, afterCurrent }); empty when the queue cannot be read. */
 export function readIgNextTries(dataDir, { nowMs = Date.now(), cfg = null, seed = null } = {}) {
   try {
-    const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME));
-    let c = cfg; if (!c) { try { c = loadIgConfig(); } catch { c = null; } }
-    let sd = seed;
-    if (sd === null) { try { const sc = loadScheduleConfig(DEFAULT_SCHEDULE, { userFile: userScheduleFile(dataDir) }); sd = Number.isFinite(sc?.seed) ? sc.seed : 0; } catch { sd = 0; } }
-    const pc = c?.pacing ? pacingConfig(c.pacing, sd) : null;
-    const l = q.live(); const liveTotal = l && Number.isInteger(l.total) && ms(l.at) !== null && nowMs - ms(l.at) < 24 * HOUR ? l.total : null;
-    return igNextTries(q.items(), { nowMs, gapMs: pc ? pc.minGapMinutes * 60 * 1000 : HOUR, lastPostedAt: q.lastPostedAt(), pc, liveTotal });
+    const { q, pc, gapMs, liveTotal } = readIgPacing(dataDir, { nowMs, cfg, seed });
+    return igNextTries(q.items(), { nowMs, gapMs, lastPostedAt: q.lastPostedAt(), pc, liveTotal });
   } catch { return new Map(); }
+}
+
+/** The queue and its pacing as pass() uses them, from the files only: { q, pc (null = no pacing block), gapMs,
+ *  liveTotal (the account's limit total read in the last 24 h, else null) }. Throws when the queue cannot be read. */
+export function readIgPacing(dataDir, { nowMs = Date.now(), cfg = null, seed = null } = {}) {
+  const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME));
+  let c = cfg; if (!c) { try { c = loadIgConfig(); } catch { c = null; } }
+  let sd = seed;
+  if (sd === null) { try { const sc = loadScheduleConfig(DEFAULT_SCHEDULE, { userFile: userScheduleFile(dataDir) }); sd = Number.isFinite(sc?.seed) ? sc.seed : 0; } catch { sd = 0; } }
+  const pc = c?.pacing ? pacingConfig(c.pacing, sd) : null;
+  const l = q.live(); const liveTotal = l && Number.isInteger(l.total) && ms(l.at) !== null && nowMs - ms(l.at) < 24 * HOUR ? l.total : null;
+  return { q, pc, gapMs: pc ? pc.minGapMinutes * 60 * 1000 : HOUR, liveTotal };
+}
+
+/** D540 "Retry failed": a failed job that can work again (not a final refusal such as a missing file). */
+export const igRetryable = (job) => job?.state === 'failed' && !FINAL.has(job.reason);
+/** D540 "Retry failed" for Instagram: every retryable failed job waits again with a fresh try count. Its time is its own
+ *  when that is still ahead, else the next free pacing slot (as a new job gets; the gap rule with no pacing), so a bulk
+ *  retry never piles up at once; pass() still keeps the gap and the day's count. opts (tests): { cfg, seed, audience }.
+ *  -> { retried, skipped } */
+export function retryFailedInstagram(dataDir, nowMs = Date.now(), { cfg = null, seed = null, audience } = {}) {
+  const { pc, gapMs, liveTotal } = readIgPacing(dataDir, { nowMs, cfg, seed });
+  const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME), () => nowMs);
+  let aud = audience;
+  if (aud === undefined) { try { aud = loadAudience(); } catch { aud = null; } }
+  const taken = () => q.items().filter((i) => i.state !== 'dropped' && i.state !== 'failed').map((i) => ms(i.postedAt) ?? ms(i.dueAt)).filter((t) => t !== null);
+  const slot = () => {
+    const t = taken();
+    const at = pc ? nextSlot({ taken: t, nowMs, pc, liveTotal, audience: aud }) : null;
+    return at ?? Math.max(nowMs, t.length ? Math.max(...t) + gapMs : nowMs);
+  };
+  let retried = 0; let skipped = 0;
+  for (const it of q.items()) {
+    if (it.state !== 'failed') continue;
+    if (!igRetryable(it)) { skipped++; continue; }
+    const own = ms(it.dueAt);
+    const dueAt = own !== null && own > nowMs ? own : slot();
+    // as the row's Retry (queueInstagramNow): a kept container id is checked first on the next try, so nothing posts twice
+    q.patch(it.id, { state: 'waiting', dueAt: iso(dueAt), nextAt: null, attempts: 0, reason: null, ...(it.reason === 'media-processing-failed' ? { mediaFails: MEDIA_FAILS_MAX - 1 } : {}) });
+    retried++;
+  }
+  return { retried, skipped };
 }
 
 /** Per-clip Instagram state for the posts list and the Settings section: { [postId]: { state, dueAt, nextTryAt, postedAt, reason } }.

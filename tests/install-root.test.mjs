@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_ID, INSTALL_MARKER, PROGRAM_DIR, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, layoutOf, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell } from '../services/common/install-root.mjs';
+import { APP_ID, INSTALL_MARKER, PROGRAM_DIR, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, layoutOf, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell, systemPowerShell } from '../services/common/install-root.mjs';
 import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
@@ -553,6 +553,19 @@ test('resolver (review LOW 3): the install folder is read as UTF-8, so a folder 
   assert.equal(registeredRoot({ query: () => runPowerShell(regScript('HKCU\\Software\\UjwalamTestNoSuchKey-7f3a')) }), null);
 });
 
+test('D540 M1 review round 3: PowerShell runs by its System32 path, never from PATH; no valid path: null', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const calls = [];
+  const spawnSyncFn = (exe, args, o) => { calls.push({ exe, o }); return { status: 0, stdout: 'x' }; };
+  assert.equal(runPowerShell('1', { spawnSyncFn }), 'x');
+  assert.equal(calls[0].exe.toLowerCase(), path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe').toLowerCase());
+  assert.equal(calls[0].o.windowsHide, true);
+  assert.equal(runPowerShell('1', { spawnSyncFn, exe: () => { throw new Error('no SystemRoot'); } }), null);
+  assert.equal(calls.length, 1, 'nothing runs without a valid path');
+  assert.throws(() => systemPowerShell({ SystemRoot: 'Windows' }), /local absolute path/);
+  assert.throws(() => systemPowerShell({ SystemRoot: 'C:\\Windows', windir: 'D:\\Other' }), /disagree/);
+  assert.throws(() => systemPowerShell({ SystemRoot: '\\\\server\\share' }), /local absolute path/);
+});
+
 test('installer script (review M1, LOW 1, LOW 2, LOW 7): no tree kill, never itself or its parents, old root always refused, links never followed', () => {
   const iss = readFileSync(ISS, 'utf8');
   assert.ok(!/taskkill[^\r\n]*\/T/.test(iss), 'no taskkill /T');
@@ -595,7 +608,10 @@ test('installer script (D481): one folder, updated in place; only its own names 
   has("AsideStamp = '.setup-moved-aside.txt';");
   assert.match(iss, /if RenameFile\(Prog, Aside\) then[\s\S]{0,200}SaveStringToFile\(Aside \+ '\\' \+ AsideStamp/);
   assert.match(iss, /if RenameFile\(Aside, Prog\) then[\s\S]{0,40}DeleteFile\(Prog \+ '\\' \+ AsideStamp\)/);
-  assert.match(iss, /procedure DeinitializeSetup;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
+  // D540 M1 review 9: DeinitializeSetup puts the program folder back, then starts a closed posting monitor again.
+  assert.match(iss, /procedure PutProgramBack;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
+  assert.match(iss, /procedure DeinitializeSetup;\s*begin\s*PutProgramBack;\s*RestartPostingMonitor;\s*end;/);
+  assert.match(iss, /procedure RestartPostingMonitor;[\s\S]*?if \(not PostingClosed\) or \(not PostingOn\) or FilesDone/);
   // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
   const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
   assert.ok(!/filesandordirs|\*/.test(ud), ud);

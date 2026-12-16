@@ -145,7 +145,7 @@ function taskkillAsync(pid, { spawnImpl = spawn } = {}) {
 /**
  * After the tool was stopped and has exited: end every process it started that taskkill /T did not reach. taskkill /T
  * walks the tree once and then kills; a tool that starts a child between that walk and its own end leaves the late child
- * running with no parent (D530 review 2026-12-15). Windows keeps the dead parent's pid as the orphan's ParentProcessId,
+ * running with no parent (D539 review 2026-12-15). Windows keeps the dead parent's pid as the orphan's ParentProcessId,
  * so the list is read again and every process whose parent is the tool (or one ended here) is killed with its tree,
  * until a list shows none left.
  * Windows reuses pids quickly, so a pid alone never identifies one of ours (pre-push review 2026-12-15: a program that

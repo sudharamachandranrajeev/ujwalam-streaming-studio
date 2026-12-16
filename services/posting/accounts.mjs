@@ -73,8 +73,15 @@ function cleanAccount(a) {
 }
 
 /** The channel list. No file (every install before YM1) = main only. `main` is always there and always first. */
-export function readAccounts(dataDir) {
-  const j = readJson(path.join(dataDir, 'posting', ACCOUNTS_NAME));
+export function readAccounts(dataDir, { strict = false } = {}) {
+  const file = path.join(dataDir, 'posting', ACCOUNTS_NAME);
+  let j = null;
+  if (strict) {
+    // strict: a file that exists but cannot be read or parsed throws (never read as "main only")
+    let txt = null;
+    try { txt = readFileSync(file, 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') throw Object.assign(new Error('accounts unreadable'), { code: 'accounts-unreadable' }); }
+    if (txt !== null) { try { j = JSON.parse(txt); } catch { throw Object.assign(new Error('accounts unreadable'), { code: 'accounts-unreadable' }); } if (!isPlain(j)) throw Object.assign(new Error('accounts unreadable'), { code: 'accounts-unreadable' }); }
+  } else j = readJson(file);
   const list = (isPlain(j) && Array.isArray(j.accounts) ? j.accounts : []).map(cleanAccount).filter(Boolean);
   const seen = new Set(); const accounts = [];
   for (const a of list) { if (seen.has(a.id)) continue; seen.add(a.id); accounts.push(a); }
@@ -82,9 +89,10 @@ export function readAccounts(dataDir) {
   return { version: 1, accounts: [main, ...accounts.filter((a) => a.id !== MAIN)] };
 }
 
-/** Read-change-write of the channel list (the studio server is its only writer). fn(doc) changes doc in place. */
+/** Read-change-write of the channel list (the studio server is its only writer). fn(doc) changes doc in place. A list
+ *  that exists but cannot be read throws: it is never rewritten from the defaults (added channels would be lost). */
 export function updateAccounts(dataDir, fn) {
-  const doc = readAccounts(dataDir);
+  const doc = readAccounts(dataDir, { strict: true });
   const r = fn(doc);
   writeJsonAtomic(path.join(dataDir, 'posting', ACCOUNTS_NAME), { version: 1, accounts: doc.accounts.map(cleanAccount).filter(Boolean) });
   return r;

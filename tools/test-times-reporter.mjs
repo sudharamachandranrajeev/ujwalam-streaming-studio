@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `node --test` reporter used by tools/run-tests.mjs (D530): one JSON line per test file when that file ends,
+// `node --test` reporter used by tools/run-tests.mjs (D539): one JSON line per test file when that file ends,
 // { file, ms, ok }. ms is node's own duration for the whole file (its child process, from start to exit), so the
 // runner can rank the slow files. The spec reporter still writes the normal output to stdout beside this one.
 import path from 'node:path';

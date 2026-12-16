@@ -26,7 +26,7 @@ export const CONFIGURE_HINT = [
 // `alongside: '<step>'` (D276): a light CPU step that runs in a side lane while that (GPU-bound) step runs, in order
 // with the other side steps of the same anchor. The next main step starts only after the anchor and its whole side
 // lane finished, so never more than one heavy job plus light checks. Without its anchor in the run it runs in order.
-// Only short checks that start no test processes may run alongside (D530, docs/procedures/test-rules.md).
+// Only short checks that start no test processes may run alongside (D539, docs/procedures/test-rules.md).
 const npmRun = (name, script, extra = {}) => ({ name, cmd: 'npm', args: ['run', script, '--silent'], shell: true, ...extra });
 const SIDE = { alongside: 'test-host' };
 
@@ -98,7 +98,7 @@ export const STEPS = [
   // Host suite after the main tests, never in parallel with them: it starts libobs and NVENC (one heavy GPU job, D100;
   // its own files run two at a time since D276: 422 s -> 215 s, 108/108 pass).
   // Only the short data and scan checks run beside it (D276). The Python and OCR suites start many Python processes
-  // and ran beside it until D530 (2026-12-14): a heavy CPU job next to the host suite, against the machine budget in
+  // and ran beside it until D539 (2026-12-14): a heavy CPU job next to the host suite, against the machine budget in
   // docs/procedures/test-rules.md. They now run after it in the main lane; test-capture encodes with NVENC, so it waits.
   npmRun('test-host', 'test:host'),
   npmRun('test-py', 'test:py'),
@@ -151,7 +151,7 @@ export const GPU_STEPS = ['bench', 'test-host', 'test-capture'];
 /** Steps that slow the user's studio (GPU, or many test files and test studio windows); a run with any of them stops
  *  when the installed Ujwalam starts during it (studioOpenedStop). */
 export const HEAVY_STEPS = [...GPU_STEPS, 'test'];
-// Fails closed (D530 review 2026-12-15): with SilentlyContinue a cancelled CIM query (WMI busy under load) printed
+// Fails closed (D539 review 2026-12-15): with SilentlyContinue a cancelled CIM query (WMI busy under load) printed
 // nothing and exited 0, which read as "not running". -ErrorAction Stop: any error exits 1, read as "could not check".
 export const INSTALLED_PS = 'try { Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}" -f $_.ProcessId,$_.Name,$_.ExecutablePath } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }';
 /** "pid|name|exe" lines -> [{ pid, name }] of the processes under one of roots (pure). */

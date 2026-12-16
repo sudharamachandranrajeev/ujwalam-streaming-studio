@@ -34,7 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveConfig } from '../../app/host/lib/config.mjs';
-import { EXE as STUDIO_EXE, START_EXE, qtDir as studioQtDir } from '../../app/studio/tools/build.mjs';
+import { EXE as STUDIO_EXE, POSTING_EXE, START_EXE, qtDir as studioQtDir } from '../../app/studio/tools/build.mjs';
 import { buildInnoSetup, isccPath } from './inno-setup.mjs';
 import { parseVersion } from '../../services/common/version.mjs';
 
@@ -266,6 +266,8 @@ export async function buildAlpha(opts = {}) {
   // The shortcuts' windowless start stub (app/studio/src/start_stub.cpp), built with the studio; beside studioExe.
   const startExe = path.resolve(opts.startExe ?? (opts.studioExe ? path.join(path.dirname(studioExe), 'ujwalam-start.exe') : START_EXE));
   if (!existsSync(startExe)) throw new Error(`start stub not found: ${startExe} (build it: npm run build:studio)`);
+  const postingExe = path.resolve(opts.postingExe ?? (opts.studioExe ? path.join(path.dirname(studioExe), 'ujwalam-posting.exe') : POSTING_EXE));
+  if (!existsSync(postingExe)) throw new Error(`posting monitor tray not found: ${postingExe} (build it: npm run build:studio)`);
   // The installer is Inno Setup's from 1.0.2 on (tools/package/inno-setup.mjs, 2026-12-04); app/setup's
   // Ujwalam-Setup.exe is no longer packaged. Fail early when the compiler is missing.
   if (!opts.noInstaller && !existsSync(isccPath())) throw new Error(`Inno Setup compiler not found: ${isccPath()} (vendor Inno Setup 6 into .vendor/innosetup)`);
@@ -334,6 +336,7 @@ export async function buildAlpha(opts = {}) {
     put('Install-Ujwalam.ps1', 'repo', { src: path.join(REPO, 'tools', 'package', 'Install-Ujwalam.ps1') });
     put('Ujwalam.cmd', 'repo', { src: path.join(REPO, 'tools', 'package', 'Ujwalam.cmd') });
     put('ujwalam-start.exe', 'host', { src: startExe }); // the shortcuts run it: no console window (D191)
+    put('ujwalam-posting.exe', 'host', { src: postingExe }); // D540 M1: the posting monitor's tray (starts at sign-in)
     put('ujwalam.ico', 'repo', { src: path.join(REPO, 'app', 'studio', 'res', 'ujwalam.ico') }); // the shortcuts' icon (IconLocation)
     const hostSha = sha256(readFileSync(hostExe));
     const release = {
@@ -455,7 +458,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const a = parseArgs(process.argv.slice(2));
     const s = await buildAlpha({
-      n: a.n !== undefined ? Number(a.n) : undefined, hostExe: a['host-exe'], studioExe: a['studio-exe'], startExe: a['start-exe'], qtDir: a['qt-dir'], runtime: a.runtime, outDir: a['out-dir'],
+      n: a.n !== undefined ? Number(a.n) : undefined, hostExe: a['host-exe'], studioExe: a['studio-exe'], startExe: a['start-exe'], postingExe: a['posting-exe'], qtDir: a['qt-dir'], runtime: a.runtime, outDir: a['out-dir'],
       profile: a.profile, force: a.force === true, keepStaging: a['keep-staging'] === true, dropZip: a['drop-zip'] === true, noInstaller: a['no-installer'] === true,
     });
     console.log(JSON.stringify({ ...s, zip: s.zip && path.basename(s.zip) }, null, 2));

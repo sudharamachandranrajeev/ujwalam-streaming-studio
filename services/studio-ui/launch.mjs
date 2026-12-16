@@ -104,6 +104,8 @@ import { STORAGE_FLAG, createStorage } from './storage.mjs';
 const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer (user 2026-12-04: clear soon after posting)
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
+import { createPostingSwitch, passGuard as postingPassGuard } from '../posting/posting-switch.mjs';
+import { LAUNCHER_LINK_ENV, installedRoot, keepPostingQueue, serveKeepPosting } from '../posting/monitor-autostart.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
 import { clipsFolder, folderProblem, readSettings, replaysFolder, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
@@ -334,7 +336,35 @@ export const headlessLoginScript = (env = process.env) => typeof env.UJWALAM_BRO
 // launcher plus this marker. When the launcher dies, even by a hard kill that sends no signal on Windows, the pipes
 // close and the children stop by themselves (the host only once no stream or recording runs) instead of being left
 // as orphans holding devices and ports. Nothing is ever written to the pipes.
-const PARENT_PIPE = Object.freeze({ UJWALAM_PARENT_PIPE: '1' });
+const PARENT_PIPE = Object.freeze({ [LAUNCHER_LINK_ENV]: '1' });
+
+/** A UI server process's environment: the base, the launcher-link marker (D234, D540 M1 round 6), then extra. */
+const uiServerEnv = (base, extra = {}) => ({ ...base, ...PARENT_PIPE, ...extra });
+
+/**
+ * D540 M1 round 6: the launcher's queue for "Keep posting when Ujwalam is closed", made once per launcher: the Run
+ * value and the tray program of the install this launcher runs from (repo), never of a UI server's folder (one swapped
+ * in from <data>\live\releases\ runs from another). installed, apply: the seams for tests.
+ */
+export const uiKeepPosting = ({ dataDir, repo = REPO, installed = installedRoot, apply }) => keepPostingQueue({ root: installed(repo), dataDir, ...(apply ? { apply } : {}) });
+
+/**
+ * D540 M1 round 7: starts one UI server process (root\services\studio-ui\cli.mjs: the install, or a release swapped in
+ * from <data>\live\releases\) with the launcher-link marker and an IPC channel, and serves its "Keep posting" changes
+ * through the launcher's one queue (keepPosting, from uiKeepPosting). -> the ChildProcess. spawnUi adds the go-live
+ * authority and the updates on the same channel. spawnImpl, base: the seams for tests.
+ */
+export function spawnUiServer({ root, args = [], extraEnv = {}, keepPosting, base = process.env, spawnImpl = spawn }) {
+  const c = spawnImpl(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...args], {
+    stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303) and the toggle
+    env: uiServerEnv(base, extraEnv),
+  });
+  // "Keep posting when Ujwalam is closed" is applied by the launcher for every UI server process: the Run value and the
+  // tray program of this launcher's install, the tray started detached as the launcher's child, so it is in no tree
+  // that is ended (the UI server's is).
+  serveKeepPosting(c, { queue: keepPosting });
+  return c;
+}
 
 export function coreEnv({ coreTokens, hostMarkersToken, base = process.env }) {
   const env = { ...base, UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: coreTokens.system, UJWALAM_HOST_MARKERS_TOKEN: hostMarkersToken };
@@ -1972,11 +2002,14 @@ export async function main(argv = process.argv.slice(2)) {
       // User 2026-12-04: copies go as soon as their posts are out, and uploads happen between clip jobs, so the tidy
       // also runs hourly (off air only: autoTidy checks live and recording itself; a clip job keeps run folders).
       setInterval(() => { storageTidy.autoTidy('timer').catch(() => {}); }, STORAGE_TIDY_EVERY_MS).unref();
-      recordClips =createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
+      recordClips =createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), // D540 M1: the switch defers to the posting monitor while it runs (status forwarded, clip jobs handed over) and
+        // posts itself otherwise; every pass of either runs inside the pass lock (no two passes at a hand-over).
+        postChain: createPostingSwitch({ dataDir, log: (l) => console.log(`[studio] ${l}`), chain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
+        passGuard: postingPassGuard(dataDir),
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
         // and without it every package kept {handles.x}/{links.x} unfilled, so auto-post approved nothing.
-        profileFile: typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json') }),
+        profileFile: typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json') }) }),
         liveClipper: () => ({ ...lcView, flagOn: liveClipsFlag() }),
         // LL4 (D342): the after-stream game pack check, last in the clip queue, only with its flag on.
         trainFlag: () => flagIsOn('learning-train'),
@@ -2281,11 +2314,12 @@ export async function main(argv = process.argv.slice(2)) {
   // key's state (used or not, its age, failures, lock) from the old process inside the front's switch (Codex review P2,
   // security), so a login URL already used can never log in again after a swap.
   let uiSpawned = 0;
+  const keepPosting = uiKeepPosting({ dataDir }); // root null in a checkout: nothing is registered or started
   const spawnUi = (root) => {
     const first = uiSpawned++ === 0;
-    const c = spawn(process.execPath, [path.join(root, 'services', 'studio-ui', 'cli.mjs'), ...uiArgs.slice(1)], {
-      stdio: ['pipe', 'pipe', 'inherit', 'ipc'], windowsHide: true, // stdin: the parent pipe (D234); ipc: the go-live authority (D303)
-      env: { ...process.env, ...PARENT_PIPE, [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' },
+    const c = spawnUiServer({
+      root, args: uiArgs.slice(1), keepPosting,
+      extraEnv: { [SESSION_ENV]: liveSession, UJWALAM_UI_LAUNCH_KEY: first ? launchKey : '', UJWALAM_UI_KEY_LOGIN: first ? '' : 'off', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_EVENT_CORE_PORT: String(corePort), UJWALAM_EVENT_CORE_API_TOKEN: coreTokens.api, UJWALAM_EVENT_CORE_SYSTEM_TOKEN: '', UJWALAM_REMOTE_TOKEN: remoteToken ?? '' },
     });
     // Every UI server process serves the one authority; only the exit of the current one closes it (LU3).
     serveAuthority(c, authority, { isOwner: (x) => !uiSlot || x === uiSlot.child(), gate: startGate });

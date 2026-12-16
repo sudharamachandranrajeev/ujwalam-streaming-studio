@@ -176,7 +176,7 @@ async function afterDeadline(fetchImpl, sessionUrl, totalBytes, net = {}) {
 /** Uploads the whole file in chunks, resuming from the last acknowledged byte on a dropped connection.
  *  Returns the finished video resource (parsed JSON) once Google responds 200/201.
  *  guard (scheduled uploads only): { deadline (ms, on the nowMs clock), nowMs, fallbackBps, timer? }. timer: { set(fn, ms),
- *  clear(handle) } for the deadline's timer (default setTimeout/clearTimeout; a test fires it by order, D530). Every chunk request is
+ *  clear(handle) } for the deadline's timer (default setTimeout/clearTimeout; a test fires it by order, D539). Every chunk request is
  *  aborted at the deadline, so no byte is sent after it: Google gets the final byte before the deadline or never. The
  *  final chunk only starts when its estimated transfer time (slowest chunk measured in this run, else fallbackBps) fits. */
 async function uploadChunks(fetchImpl, sessionUrl, filePath, totalBytes, chunkSize, startOffset = 0, beforeChunk = null, guard = null, net = {}) {

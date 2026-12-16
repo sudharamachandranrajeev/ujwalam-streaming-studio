@@ -162,7 +162,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 		wsprintfW(name, L"\\launcher-%04u-%02u-%02uT%02u-%02u-%02u-p%lu.log", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId());
 		logFile = logs + name;
 		SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE}; // inherited by node as its stdout and stderr
-		log = CreateFileW(logFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		// FILE_SHARE_DELETE: another start's pruneLaunchLogs (run-installed.mjs) can remove an old log while a launcher
+		// still writes it (it goes when the last handle closes), instead of failing and keeping it.
+		log = CreateFileW(logFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, OPEN_ALWAYS,
+				  FILE_ATTRIBUTE_NORMAL, nullptr);
 	}
 
 	std::wstring build = here;

@@ -643,7 +643,8 @@ bool QmlStudio::probeAction(const QString &action)
 	return t->metaObject()->indexOfSignal("clicked()") >= 0 && QMetaObject::invokeMethod(t, "clicked");
 }
 
-bool QmlStudio::probeIdle() const { return !qapi_ || qapi_->inFlight() == 0; }
+// idle: no request in flight and no page still following a job it started (the window's probeBusy, e.g. Connect again)
+bool QmlStudio::probeIdle() const { return (!qapi_ || qapi_->inFlight() == 0) && !(win_ && win_->property("probeBusy").toBool()); }
 bool QmlStudio::probeStartupDone() const { return qapi_ && qapi_->startupDone(); }
 
 bool QmlStudio::shot(const QString &png) const

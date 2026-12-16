@@ -112,7 +112,7 @@ function hashFile(file) {
 export async function buildInnoSetup({ stage, version, outDir, name, num, log = () => {}, prune = true }) {
   const iscc = isccPath();
   if (!existsSync(iscc)) throw new Error(`Inno Setup compiler not found: ${iscc} (vendor Inno Setup 6 into .vendor/innosetup, or set UJWALAM_ISCC)`);
-  for (const f of ['ujwalam-start.exe', 'Ujwalam.cmd', 'ujwalam.ico', 'release.json', 'tools/package/inno-post.mjs', 'tools/package/import-groups.mjs',
+  for (const f of ['ujwalam-start.exe', 'ujwalam-posting.exe', 'Ujwalam.cmd', 'ujwalam.ico', 'release.json', 'tools/package/inno-post.mjs', 'tools/package/import-groups.mjs',
     'data/install/import-groups.json', 'runtime/node/node.exe']) {
     if (!existsSync(path.join(stage, ...f.split('/')))) throw new Error(`staged build has no ${f}`);
   }

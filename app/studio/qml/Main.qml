@@ -31,6 +31,7 @@ ApplicationWindow {
     }
 
     property bool closeConfirmed: false
+    readonly property bool probeBusy: settingsDlg.probeBusy // the probe waits for it (qml_studio.cpp probeIdle)
 
     function start() { studioStore.start(); guide.start() }
     function probeState() {

@@ -110,14 +110,22 @@ export function installedSpec({ install = INSTALL, dataRoot, userArgs = [], plat
   return { install, dataRoot, dirs, overlayRoot, profile, clipRoot, updateFolder, env, argv };
 }
 
+/** Is a process with this pid running? (EPERM: it runs under another account.) */
+export function pidRunning(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+}
+
 /**
  * ujwalam-start.exe (the shortcuts' windowless start, 2026-11-08) writes each run's output to
- * <data>\core\logs\launcher-<UTC time>-p<pid>.log; keep the newest `keep` (names sort by time). Returns the removed names.
+ * <data>\core\logs\launcher-<UTC time>-p<pid>.log; keep the newest `keep` (names sort by time). A log whose -p<pid> is a
+ * running process is kept too (D540 M1: a launcher left running, e.g. one that keeps the studio open for days, still
+ * writes it; the start stub opens it with FILE_SHARE_DELETE, so it could be removed under it). A reused pid only keeps
+ * an old log until a later start. Returns the removed names.
  */
-export function pruneLaunchLogs(dir, keep = 10) {
+export function pruneLaunchLogs(dir, keep = 10, { running = pidRunning } = {}) {
   let names;
   try { names = readdirSync(dir).filter((n) => /^launcher-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-p\d+\.log$/.test(n)).sort(); } catch { return []; }
-  const old = names.slice(0, Math.max(0, names.length - keep));
+  const old = names.slice(0, Math.max(0, names.length - keep)).filter((n) => !running(Number(/-p(\d+)\.log$/.exec(n)[1])));
   for (const n of old) { try { rmSync(path.join(dir, n), { force: true }); } catch { /* still open: next time */ } }
   return old;
 }

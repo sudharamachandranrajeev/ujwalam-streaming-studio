@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- D540 M2 posting dashboard: served by the posting monitor on 127.0.0.1 only (services/posting/dashboard.mjs). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ujwalam posting</title>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>Ujwalam posting</h1>
+      <p id="doing" class="doing">Loading...</p>
+    </div>
+    <div class="actions">
+      <button id="scheduleNow" class="primary" type="button" title="Runs the scheduling at once. The 60-minute gap, the daily limits and the quota still apply. Never while a stream is live or starting.">Schedule now</button>
+      <button id="retryFailed" type="button" title="Puts every failed post that can work again back in its queue. Pacing still applies.">Retry failed</button>
+    </div>
+  </header>
+  <p id="blocked" class="blocked" hidden></p>
+  <p id="result" class="result" aria-live="polite"></p>
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" data-view="now">Now</button>
+    <button type="button" role="tab" data-view="queue">Queue</button>
+    <button type="button" role="tab" data-view="posted">Posted</button>
+    <button type="button" role="tab" data-view="errors">Errors <span id="errorCount" class="count"></span></button>
+    <button type="button" role="tab" data-view="analytics">Analytics</button>
+  </nav>
+  <main>
+    <section id="view-now" class="view"></section>
+    <section id="view-queue" class="view" hidden></section>
+    <section id="view-posted" class="view" hidden></section>
+    <section id="view-errors" class="view" hidden></section>
+    <section id="view-analytics" class="view" hidden></section>
+  </main>
+  <footer class="foot"><span id="updated">Not updated yet</span></footer>
+  <script src="/poller.js"></script>
+  <script src="/charts.js"></script>
+  <script src="/dashboard.js"></script>
+</body>
+</html>

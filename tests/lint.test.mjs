@@ -378,7 +378,7 @@ test('CLI output lists the self-exemption', () => {
   assert.match(r.stdout, /^lint self-exemption in use: tools\/lint\.mjs:\d+: marker pattern definition$/m);
 });
 
-// ---- wallclock-test (D530, docs/procedures/test-rules.md) ----
+// ---- wallclock-test (D539, docs/procedures/test-rules.md) ----
 // The samples live in tests/fixtures/lint/wallclock-*.txt: written plainly in this file, they would be findings here.
 async function wallclockRun(files, allow) {
   const root = tmp();

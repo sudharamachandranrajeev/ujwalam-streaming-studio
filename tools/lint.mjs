@@ -371,12 +371,12 @@ export function checkHiddenWindow(rel, text, out) {
   }
 }
 
-// ---- wallclock-test: tests assert order, not milliseconds (D530, docs/procedures/test-rules.md) ----
+// ---- wallclock-test: tests assert order, not milliseconds (D539, docs/procedures/test-rules.md) ----
 // In test files (tests/**/*.test.mjs, app/host/tests/*.test.mjs, tests/py/test_*.py) flags
 //   (a) an assertion that measures wall-clock time: a clock read minus a start (Date.now() - t0, performance.now(),
 //       process.hrtime; Python time.monotonic(), time.time(), time.perf_counter()), or a comparison with a number other
 //       than 0 of a name assigned from such a difference in the same file (const ms = Date.now() - t0); a name merely
-//       called elapsed, held or waited is not enough (D530 review 2026-12-15); UPPER_CASE constants never count;
+//       called elapsed, held or waited is not enough (D539 review 2026-12-15); UPPER_CASE constants never count;
 //   (b) a fixed sleep of 500 ms or more: sleep(N) / delay(N), a promise sleep `new Promise((r) => setTimeout(r, N))`,
 //       `await setTimeout(N)` (timers/promises); Python sleep(N) / time.sleep(N) / asyncio.sleep(N) with N >= 0.5.
 //       A sleep inside Promise.race([...]) caps a wait for something else and is not flagged.

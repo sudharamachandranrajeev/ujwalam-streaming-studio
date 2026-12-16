@@ -398,9 +398,10 @@ export function selectObsRuntime(runtime, { hostExe, disabled, cefLocales = ['en
 }
 
 // ujwalam-start.exe: the shortcuts' windowless start (app/studio/src/start_stub.cpp; 2026-11-08, no console window).
+// ujwalam-posting.exe: the posting monitor's tray program (app/studio/src/posting_tray.cpp; D540 M1, 2026-12-15).
 // Ujwalam-Setup.exe (app/setup, 2026-11-18) is no longer packaged from 1.0.2 on: the Inno Setup installer
 // (tools/package/ujwalam.iss, 2026-12-04) installs, updates and uninstalls.
-export const TOP_FILES = Object.freeze(['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'README.txt', 'HOW-TO.md', 'CHANGELOG-alpha.md', 'SHA256SUMS.txt', 'release.json', 'package.json', 'LICENSE']);
+export const TOP_FILES = Object.freeze(['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam-posting.exe', 'ujwalam.ico', 'README.txt', 'HOW-TO.md', 'CHANGELOG-alpha.md', 'SHA256SUMS.txt', 'release.json', 'package.json', 'LICENSE']);
 
 /** Every packaged path must match the allowlist (package-relative, '/' separators). */
 export function allowProblems(paths) {

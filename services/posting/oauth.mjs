@@ -200,8 +200,11 @@ export function createYoutubeAuth(opts = {}) {
     let tok;
     try {
       tok = await tokenRequest(endpoints.tokenUrl, { client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }, opts);
-    } catch {
-      throw new OAuthError('oauth-reauth-needed', 'the refresh token was rejected; sign in again');
+    } catch (e) {
+      // transient (D540 M3): no 4xx answer (the network, a 5xx): the sign-in may still be good. Callers that only need
+      // "signed in or not" ignore it; the analytics collector backs off instead of asking for a new sign-in.
+      const transient = !/^HTTP 4\d\d$/.test(String(e?.message ?? ''));
+      throw Object.assign(new OAuthError('oauth-reauth-needed', 'the refresh token was rejected; sign in again'), { transient });
     }
     access = { token: tok.access_token, expiresAt: now() + (Number(tok.expires_in) || 3600) * 1000 };
     noteScope(tok);

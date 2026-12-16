@@ -205,7 +205,7 @@ export function startServer(opts = {}) {
   const lockStaleMs = Number.isInteger(opts.lockStaleMs) ? opts.lockStaleMs : LOCK_STALE_MS;
   const linkFile = typeof opts.linkFile === 'function' ? opts.linkFile : linkSync; // tests inject a failing link
   // The frame ffmpeg's kill timer (FFMPEG_KILL_MS). Tests that check replies, not the kill, pass a timer that never fires:
-  // a fake ffmpeg starved past 30 s under full CI load was killed and the reply became 502 (D530).
+  // a fake ffmpeg starved past 30 s under full CI load was killed and the reply became 502 (D539).
   const setTimer = typeof opts.setTimer === 'function' ? opts.setTimer : setTimeout;
   const clearTimer = typeof opts.clearTimer === 'function' ? opts.clearTimer : clearTimeout;
   const backupsKeep = BACKUPS_KEEP;

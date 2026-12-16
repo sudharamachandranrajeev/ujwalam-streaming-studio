@@ -113,7 +113,7 @@ class HungChild(unittest.TestCase):
         iso = {"setupSec": 1.5, "perAudioSec": 0.5}  # 1.5 + 0.5 x 1 s of audio = 2 s
         self.assertAlmostEqual(caps.child_limit(iso, self.wav), 2.0, places=2)
         buf = io.StringIO()
-        # D530 review 2026-12-15: every child is recorded where run_tool starts it (its Popen), not by a line the child
+        # D539 review 2026-12-15: every child is recorded where run_tool starts it (its Popen), not by a line the child
         # writes itself, so a child that was killed before it wrote anything is still checked. The Popen keeps the
         # process handle open, so Windows cannot give its pid to another process; wait() returns only once that very
         # process has ended (the 60 s bound only ends the wait for a child that was not killed: it would sleep an hour).
@@ -128,7 +128,7 @@ class HungChild(unittest.TestCase):
                 patch.object(clip_common.subprocess, "Popen", record_popen), redirect_stderr(buf):
             segs, info = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L01: GPU, then CPU
             segs2, info2 = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L02: CPU only
-        # Each child sleeps an hour: the reason (stopped after its 2 s limit) proves the limit ended it (D530: the reason,
+        # Each child sleeps an hour: the reason (stopped after its 2 s limit) proves the limit ended it (D539: the reason,
         # not the duration).
         self.assertEqual((segs, info["status"]), ([], "unavailable"))
         self.assertIn("stopped after 2 s", info["reason"])

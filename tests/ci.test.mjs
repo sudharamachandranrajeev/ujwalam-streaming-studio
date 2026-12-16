@@ -78,7 +78,7 @@ test('side lanes (D276): alongside steps run beside their anchor, the next main 
   assert.ok(!STEPS.find((s) => s.name === 'test-capture').alongside, 'test-capture encodes with NVENC: main lane');
 });
 
-test('D530: the Python and OCR suites run in the main lane after the host suite, never beside it', () => {
+test('D539: the Python and OCR suites run in the main lane after the host suite, never beside it', () => {
   const main = STEPS.filter((s) => !s.alongside).map((s) => s.name);
   for (const n of ['test-py', 'test-ocr']) assert.ok(!STEPS.find((s) => s.name === n).alongside, `${n}: main lane`);
   assert.ok(main.indexOf('test-host') < main.indexOf('test-py'), 'test-py after test-host');
@@ -335,7 +335,7 @@ test('a run stops before the next main step when the installed studio starts dur
 });
 
 test('the installed-app query fails closed: errors stop it with exit 1, never an empty "not running" list', () => {
-  // D530 review 2026-12-15: SilentlyContinue turned a cancelled CIM query into an empty answer that read as "not running".
+  // D539 review 2026-12-15: SilentlyContinue turned a cancelled CIM query into an empty answer that read as "not running".
   assert.doesNotMatch(INSTALLED_PS, /SilentlyContinue/);
   if (process.platform !== 'win32') return;
   const ps = (script) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 120000 });
@@ -343,7 +343,7 @@ test('the installed-app query fails closed: errors stop it with exit 1, never an
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /^\d+\|[^|]+\|.+$/m, 'the real query lists processes as pid|name|exe');
   // The same script with a query that errors (a class that does not exist) exits 1 and lists nothing.
-  const bad = ps(INSTALLED_PS.replace('Win32_Process', 'Win32_NoSuchClassD530'));
+  const bad = ps(INSTALLED_PS.replace('Win32_Process', 'Win32_NoSuchClassD539'));
   assert.equal(bad.status, 1);
   assert.equal(bad.stdout.trim(), '');
 });

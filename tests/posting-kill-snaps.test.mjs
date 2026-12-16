@@ -175,7 +175,7 @@ describe('render (real ffmpeg, CPU, small generated input)', () => {
     assert.ok(clipVf.includes(`,${look},`), 'the clip chain holds the look');
     assert.equal(vf(snapArgs({ ...base, out: 'x.mp4', mode: 'still' })), `trim=end_frame=1,setpts=PTS-STARTPTS,${clipVf},tpad=stop_mode=clone:stop_duration=${seconds}`,
       'the still runs the same chain as the clip, around one frame');
-    // Both render with the look (D530 review 2026-12-15). The 241 s seen in full CI (2026-12-09/10) came from 13 test
+    // Both render with the look (D539 review 2026-12-15). The 241 s seen in full CI (2026-12-09/10) came from 13 test
     // files at once starving this CPU render; tools/run-tests.mjs now runs at most 4 light + 2 heavy files. The 240 s
     // limit only ends a hung ffmpeg. The args are under test, so ffmpeg runs them directly (spawnSync).
     for (const mode of ['still', 'clip']) {

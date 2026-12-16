@@ -73,7 +73,7 @@ describe('providers', () => {
   test('runCli: the time limit kills the tool; the size cap stops it; cancel stops it', async () => {
     const d = tmp();
     const hang = path.join(d, 'hang.mjs'); writeFileSync(hang, 'setInterval(()=>{},1000)');
-    // The reason proves the time limit ended it (D530: the reason, not the duration).
+    // The reason proves the time limit ended it (D539: the reason, not the duration).
     let r = await runCli({ exe: process.execPath, args: [hang], cwd: d, timeoutMs: 300 });
     assert.equal(r.reason, 'timeout'); assert.equal(r.ok, false);
     const flood = path.join(d, 'flood.mjs'); writeFileSync(flood, 'const b="x".repeat(65536);setInterval(()=>process.stdout.write(b),1)');
@@ -100,7 +100,7 @@ writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 
       gc = gcPidIn(pidFile);
       if (!gc) return;
       ac.abort();
-      // The server is not blocked (D530: order, not a tick ratio): abort() returned while the tree still runs, so the
+      // The server is not blocked (D539: order, not a tick ratio): abort() returned while the tree still runs, so the
       // kill (taskkill /T, spawned async) was not waited for on this thread.
       aliveAfterAbort = isAlive(gc);
     }, 50);
@@ -114,7 +114,7 @@ writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 
   test('runCli: a grandchild started while the tree kill runs is ended too', { skip: process.platform !== 'win32' && 'process list is Windows only' }, async (t) => {
     let gc = 0;
     t.after(() => { if (gc && isAlive(gc)) try { process.kill(gc); } catch { /* gone */ } }); // a failure leaves no orphan
-    // D530 review 2026-12-15: taskkill /T walks the tree once, then kills. A tool that starts a child between that walk
+    // D539 review 2026-12-15: taskkill /T walks the tree once, then kills. A tool that starts a child between that walk
     // and its own end left the late child running with no parent. Made deterministic: the parent starts its child only
     // once the go file exists; the stop is issued before that, and the kill below stands in for a tree walk that saw the
     // parent alone (go file written, grandchild started, then only the parent killed). The real process list and real

@@ -41,7 +41,7 @@ async function fakeGoogle() {
   // `hideOwnUploads` leaves our own uploads out of the channel list (to prove the queue's own slots count by themselves).
   const opt = { initFailures: 0, chunkFailOnce: false, dropFinalAnswer: false, queryAfterComplete: 'resource' /* | 'gone' | 'error' */, stallFinal: null /* | 'hold' | 'finalize' */,
     channel: [], channelError: null, hideOwnUploads: false, initQuota: 0 /* PT2: 403 quotaExceeded answers */, onVideo: null /* PT2: called when a video completes */,
-    onStall: null /* D530: called when a final chunk is held (stallFinal) */ };
+    onStall: null /* D539: called when a final chunk is held (stallFinal) */ };
   const sessions = new Map(); const videos = []; const log = [];
   let chunkFailed = false;
   const srv = createServer((req, res) => {
@@ -459,6 +459,40 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(g.videos.length, 1); assert.deepEqual(sent(g), [iso(e.clock.t + HOUR + 15 * MIN)]);
   });
 
+  test('D540 Schedule now (fill): read waits end at once; the 60-minute gap and the day cap still hold; a second fill does nothing new', async () => {
+    const g = await fakeGoogle(); const e = setup(); schedFile(e, { intervalHours: 1 });
+    const rules = JSON.parse(readFileSync(path.join(e.dataDir, 'rules.json'), 'utf8'));
+    writeFileSync(path.join(e.dataDir, 'rules.json'), JSON.stringify({ ...rules, maxUploadsPerDay: 2 }));
+    const c = schedChain(e, g);
+    g.opt.channelError = 500;
+    await c.afterRun(e.runDir, IDLE);
+    assert.equal(g.count('init'), 0);
+    const waits = e.queue().items();
+    assert.ok(waits.length >= 2 && waits.every((i) => i.reason === 'schedule-read-failed' && Date.parse(i.nextAt) > e.clock.t), `all wait on the read: ${JSON.stringify(waits.map((i) => [i.reason, i.nextAt, i.publishAt]))}`);
+    g.opt.channelError = null;
+    e.clock.t += MIN; await c.tick(IDLE);
+    assert.equal(g.count('init'), 0, 'without the fill they still wait their turn');
+    e.clock.t += MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.tick(IDLE);
+    const at = e.clock.t + HOUR + 15 * MIN;
+    assert.deepEqual(sent(g), [iso(at), iso(at + HOUR)], 'two uploads, 60 minutes apart');
+    // the day cap (2) holds: the third clip is not taken today, also not by a second fill with a full pass
+    assert.equal(e.queue().items().length, 2);
+    e.clock.t += MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.afterRun(e.runDir, IDLE);
+    assert.equal(g.videos.length, 2, 'a second fill sends nothing new'); assert.equal(e.queue().items().length, 2);
+    assert.ok(e.queue().items().every((i) => i.state === 'done' && i.attempts === 0));
+  });
+
+  test('D540 Schedule now (fill) never ends a quota wait: no upload try before the quota day turns', async () => {
+    const g = await fakeGoogle(); const e = setup([ROWS[0]]); const c = schedChain(e, g);
+    g.opt.initQuota = 1;
+    await c.afterRun(e.runDir, IDLE);
+    const it = e.queue().items()[0];
+    assert.equal(it.reason, 'quota-exceeded');
+    const inits = g.count('init');
+    e.clock.t += 10 * MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.tick(IDLE);
+    assert.equal(g.count('init'), inits); assert.equal(e.queue().items()[0].reason, 'quota-exceeded'); assert.equal(e.queue().items()[0].nextAt, it.nextAt);
+  });
+
   test('nothing while live: no read, no slot, no upload; after the stream the slot is set and the clip goes up', async () => {
     const g = await fakeGoogle(); const e = setup([ROWS[0]]); const c = schedChain(e, g);
     await c.afterRun(e.runDir, LIVE);
@@ -587,6 +621,8 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(it.reason, 'schedule-read-incomplete'); assert.equal(it.publishAt ?? null, null); assert.equal(it.attempts, 0);
     assert.match(readQueueSummary(e.dataDir).message, /raise maxPages/);
     assert.equal(qfile(e).schedule.truncated, true); assert.equal(qfile(e).schedule.scanned, 100);
+    // D540: the page cap is kept as the channel's last read, with how far it got
+    assert.equal(e.queue().lastReadOf('main').code, 'schedule-read-incomplete'); assert.match(e.queue().lastReadOf('main').detail, /stopped after 2 pages \(100 uploads\)/);
     const g2 = await fakeGoogle(); const e2 = setup([ROWS[0]]);
     g2.opt.channel = Array.from({ length: 90 }, (_, i) => vid(`c${i}`, 'public'));
     g2.opt.channel[70] = vid('mid', 'private', iso(T0 + 5 * HOUR)); // page 2
@@ -602,7 +638,7 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     if (e.clock.t === T0 && after()) e.clock.t = SLOT - MIN; // the upload got slow: 60 s left before the slot
     return r;
   };
-  // D530: the deadline's timer is injected (deadlineTimer { set, clear }): a test sees the delay it is armed with and fires
+  // D539: the deadline's timer is injected (deadlineTimer { set, clear }): a test sees the delay it is armed with and fires
   // it by order (once the final chunk is pending). It fires only when called. A real 500 ms timer and a real-time bound
   // on the whole pass (< 5 s) failed under full CI load (2026-12-15, the stalled-final-chunk test at 19.8 s).
   const fakeDeadline = () => {
@@ -677,7 +713,7 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(e.queue().items()[0].reason, 'slot-passed');
     // with a fast enough fallback it fits and goes up
     const g2 = await fakeGoogle(); const e2 = setup([ROWS[0]]); g2.opt.hideOwnUploads = true;
-    const d2 = fakeDeadline(); // D530: the 500 ms deadline fires only when called, so a slow loaded request is not cut
+    const d2 = fakeDeadline(); // D539: the 500 ms deadline fires only when called, so a slow loaded request is not cut
     await schedChain(e2, g2, { chunkSize: 1 << 20, fetchImpl: nearSlot(e2, g2, () => g2.count('init') === 1), deadlineTimer: d2.timer,
       scheduleFile: schedFile(e2, { marginMinutes: 1, chunkDeadlineSeconds: 59.5, fallbackKbps: 1000 }) }).afterRun(e2.runDir, IDLE);
     assert.deepEqual(sent(g2), [iso(SLOT)]);
@@ -950,13 +986,16 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     };
     await schedChain(e, g, { fetchImpl: partial }).afterRun(e.runDir, IDLE);
     assert.equal(g.count('init'), 0);
-    assert.equal(e.queue().items()[0].reason, 'schedule-read-incomplete'); assert.equal(e.queue().items()[0].attempts, 0);
+    // D540: a bad answer has its own code (the page cap keeps schedule-read-incomplete); the reader's message is kept
+    assert.equal(e.queue().items()[0].reason, 'schedule-read-bad-answer'); assert.equal(e.queue().items()[0].attempts, 0);
     assert.equal(e.queue().items()[0].publishAt, null, 'no time given on a partial read');
+    const lr = e.queue().lastReadOf('main');
+    assert.equal(lr.ok, false); assert.equal(lr.code, 'schedule-read-bad-answer'); assert.match(lr.detail, /video details missing/);
     g = await fakeGoogle(); e = setup([ROWS[0]]);
     const slow = (u, o) => (String(u).includes('/channels') ? new Promise((resolve, reject) => o?.signal?.addEventListener('abort', () => reject(new Error('aborted')))) : g.fetchImpl(u, o));
     await schedChain(e, g, { fetchImpl: slow, readDeadlineMs: 50 }).afterRun(e.runDir, IDLE);
     assert.equal(g.count('init'), 0);
-    assert.equal(e.queue().items()[0].reason, 'schedule-read-incomplete'); assert.equal(e.queue().items()[0].attempts, 0);
+    assert.equal(e.queue().items()[0].reason, 'schedule-read-bad-answer'); assert.equal(e.queue().items()[0].attempts, 0);
   });
 
   test('D409: sendGated is the one upload gate: over budget nothing is sent; a quota answer is recorded for every pass', async () => {
@@ -1063,7 +1102,7 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
       await schedChain(e, g).afterRun(e.runDir, IDLE);
       assert.equal(g.count('init'), 0, String(bad));
       const it = e.queue().items()[0];
-      assert.equal(it.reason, 'schedule-read-incomplete'); assert.equal(it.publishAt, null); assert.equal(it.attempts, 0);
+      assert.equal(it.reason, 'schedule-read-bad-answer'); assert.equal(it.publishAt, null); assert.equal(it.attempts, 0);
     }
   });
 
@@ -1125,7 +1164,7 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     const { LOCK_NAME } = await import('../services/posting/auto-chain.mjs');
     const g = await fakeGoogle(); const e = setup([ROWS[0]]); g.opt.hideOwnUploads = true;
     let hang = true;
-    // D530: the cap's timer is injected (withScheduleLock setTimer/clearTimer) and fired from inside the hung request, so
+    // D539: the cap's timer is injected (withScheduleLock setTimer/clearTimer) and fired from inside the hung request, so
     // the test proves the order (hold taken, cap armed with the configured length, request hangs, cap fires, the pass
     // ends, the lock is released) without racing a short real cap. A real 300 ms cap raced the reads and checks inside
     // the hold under full CI load: the cap fired before the item reached the upload (2 of 4 full runs, 2026-12-12).

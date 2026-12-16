@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* D540 M2 posting dashboard. Colours come from /tokens.css (the studio's theme, as the control page); the fallbacks
+   below are the studio's default theme, used only when no theme pack can be read. */
+:root {
+  --d-bg: var(--color-bg, #14111f);
+  --d-surface: var(--color-surface, #1d1930);
+  --d-surface-2: var(--color-surface-2, #27223d);
+  --d-border: var(--color-border, #3a3358);
+  --d-text: var(--color-text, #ece8fa);
+  --d-dim: var(--color-text-dim, #a9a2c6);
+  --d-accent: var(--color-accent, #8b6cf0);
+  --d-on-accent: var(--color-accent-text, #ffffff);
+  --d-ok: var(--color-ok, #5fcf8f);
+  --d-bad: var(--color-live, #f0647a);
+  --d-warn: #e8b84f; /* text amber: the theme's --color-warn is darkened for use behind light text, too dim as text here */
+  --d-radius: var(--radius, 10px);
+  --d-font: var(--font-ui, "Segoe UI", system-ui, sans-serif);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--d-bg); color: var(--d-text); font: 15px/1.5 var(--d-font); }
+.top { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding: 28px 40px 12px; }
+h1 { margin: 0; font-size: 24px; font-weight: 700; }
+h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; color: var(--d-dim); }
+.doing { margin: 4px 0 0; font-size: 15px; }
+.doing.on, .state.on { color: var(--d-ok); }
+.doing.held, .state.held { color: var(--d-warn); }
+.actions { display: flex; gap: 12px; }
+button { font: inherit; color: var(--d-text); background: var(--d-surface-2); border: 1px solid var(--d-border); border-radius: var(--d-radius); padding: 10px 18px; cursor: pointer; min-width: 120px; transition: filter 150ms ease-out; }
+button:hover { filter: brightness(1.15); }
+button:disabled { opacity: 0.4; cursor: not-allowed; filter: none; }
+button.primary { background: var(--d-accent); color: var(--d-on-accent); border-color: var(--d-accent); }
+button.small { padding: 6px 14px; min-width: 88px; font-size: 14px; }
+.result { min-height: 24px; margin: 0 40px; font-size: 14px; }
+.result.ok { color: var(--d-ok); }
+.result.bad { color: var(--d-bad); }
+.tabs { display: flex; gap: 8px; padding: 8px 40px 0; border-bottom: 1px solid var(--d-border); }
+.tabs button { background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 0; min-width: 0; padding: 10px 16px; color: var(--d-dim); }
+.tabs button.on { color: var(--d-text); border-bottom-color: var(--d-accent); }
+.count { display: inline-block; min-width: 20px; margin-left: 4px; padding: 0 6px; border-radius: 10px; background: var(--d-bad); color: #fff; font-size: 12px; }
+.count:empty { display: none; }
+main { padding: 24px 40px; max-width: 1200px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px; margin-bottom: 20px; }
+.card { background: var(--d-surface); border: 1px solid var(--d-border); border-radius: var(--d-radius); padding: 20px 24px; margin-bottom: 20px; }
+.grid .card { margin-bottom: 0; }
+.state { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.line { margin: 4px 0; color: var(--d-dim); }
+.line.strong { color: var(--d-text); font-weight: 600; }
+.line.warn { color: var(--d-warn); }
+.blocked { max-width: 1120px; margin: 4px 40px 12px; padding: 10px 14px; border: 1px solid var(--d-warn); border-radius: var(--d-radius); color: var(--d-warn); }
+.empty { margin: 4px 0; color: var(--d-dim); font-style: italic; }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--d-border); }
+.row:first-child { border-top: none; }
+.row-main { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { color: var(--d-dim); font-size: 14px; }
+.reason { flex-basis: 100%; margin: 0; color: var(--d-bad); font-size: 14px; }
+.row-actions { display: flex; gap: 8px; }
+.tag { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--d-surface-2); border: 1px solid var(--d-border); }
+.tag-youtube { color: #ff6b6b; }
+.tag-instagram { color: #e58bd6; }
+.link { color: var(--d-accent); font-weight: 600; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+.upload { margin: 8px 0 12px; }
+.bar { height: 8px; border-radius: 4px; background: var(--d-surface-2); overflow: hidden; margin: 6px 0; }
+.fill { height: 100%; background: var(--d-accent); transition: width 300ms ease-out; }
+.foot { padding: 0 40px 32px; color: var(--d-dim); font-size: 13px; }
+.top, .result, .foot { max-width: 1200px; }
+/* D540 M4 growth dashboard: range pills, KPI strip, insights, responsive SVG charts and top-post bars. */
+.growth-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.range-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.range-group button { min-width: 54px; padding: 6px 12px; font-size: 13px; }
+.range-group button.on { background: var(--d-accent); color: var(--d-on-accent); border-color: var(--d-accent); }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 16px; margin-bottom: 20px; }
+.kpi { background: var(--d-surface); border: 1px solid var(--d-border); border-radius: var(--d-radius); padding: 16px 20px; }
+.kpi-label { margin: 0 0 6px; font-size: 13px; color: var(--d-dim); }
+.kpi-val { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.2; }
+.kpi-sub { margin: 4px 0 0; font-size: 13px; color: var(--d-dim); }
+.kpi-sub.up { color: var(--d-ok); }
+.kpi-sub.down { color: var(--d-bad); }
+.insights { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.insight { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; }
+.insight-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; background: var(--d-accent); }
+.insight-dot.ok { background: var(--d-ok); }
+.insight-dot.warn { background: var(--d-warn); }
+.insight-dot.info { background: var(--d-accent); }
+.chart-svg { display: block; width: 100%; height: auto; max-height: 240px; }
+.chart-grid { stroke: var(--d-border); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.7; }
+.chart-axis { fill: var(--d-dim); font-size: 11px; font-family: var(--d-font); }
+.chart-dot { cursor: pointer; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 12px; font-size: 13px; color: var(--d-dim); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.bar-list { list-style: none; margin: 0; padding: 0; }
+.bar-row { padding: 10px 0; border-top: 1px solid var(--d-border); }
+.bar-row:first-child { border-top: none; padding-top: 0; }
+.bar-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 6px; }
+.bar-left { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0; }
+.bar-right { display: flex; align-items: center; gap: 10px; flex: none; }
+/* Narrow windows: less side padding, so the cards keep their full width and nothing runs off the right edge. */
+@media (max-width: 640px) {
+  .top { padding: 20px 16px 8px; }
+  .result { margin: 0 16px; }
+  .blocked { margin: 4px 16px 12px; }
+  .tabs { padding: 8px 8px 0; gap: 0; overflow-x: auto; }
+  main { padding: 16px; }
+  .card { padding: 16px; }
+  .foot { padding: 0 16px 24px; }
+  .actions { width: 100%; }
+  .actions button { flex: 1 1 0; min-width: 0; }
+  .kpi-grid { grid-template-columns: 1fr; }
+}

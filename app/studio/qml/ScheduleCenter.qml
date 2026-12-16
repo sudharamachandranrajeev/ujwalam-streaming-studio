@@ -139,6 +139,32 @@ Item {
             planStrip = String(b.stripText || "");
         });
     }
+    // ---- posting status (D540): one line per platform and "Schedule now" (the full card is in Settings > Posting & growth) ----
+    property string ytStatus: ""
+    property string igStatus: ""
+    property string statusMsg: ""
+    property bool statusFailed: false
+    property bool scheduling: false
+    function loadStatus() {
+        Api.get("ui/api/posts/posting-status", (ok, b) => {
+            if (!ok || !b) { ytStatus = ""; igStatus = ""; return }
+            ytStatus = "YouTube: " + String(b.youtube && b.youtube.line || "");
+            igStatus = "Instagram: " + String(b.instagram && b.instagram.line || "") + (b.instagram && b.instagram.todayText ? " - " + b.instagram.todayText : "");
+        });
+    }
+    function scheduleNow() {
+        if (scheduling) return false;
+        scheduling = true;
+        statusFailed = false;
+        statusMsg = "Asking auto-post to schedule now...";
+        post("ui/api/posts/auto/schedule-now", {}, (ok, b, err) => {
+            scheduling = false;
+            statusFailed = !ok;
+            statusMsg = ok ? "Asked; the lines above show the result." : "Not scheduled: " + errText(b, err);
+            loadStatus();
+        });
+        return true;
+    }
     // ---- reading ----
     function load() {
         if (loading) { again = true; return }
@@ -146,6 +172,7 @@ Item {
         reads++;
         loadStorage();
         loadPlan();
+        loadStatus();
         Api.get("ui/api/posts/schedule/list", (ok, b, err) => {
             loading = false;
             if (!ok) info = "The scheduled posts are not available: " + err;
@@ -168,7 +195,8 @@ Item {
         const chs = Array.isArray(b.channels) ? b.channels : [];
         if (JSON.stringify(chs) !== JSON.stringify(channels)) channels = chs;
         if (fChannel !== "all" && !chs.some(c => c.id === fChannel)) fChannel = "all"; // a removed channel's filter ends
-        info = b.error === "schedule-read-incomplete" ? "The last channel read did not reach back far enough to see every post already scheduled on your channel."
+        info = b.error === "schedule-read-incomplete" ? "The last channel read stopped at its page limit before it saw every post already scheduled on your channel (raise maxPages in data/posting/schedule.json)."
+            : b.error === "schedule-read-bad-answer" ? "YouTube's last answer about your scheduled posts was incomplete or late; it is read again in a few minutes."
             : b.error ? "The schedule settings are not valid, so some times may be missing."
             : b.source === "none" ? "Your channel has not been read yet, so posts already scheduled there are not listed." : "";
         loaded = true;
@@ -244,7 +272,14 @@ Item {
     onAvailableChanged: if (!available) { open = false; windowOpen = false }
 
     // ---- actions: one click, one request ----
-    function errText(b, err) { return (b && b.text) ? b.text : (b && b.error === "stream-live") || err === "stream-live" ? "a stream is live or starting. Try again after it ends." : (b && b.error) ? b.error : err }
+    function errText(b, err) {
+        if (b && b.text) return b.text;
+        const e = (b && b.error) ? b.error : err;
+        if (e === "stream-live") return "a stream is live or starting. Try again after it ends.";
+        if (e === "output-state-unreadable") return "could not confirm that no stream is live. Try again in a moment.";
+        if (e === "save-failed" || e === "bad-params" || e === "no-data-dir") return "could not save; try again.";
+        return e;
+    }
     function post(route, body, done) {
         const s = Object.assign({}, sent);
         s[route] = (s[route] || 0) + 1;
@@ -403,7 +438,7 @@ Item {
     }
 
     // ---- probe (tests): sched:<open|close|window-open|window-dock|window-close|refresh|search:<text>|target:<id>|state:<id>|sort:<asc|desc>
-    //      |move:<key>:<UTC time>|remove:<key>|now:<key>|retry:<key>|moveday:<day>:<new day>|removefailed|undo|startmove:<key>|moveto:<text>|gomove> ----
+    //      |move:<key>:<UTC time>|remove:<key>|now:<key>|retry:<key>|moveday:<day>:<new day>|removefailed|undo|startmove:<key>|moveto:<text>|gomove|schedule-now> ----
     function probeAction(a) {
         if (a === "sched:open") return openPanel();
         if (a === "sched:close") { open = false; return true }
@@ -429,12 +464,14 @@ Item {
         if (a.startsWith("sched:moveday:") && f.length === 4) return moveDay(f[2], f[3]);
         if (a === "sched:removefailed") return removeFailed();
         if (a === "sched:undo") return undoMove();
+        if (a === "sched:schedule-now") return scheduleNow();
         return false;
     }
     function probe() {
         return {
             available: available, open: open, windowOpen: windowOpen, windowMade: windowMade, watching: watching, loaded: loaded, reads: reads, applyMs: applyMs,
             socOpen: socOpen, socials: socItem ? socItem.probe() : null, planRows: planRows, planStrip: planStrip,
+            status: { youtube: ytStatus, instagram: igStatus, msg: statusMsg, failed: statusFailed, scheduling: scheduling },
             rowsMade: rowsMade, total: all.length, storage: storageText, shownRows: shownRows, shownKeys: shownKeys, groups: groups, counts: counts, info: info, summary: summaryText,
             search: search, fTarget: fTarget, fState: fState, fChannel: fChannel, channels: channels, multiChannel: multiChannel, sortDir: sortDir, message: message, sent: sent, lastPost: lastPost, undoCount: undoList.length,
             moving: moving, moveText: moveText, bulkBusy: bulkBusy, failedRemovable: failedRemovable, modelCount: rowIds.count,

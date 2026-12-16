@@ -115,9 +115,9 @@ Agreed during planning (2026-10-26). Treat as settled unless the user reopens th
 
 ## Model routing (tool-neutral)
 
-- Strongest available model: libobs, render/encode, GPU/threading, AI clipping, core-function/preset engine, crash/perf debugging, security reviews, the live path, the encoder graph, the test runner and CI, and every test of timeouts, processes, concurrency or scheduling (D530).
+- Strongest available model: libobs, render/encode, GPU/threading, AI clipping, core-function/preset engine, crash/perf debugging, security reviews, the live path, the encoder graph, the test runner and CI, and every test of timeouts, processes, concurrency or scheduling (D539).
 - Mid-tier model: UI, preset ports, themes, chat, importers, pure-logic and UI tests, docs.
-- Tests (D530): every agent that writes a test follows `docs/procedures/test-rules.md` (the laptop's budget, order not time, fake clocks, no red-to-green retries); a fresh strongest-model reviewer checks test diffs against it before merge.
+- Tests (D539): every agent that writes a test follows `docs/procedures/test-rules.md` (the laptop's budget, order not time, fake clocks, no red-to-green retries); a fresh strongest-model reviewer checks test diffs against it before merge.
 - Small or local model: mechanical edits, renames, boilerplate, docs.
 - A task moves up a tier after one failed attempt or when it touches native or pipeline code.
 - Claude Code specifics: `CLAUDE.md`.

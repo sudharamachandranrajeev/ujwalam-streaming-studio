@@ -33,8 +33,16 @@ import { fileURLToPath } from 'node:url';
 import { BOTS, BOT_LABELS, GRACEFUL_MS, createBots } from '../bots/index.mjs';
 import { createFlags } from '../flags/index.mjs';
 import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } from '../posting/index.mjs';
-import { createYoutubeAuth } from '../posting/oauth.mjs';
-import { QUEUE_NAME, clearStuckLock, createUploadQueue, requestRunNow, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
+import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, SCOPE as UPLOAD_SCOPE, createYoutubeAuth, joinScopes, REFRESH_TARGET } from '../posting/oauth.mjs';
+import { readAnalyticsView, requestRecheck } from '../posting/analytics-collector.mjs';
+import { createQuotaBudget } from '../posting/quota-budget.mjs';
+import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
+import { postingStatus } from '../posting/posting-status.mjs';
+import { readDashboardLink } from '../posting/dashboard.mjs';
+import { monitorView } from '../posting/monitor-owner.mjs';
+import { MONITOR_FLAG, keepPostingClient, keepPostingWhy } from '../posting/monitor-autostart.mjs';
+import { IG_FLAG } from '../posting/instagram.mjs';
+import { MAIN as MAIN_CHANNEL, readAccounts, updateAccounts } from '../posting/accounts.mjs';
 import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, createRulesSource, describeMode, liveBlock, planAuto, rankerMinScore } from '../posting/auto-post.mjs';
 import { previewRules } from '../posting/preview.mjs';
 import { CLEANUP_FLAG, cleanupPlan, readKeepList, setKeep } from './recording-cleanup.mjs';
@@ -48,11 +56,11 @@ import { SCHEDULE_FLAG, userScheduleFile } from '../posting/schedule.mjs';
 import { UploadError, checkPostStatus } from '../posting/youtube.mjs';
 import { createInstagramRoutes } from './instagram-routes.mjs';
 import { createChannelRoutes } from './channels-routes.mjs';
-import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME } from '../posting/instagram-queue.mjs';
+import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME, retryFailedInstagram } from '../posting/instagram-queue.mjs';
 import { scheduleManagerView } from '../posting/schedule-manager.mjs';
 import { postingPlan } from '../posting/posting-plan.mjs';
 import { retryMissing } from '../posting/post-proof.mjs';
-import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView } from '../analytics/index.mjs';
+import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView, postedVideos } from '../analytics/index.mjs';
 import { MIX_FLAG, step as mixStep, undo as mixUndo, view as mixView, weeklyReport as mixReport } from '../learning/mix.mjs';
 import { AnalyticsError } from '../analytics/youtube.mjs';
 import { createFeedback } from './feedback.mjs';
@@ -89,7 +97,7 @@ import { readUpdatesStatus, updatesClient } from '../supervisor/updates.mjs';
 import { TEST_KIT_FLAG, createFeedbackAutoCollect, liveAlerts, loadTestKitConfig } from './live-test-kit.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
 import { loadBotConfig, tcpAnswers } from '../bots/index.mjs';
-import { CONNECT_FLAG, ERROR_TEXT as CONNECT_ERROR_TEXT, PROBLEM_TEXT as CONNECT_PROBLEM_TEXT, STREAM_REF_RE, createConnect, outputsFromPlan } from '../platform-connect/index.mjs';
+import { CONNECT_FLAG, ERROR_TEXT as CONNECT_ERROR_TEXT, PROBLEM_TEXT as CONNECT_PROBLEM_TEXT, STREAM_REF_RE, createConnect, outputsFromPlan, systemBrowserOpen } from '../platform-connect/index.mjs';
 import { ID_RE as YT_ID_RE, cleanCategoryId as ytCleanCategoryId, cleanDescription as ytCleanDescription, cleanPrivacy as ytCleanPrivacy, cleanTags as ytCleanTags, cleanTitle as ytCleanTitle, createYoutubeEvents, readAutoEvent as readYtAuto, readChoices as readYtChoices, readMode as readYtMode, withoutTemplate as ytWithoutTemplate, writeAutoEvent as writeYtAuto, writeChoices as writeYtChoices } from '../platform-connect/youtube-events.mjs';
 import { createYoutubeControl, setLive as setYtLive } from '../platform-connect/youtube-control.mjs';
 import { GET_ROUTES as YT_GET_ROUTES, POST_ROUTES as YT_POST_ROUTES, createYoutubeRoutes } from './youtube-routes.mjs';
@@ -463,6 +471,7 @@ const publicRecord = (r) => { const { before, appliedText, ...rest } = r; return
 export function createStudioServer(opts) {
   const limits = { ...LIMITS, ...(opts.limits ?? {}) };
   const now = opts.now ?? Date.now;
+  const serverStartedAt = now(); // D540: the studio's start (the launcher makes the server at once), for the closed line
   const root = realpathSync(path.resolve(opts.uiRoot));
   const { core } = opts;
   // LU5 maintenance lock (D343): every stream or recording start to the host holds a launcher lease (authority below).
@@ -511,6 +520,8 @@ export function createStudioServer(opts) {
   // the state comes from the launcher's mirror file (versions per part, waiting items). opts.updates: test seam.
   const updatesLink = opts.updates !== undefined ? opts.updates
     : liveSession && process.env.UJWALAM_PARENT_PIPE === '1' ? updatesClient() : null;
+  // D540 M1 round 5: the launcher applies "Keep posting when Ujwalam is closed" (no launcher link: nothing applied).
+  const keepPostingLink = keepPostingClient();
   const updatesState = () => (opts.updatesStatus ? opts.updatesStatus() : typeof opts.dataDir === 'string' ? readUpdatesStatus(opts.dataDir, liveSession) : null);
   // Idle load (2026-11-18): the status tick reads settings.json, clips/status.json and the recovery status again only
   // when the file changed (services/common/stat-cache.mjs); dataDir must be a string to call these.
@@ -544,6 +555,168 @@ export function createStudioServer(opts) {
   // reach the browser. opts.youtube = { auth, fetchImpl, outputsStatus } are test seams.
   let ytAuth = opts.youtube?.auth ?? null;
   const youtubeAuth = () => (ytAuth ??= createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in runs from the command line'); } }));
+  // D540 M3 "Connect again" (Settings > Posting & growth): the posting monitor's analytics found that the main channel's
+  // saved sign-in lacks a read permission. On the user's click Google opens in the browser and asks for upload, captions,
+  // youtube.readonly and yt-analytics.readonly; the new sign-in replaces the old one in the Credential Manager. The token
+  // never reaches the page. opts.analyticsReconnect = { auth } is the test seam.
+  let reconnect = { running: false, error: null, doneAt: null };
+  // The new sign-in is held in memory first; it replaces the saved main posting sign-in only when its channel
+  // (channels.list mine=true, 1 unit in the shared budget) is the main channel already on record. Any other channel, an
+  // unknown main channel or a failed read: the new token is dropped and the old sign-in stays (fail closed). Neither the
+  // channel id nor the token is logged. opts.analyticsReconnect = { makeAuth(refreshStore), saveStore, fetchImpl } seams.
+  const RECONNECT_TEXT = Object.freeze({
+    'reconnect-other-channel': 'That Google account is a different channel; nothing changed. Sign in with the posting channel.',
+    'reconnect-channel-unconfirmed': 'The posting channel could not be confirmed; nothing changed. Try again.',
+    'reconnect-scope-not-granted': 'Google did not allow everything Ujwalam asked for; nothing changed. Click Connect again and tick every box on the Google page.',
+  });
+  // a Connect again whose channel nothing on record can confirm, kept in memory for one click ("Use this channel for
+  // posting"); never logged, never answered except its title, dropped at the next Connect again
+  let choice = null;
+  // the choice lasts 15 minutes; after that the page no longer offers it (choice and reconnect.choose are cleared)
+  const CHOICE_TTL_MS = 15 * 60 * 1000;
+  // a use-channel click in flight: Connect again and a second click wait (409), and the offer never runs out under it
+  let using = false;
+  const dropStaleChoice = () => {
+    if (using) return;
+    if (choice && now() - choice.at > CHOICE_TTL_MS) clearChoice();
+    if (!choice && reconnect.choose) { const { choose, ...rest } = reconnect; reconnect = { ...rest, error: rest.error === 'reconnect-choose-channel' ? null : rest.error, text: rest.error === 'reconnect-choose-channel' ? 'The offer to use that channel ran out; click Connect again.' : rest.text }; }
+  };
+  // the held token leaves memory after 15 minutes even when nobody opens the page; clearing the choice stops that timer
+  // and drops the token from the cleared object too
+  let choiceTimer = null;
+  function clearChoice() {
+    if (choiceTimer) { clearTimeout(choiceTimer); choiceTimer = null; }
+    if (choice) choice.held = null;
+    choice = null;
+  }
+  const offerChoice = (c) => {
+    clearChoice();
+    choice = c;
+    choiceTimer = setTimeout(() => { choiceTimer = null; if (choice === c && !using) clearChoice(); }, CHOICE_TTL_MS); choiceTimer.unref?.();
+  };
+  // an id that is already an added channel is never the main channel
+  const isAddedChannel = (d, id) => d.accounts.some((x) => x.id !== MAIN_CHANNEL && x.channelId === id);
+  const codeErr = (code) => Object.assign(new Error(code), { code });
+  // the main channel id on record; a channel list that exists but cannot be read is no answer (throws)
+  const mainIdOnRecord = () => readAccounts(opts.dataDir, { strict: true }).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null;
+  // records the main id; an id already on record that differs refuses (checked inside the same read-change-write)
+  const recordMain = (id) => updateAccounts(opts.dataDir, (d) => {
+    const m = d.accounts.find((x) => x.id === MAIN_CHANNEL);
+    if (isAddedChannel(d, id)) throw codeErr('reconnect-other-channel');
+    if (m?.channelId && m.channelId !== id) throw codeErr('reconnect-other-channel');
+    if (m) m.channelId = id;
+  });
+  async function useChosenChannel() {
+    dropStaleChoice();
+    const c = choice;
+    if (!c) throw codeErr('reconnect-nothing-to-use');
+    using = true;
+    try {
+      // checked again at the click: the main channel may have been learned, or the saved sign-in may work again
+      let onRecord;
+      try { onRecord = mainIdOnRecord(); } catch { throw codeErr('reconnect-channel-unconfirmed'); }
+      if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) { clearChoice(); throw codeErr('reconnect-other-channel'); }
+      try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); clearChoice(); throw codeErr('reconnect-saved-works'); } catch (e) {
+        if (e?.code === 'reconnect-saved-works') throw e;
+        // only Google's refusal of the saved sign-in counts as gone (as Connect again); anything else: try again
+        if (!(e?.code === 'oauth-reauth-needed' && e.transient !== true)) throw codeErr('reconnect-check-failed');
+      }
+      // the id is recorded first, so a failed save never leaves a sign-in saved with "nothing changed"
+      try { recordMain(c.id); } catch (e) { if (e?.code === 'reconnect-other-channel') { clearChoice(); throw e; } throw codeErr('reconnect-save-failed'); }
+      try { await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held); } catch (e) {
+        // nothing saved: the recorded id goes back, only if it is still the one recorded here
+        try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m && m.channelId === c.id) { if (onRecord) m.channelId = onRecord; else delete m.channelId; } }); } catch { /* the next Connect again compares with it */ }
+        throw Object.assign(codeErr('reconnect-save-failed'), { cause: e });
+      }
+      clearChoice();
+    } finally { using = false; }
+    try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
+  }
+  const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
+  async function reconnectMain() {
+    const seam = opts.analyticsReconnect ?? {};
+    // captions (youtube.force-ssl) are asked for again only when the saved sign-in had them or reel captions are on;
+    // when its permissions cannot be read, captions count as held (fail closed: the new sign-in must keep them)
+    let before = null;
+    try { before = await (seam.savedAuth ?? youtubeAuth()).grantedScopes(); } catch { before = null; }
+    const hadCaptions = !Array.isArray(before) || before.includes(CAPTIONS_SCOPE);
+    let captionsOn = false; try { captionsOn = !!flags && flags.isOn('reel-captions'); } catch { captionsOn = false; }
+    const scope = joinScopes(UPLOAD_SCOPE, (hadCaptions || captionsOn) && CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE);
+    let held = null;
+    const mem = { get: async () => held, set: async (v) => { held = v; }, delete: async () => { held = null; } };
+    const auth = seam.makeAuth ? seam.makeAuth(mem, scope) : createYoutubeAuth({ refreshStore: mem, browserOpen: systemBrowserOpen, scope });
+    try {
+      await auth.signIn();
+      let granted = null; try { granted = await auth.grantedScopes(); } catch { granted = null; }
+      const need = [UPLOAD_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE, ...(hadCaptions ? [CAPTIONS_SCOPE] : [])];
+      if (!Array.isArray(granted) || !need.every((x) => granted.includes(x))) throw Object.assign(new Error('scope'), { code: 'reconnect-scope-not-granted' });
+      const unconfirmed = () => Object.assign(new Error('unconfirmed'), { code: 'reconnect-channel-unconfirmed' });
+      const otherChannel = () => Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
+      const meter = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
+      const getJson = async (token, url) => {
+        const r = await meter(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+        return r.ok ? await r.json().catch(() => null) : null;
+      };
+      // channels.list mine=true for one sign-in -> { id, title }, or null when the read fails (1 unit, shared budget)
+      let savedDead = false;
+      const mineOf = async (a, saved = false) => {
+        try {
+          let token;
+          // the saved sign-in refused by Google (invalid_grant, or none stored): not a passing failure
+          try { token = await a.accessToken(); } catch (e) { if (saved && e?.code === 'oauth-reauth-needed' && e.transient !== true) savedDead = true; throw e; }
+          const b = await getJson(token, 'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true');
+          const it = Array.isArray(b?.items) ? b.items[0] : null;
+          return typeof it?.id === 'string' && it.id ? { id: it.id, title: typeof it.snippet?.title === 'string' ? it.snippet.title.slice(0, 100) : '' } : null;
+        } catch { return null; }
+      };
+      let mainId = null;
+      try { mainId = mainIdOnRecord(); } catch { throw unconfirmed(); }
+      const mine = await mineOf(auth);
+      if (!mine || typeof held !== 'string' || !held) throw unconfirmed();
+      if (typeof mainId !== 'string' || !mainId) {
+        // not learned yet: read it with the SAVED main sign-in (as Add channel does) and record it
+        mainId = (await mineOf(seam.savedAuth ?? youtubeAuth(), true))?.id ?? null;
+        if (!mainId && savedDead) {
+          // the saved sign-in is gone: a video Ujwalam posted to the main channel names it (videos.list with the NEW token)
+          // the newest 4 main videos (one may have been deleted on YouTube); a failed read of the list is no answer
+          let videos;
+          try {
+            const list = (seam.posted ?? (() => postedVideos(opts.dataDir, { strict: true })))().filter((v) => (v?.account ?? 'main') === MAIN_CHANNEL && typeof v.videoId === 'string');
+            videos = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? ''))).slice(0, 4);
+          } catch { throw unconfirmed(); }
+          if (videos.length === 0) {
+            // an added channel's sign-in is never offered as main
+            let added = true;
+            try { added = isAddedChannel(readAccounts(opts.dataDir, { strict: true }), mine.id); } catch { throw unconfirmed(); }
+            if (added) throw otherChannel();
+            // nothing to compare with: the user picks with one click ("Use this channel for posting")
+            offerChoice({ held, id: mine.id, title: mine.title, at: now() });
+            held = null;
+            throw Object.assign(new Error('choose'), { code: 'reconnect-choose-channel', title: mine.title });
+          }
+          // uploads are private: another channel's token sees main's videos as missing. So at least half of the ids must
+          // come back, and every owner returned must be the same channel; else nothing is confirmed.
+          let owners = [];
+          try {
+            const ids = videos.map((v) => encodeURIComponent(v.videoId)).join(',');
+            const items = (await getJson(await auth.accessToken(), `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${ids}`))?.items;
+            const wanted = new Set(videos.map((v) => v.videoId));
+            owners = (Array.isArray(items) ? items : []).filter((x) => wanted.has(x?.id)).map((x) => x?.snippet?.channelId);
+          } catch { owners = []; }
+          if (owners.length === 0 || owners.length * 2 < videos.length || !owners.every((x) => typeof x === 'string' && x)) throw unconfirmed();
+          if (owners.every((x) => x === mine.id)) mainId = mine.id;
+          else if (owners.every((x) => x === owners[0])) throw otherChannel();
+          else throw unconfirmed();
+        }
+        if (!mainId) throw unconfirmed();
+        try { recordMain(mainId); } catch (e) { throw e?.code === 'reconnect-other-channel' ? e : unconfirmed(); }
+      }
+      if (mine.id !== mainId) throw otherChannel();
+      await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
+    } finally { held = null; }
+    // the posting monitor reads YouTube again at its next check instead of after 6 h
+    try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
+  }
   // D444 Instagram section (Settings > Posting & growth): Connect opens Facebook Login in the browser; the secret and the
   // token stay in the Credential Manager. opts.instagram = { auth, browserOpen } are test seams.
   const igRoutes = createInstagramRoutes({ dataDir: opts.dataDir, flags, auth: opts.instagram?.auth, browserOpen: opts.instagram?.browserOpen });
@@ -2253,6 +2426,15 @@ export function createStudioServer(opts) {
     // Preview mouse editing switches at once (off is instant safety); previewSync re-checks on every poll anyway.
     if (id === PREVIEW_EDIT_FLAG && host.describe().kind === 'host') host.call('preview.setEditing', { enabled: on && !live }).catch(() => {});
     if (id === ELEMENTS_FLAG && !on && elementsRoutes) elementsRoutes.clearPreviewMode().catch(() => {});
+    // D540 M1 "Keep posting when Ujwalam is closed": the sign-in start and the monitor follow the toggle (installed
+    // copies only). The launcher applies it (its install root and data folder; the tray is its child, never this
+    // process's: round 5); this process only asks (opts.keepPosting is the test seam). The toggle is saved either way.
+    if (id === MONITOR_FLAG && typeof opts.dataDir === 'string') {
+      // Awaited off the request; the log says what happened (handed over: Windows started the tray program).
+      Promise.resolve().then(() => (opts.keepPosting ?? keepPostingLink.apply)({ on, dataDir: opts.dataDir })).then((r) => {
+        log(`posting monitor ${on ? 'on' : 'off'}: ${r.applied ? (on ? `sign-in start ${r.registered ? 'added' : 'NOT added'}, ${r.handedOver ? 'handed over to the tray program' : 'the tray program did not start (it starts at the next sign-in)'}` : `sign-in start ${r.removed ? 'removed' : 'not ours or absent'}, asked to quit`) : keepPostingWhy(r.why)}`);
+      }).catch(() => { /* the toggle is saved; the monitor checks it on its heartbeat */ });
+    }
     broadcast('flags', { flags: out });
     return out;
   }
@@ -2452,14 +2634,24 @@ export function createStudioServer(opts) {
       // the channel again (read-only scope, at most every 10 minutes); otherwise the times saved at the chain's last read.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       const t = now();
-      let channel = null; let liveError = null;
+      let channel = null; let liveError = null; let liveDetail = null;
       if (url.searchParams.get('fresh') === '1') {
         if (!channelRead || t - channelRead.at >= CHANNEL_READ_EVERY_MS) {
+          // D540: the result (and the reader's own message) is kept as the channel's last read, for the Posting status card
+          const noteRead = (r) => { try { createUploadQueue(path.join(opts.dataDir, 'posting', QUEUE_NAME), now).setLastReadOf(MAIN_CHANNEL, r); } catch { /* the card only */ } };
           channelRead = { at: t, promise: (async () => readChannelForPreview({ dataDir: opts.dataDir, auth: youtubeAuth(), fetchImpl: opts.youtube?.fetchImpl ?? fetch, nowMs: t }))()
-            .then((c) => ({ channel: c }), (e) => ({ error: String(e?.code ?? 'schedule-read-failed').slice(0, 40) })) };
+            .then((c) => {
+              noteRead(c.truncated ? { ok: false, code: 'schedule-read-incomplete', detail: 'stopped at the page limit with more uploads left' } : { ok: true, code: null, detail: null });
+              return { channel: c };
+            }, (e) => {
+              const code = String(e?.code ?? 'schedule-read-failed').slice(0, 40);
+              const detail = typeof e?.message === 'string' && e.message && e.message !== code ? e.message.slice(0, 200) : null;
+              noteRead({ ok: false, code, detail });
+              return { error: code, detail };
+            }) };
         }
         const r = await channelRead.promise;
-        channel = r.channel ?? null; liveError = r.error ?? null;
+        channel = r.channel ?? null; liveError = r.error ?? null; liveDetail = r.detail ?? null;
       }
       const count = Number(url.searchParams.get('count') ?? 10);
       // Fifth Codex review (D409): a stuck posting lock (crash-left claim, both owners dead) is shown with its one-click clear.
@@ -2470,9 +2662,9 @@ export function createStudioServer(opts) {
         if (url.searchParams.get('brief') === '1') {
           const times = [...pv.queue.map((q) => Date.parse(q.publishAt)), ...pv.channel.map((c) => Date.parse(c))].filter(Number.isFinite).sort((x, y) => x - y);
           const { queue, channel: ch, next, ...rest } = pv;
-          return json(res, 200, { ...rest, queueCount: queue.length, channelCount: ch.length, nextAt: times.length ? new Date(times[0]).toISOString() : null, liveError, stuckLock: stuck });
+          return json(res, 200, { ...rest, queueCount: queue.length, channelCount: ch.length, nextAt: times.length ? new Date(times[0]).toISOString() : null, liveError, liveDetail, stuckLock: stuck });
         }
-        return json(res, 200, { ...pv, liveError, stuckLock: stuck });
+        return json(res, 200, { ...pv, liveError, liveDetail, stuckLock: stuck });
       } catch { return json(res, 500, { error: 'schedule-unavailable' }); }
     }
     if (req.method === 'GET' && route === '/ui/api/posts/schedule/list') {
@@ -2486,6 +2678,34 @@ export function createStudioServer(opts) {
       // how far ahead it is scheduled and when it runs out at the current pace; plus the status strip line. Files only.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, postingPlan(opts.dataDir, { nowMs: now() })); } catch { return json(res, 500, { error: 'plan-unavailable' }); }
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/posting-status') {
+      // D540 Posting status card: per platform the next post (or why it is held), YouTube's source and last channel read,
+      // Instagram's pacing for today, and a line after a long close. Files only, no network.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let rules = null; try { rules = rulesSrc.get(); } catch { rules = null; }
+      try {
+        const s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG), startedAt: opts.startedAt ?? serverStartedAt,
+          monitorOn: !flags || flags.isOn(MONITOR_FLAG), ...(opts.monitorView ? { monitorView: opts.monitorView } : {}) });
+        return json(res, 200, { ...s, autoPostOn: !!flags && flags.isOn(AUTO_FLAG) });
+      } catch { return json(res, 500, { error: 'status-unavailable' }); }
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/dashboard-link') {
+      // D540 M2 "Open dashboard": the posting monitor's one-time dashboard link (its file in the data folder), only while
+      // the monitor runs. The link is handed to the page and never logged. Files only.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let running = false; try { running = (opts.monitorView ?? monitorView)(opts.dataDir, { nowMs: now() }).running === true; } catch { running = false; }
+      const link = running ? readDashboardLink(opts.dataDir, { nowMs: now(), ...(opts.dashboardPidAlive ? { pidAlive: opts.dashboardPidAlive } : {}) }) : null;
+      if (link?.tooOld) return json(res, 409, { error: 'dashboard-link-old', text: 'The dashboard link is being renewed. Try again in a few seconds.' });
+      return link?.url ? json(res, 200, { url: link.url }) : json(res, 409, { error: 'dashboard-off', text: 'The posting dashboard is not running: the posting monitor is off or still starting.' });
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/analytics') {
+      // D540 M3: the posting monitor's analytics status per platform (its database opened read only) and a Connect again
+      // in progress. Files only, no network.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let v = null; try { v = readAnalyticsView(opts.dataDir); } catch { v = null; }
+      dropStaleChoice();
+      return json(res, 200, { platforms: v?.platforms ?? [], reconnect: { ...reconnect } });
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.
@@ -2551,6 +2771,45 @@ export function createStudioServer(opts) {
     if (typeof h !== 'string' || !sameSecret(h, s.csrf)) return text(res, 403, 'bad-csrf');
     const body = await readBody(req, res);
     if (body === null) return undefined;
+    if (route === '/ui/api/posts/analytics/use-channel') {
+      // the user's one click on "Use this channel for posting" (D332: no typed confirmation)
+      if (reconnect.running || using) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      const USE_TEXT = {
+        'reconnect-channel-unconfirmed': RECONNECT_TEXT['reconnect-channel-unconfirmed'],
+        'reconnect-check-failed': 'The saved sign-in could not be checked; nothing changed. Click Use this channel for posting again.',
+        'reconnect-nothing-to-use': 'Nothing to use: click Connect again first.',
+        'reconnect-other-channel': RECONNECT_TEXT['reconnect-other-channel'],
+        'reconnect-saved-works': 'The saved posting sign-in works again; nothing changed.',
+      };
+      try { await useChosenChannel(); } catch (e) {
+        const code = USE_TEXT[e?.code] ? e.code : 'reconnect-save-failed';
+        const t = USE_TEXT[code] ?? 'The sign-in could not be saved; nothing changed. Click Connect again.';
+        // a Connect again started meanwhile keeps its own status
+        if (!reconnect.running) reconnect = { running: false, error: code, doneAt: null, text: t };
+        return json(res, 409, { error: code, text: t });
+      }
+      ytAuth = opts.youtube?.auth ?? null;
+      const ok = 'This channel now posts. Statistics are read again within a few minutes.';
+      if (!reconnect.running) reconnect = { running: false, error: null, text: ok, doneAt: new Date(now()).toISOString() };
+      return json(res, 200, { ok: true, text: ok });
+    }
+    if (route === '/ui/api/posts/analytics/reconnect-youtube') {
+      // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
+      if (reconnect.running || using) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      reconnect = { running: true, error: null, doneAt: null };
+      clearChoice();
+      const p = (async () => {
+        try { await reconnectMain(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, text: 'Connected again. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() }; } catch (e) {
+          const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed';
+          reconnect = code === 'reconnect-choose-channel'
+            ? { running: false, error: code, doneAt: null, choose: { title: e.title || 'this channel' },
+              text: `Google signed in as "${e.title || 'this channel'}". The saved posting sign-in no longer works and no video Ujwalam posted shows which channel is the posting one. Click Use this channel for posting if this is it; otherwise click Connect again and pick the posting channel.` }
+            : { running: false, error: code, text: reconnectText(code), doneAt: null };
+        }
+      })();
+      opts.analyticsReconnect?.settled?.(p); // test seam: the sign-in's end, awaited instead of polled
+      return json(res, 202, { ok: true, text: 'Google opened in your browser. Sign in with the main channel and allow reading statistics, then come back here.' });
+    }
     if (await settingsRoutes.handle('POST', route, body, res)) return undefined;
     if (await goLivePlatforms.handle('POST', route, body, res)) return undefined; // D520
     if (await streamPresets.handle('POST', route, body, res)) return undefined; // D486
@@ -3000,6 +3259,36 @@ export function createStudioServer(opts) {
       if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
       try { requestRunNow(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
       return json(res, 200, { ok: true });
+    }
+    if (route === '/ui/api/posts/auto/schedule-now') {
+      // D540 "Schedule now" (user 2026-12-15: run the scheduling when Ujwalam did not): one click asks the chain for a pass
+      // at once that also gives the clips waiting on a read, a sign-in or a busy lock their free times now (fill). Every
+      // rule still applies in that pass (the 60-minute gap, the quota, the day's caps). Refused while live or unreadable.
+      // A fill is refused within BASE_DELAY_MS of the last one or of the last channel read try (cooldown, plain text).
+      if (typeof opts.dataDir !== 'string' || Object.keys(body).length) return json(res, 400, { error: 'bad-params' });
+      // (posting off: every /ui/api/posts route is refused above with posting-off)
+      if (!flags.isOn(AUTO_FLAG)) return json(res, 409, { error: 'auto-post-off', text: 'Auto post is off (Settings > Features), so nothing is scheduled by itself.' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      let cool;
+      try { cool = requestScheduleNow(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
+      if (cool) return json(res, 409, { error: cool.code, text: cool.text, untilAt: new Date(cool.untilMs).toISOString() });
+      return json(res, 200, { ok: true });
+    }
+    if (route === '/ui/api/posts/retry-failed') {
+      // D540 "Retry failed": every failed YouTube upload and Instagram post that can work again goes back in its queue with
+      // a fresh try count (one that needs a fix first keeps its own row). Pacing still applies. Local files only; refused
+      // while a stream is live or starting, or when that cannot be read (fail closed).
+      if (typeof opts.dataDir !== 'string' || Object.keys(body).length) return json(res, 400, { error: 'bad-params' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      // In winners mode only Instagram winners are queued again (the rules in use decide), as the pass itself does.
+      let rules = null; try { rules = rulesSrc.get(); } catch { rules = null; }
+      let yt; let ig;
+      try { yt = retryFailedUploads(opts.dataDir, now(), { rules }); ig = retryFailedInstagram(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
+      const skippedText = Object.entries(yt.why ?? {}).map(([k, n]) => `${n} YouTube: ${RETRY_SKIP_TEXT[k] ?? k}`).join('; ');
+      let s = null; try { s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG) }); } catch { s = null; }
+      return json(res, 200, { ok: true, youtube: yt, instagram: ig, skippedText, youtubeNext: s?.youtube.nextText ?? null, instagramNext: s?.instagram.nextText ?? null });
     }
     if (route === '/ui/api/posts/schedule-next') {
       // PT3 per-clip "Schedule next free slot": the click approves the clip (D332) and queues it at the next free time.

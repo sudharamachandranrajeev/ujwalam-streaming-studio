@@ -112,7 +112,7 @@ test('real studio: a server that accepts and never answers; the studio gives up 
   await sleep(1000);
   st.c.stdin.write(earlyUiLine(srv.address().port));
   // The studio's 10 s deadline starts when its event loop takes the "ui" line, which a QML load under full CI load delays
-  // by seconds (13.2 s from the write, 2026-12-12): a bound on the time from the write raced that load (D530). The
+  // by seconds (13.2 s from the write, 2026-12-12): a bound on the time from the write raced that load (D539). The
   // reason proves the deadline ended it (a stalled answer is never retried); 30 s is 3x the deadline (test-rules rule 4)
   // and only stops a studio that never gives up.
   const code = await Promise.race([st.exited, sleep(30_000).then(() => 'timeout')]);
@@ -175,7 +175,7 @@ test('launcher: the early studio is adopted (logged in after the UI server); a c
   const st = startLauncher(root);
   t.after(() => { killChildTree(st.child); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   // Wait for the launcher's startup line itself: it is written after "Qt studio shell started" and can arrive in a later
-  // chunk of the pipe (the output ended at that line under full CI load, 2026-12-11; D530).
+  // chunk of the pipe (the output ended at that line under full CI load, 2026-12-11; D539).
   assert.ok(await st.until(/startup: [^\n]* ms since the launcher process started/, 60_000), st.out.slice(-3000));
   assert.match(st.out, /Qt studio shell started/);
   assert.match(st.out, /startup: [^\n]*studio-early \d+/, 'the studio was started early');

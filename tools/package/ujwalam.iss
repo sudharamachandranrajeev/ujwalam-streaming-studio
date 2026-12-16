@@ -24,6 +24,8 @@
 ;                           A repair is the same as an update: program\ again, data\ not touched.
 ;   <root>\ujwalam-install.json   the one-folder marker (services/common/install-root.mjs INSTALL_MARKER)
 ;   <root>\ujwalam-start.exe, Ujwalam.cmd, ujwalam.ico   the start program the shortcuts run
+;   <root>\ujwalam-posting.exe   the posting monitor's tray program (D540 M1: posts on schedule while the studio is
+;                           closed; started at sign-in by this user's Run value "Ujwalam posting")
 ;   <root>\data\            the user's settings, projects and history (made by the app; Setup never overwrites it).
 ;                           The program's own data files are in <root>\program\data\, never here.
 ;   <root>\ujwalam-import.json   the journal of a data move or copy until it is finished (tools/package/import-groups.mjs)
@@ -65,6 +67,9 @@
 #ifndef ChangelogName
   #define ChangelogName "CHANGELOG-1.0.md"
 #endif
+; D540 M1 posting monitor: its tray program and its Run value (services/posting/monitor-autostart.mjs TRAY_EXE, RUN_VALUE)
+#define PostingExe "ujwalam-posting.exe"
+#define PostingRunValue "Ujwalam posting"
 
 [Setup]
 ; Never change AppId: upgrades and Settings > Apps find the install by it (services/common/install-root.mjs APP_ID).
@@ -135,6 +140,7 @@ Source: "{#Stage}\tools\package\import-groups.mjs"; Flags: dontcopy noencryption
 Source: "{#Stage}\data\install\import-groups.json"; Flags: dontcopy noencryption
 Source: "{#Stage}\*"; DestDir: "{app}\program"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\ujwalam-start.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\ujwalam-posting.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\Ujwalam.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\ujwalam.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; The one-folder marker last, once the program files are in. A normal file of this setup: if it cannot be written,
@@ -154,6 +160,10 @@ Name: "{autodesktop}\Ujwalam"; Filename: "{app}\ujwalam-start.exe"; Parameters: 
 ; which would also remove it when it starts another copy, review M6). The studio opens; going live still needs the
 ; Start stream click.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Ujwalam"; ValueData: """{app}\ujwalam-start.exe"" --live --allow-devices"; Check: WantStartup
+; D540 M1 "Keep posting when Ujwalam is closed" (Settings > Posting & growth, on by default): the posting monitor starts
+; at sign-in. Written on a fresh install and on an update that found it (PostingWanted); an update of a copy whose
+; user turned the setting off (the app removed the value) leaves it off. The uninstall removes it when it starts this copy.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#PostingRunValue}"; ValueData: """{app}\{#PostingExe}"""; Check: PostingWanted
 
 [Run]
 ; Started by Setup as this user (Setup never runs elevated: PrivilegesRequired=lowest), after Setup ends (nowait).
@@ -163,6 +173,8 @@ Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; Worki
 Filename: "{win}\notepad.exe"; Parameters: """{app}\install.log"""; Description: "Open the install log"; Flags: postinstall nowait skipifsilent unchecked; Check: InstallLogExists
 Filename: "{win}\notepad.exe"; Parameters: """{app}\program\{#ChangelogName}"""; Description: "Show what changed"; Flags: postinstall nowait skipifsilent unchecked; Check: ChangelogExists
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
+; D540 M1: the posting monitor Setup closed before the update (or a fresh install's) starts again; no window.
+Filename: "{app}\{#PostingExe}"; WorkingDir: "{app}"; Flags: nowait; Check: StartPosting
 
 [UninstallDelete]
 ; The program folder is removed by DeleteTreeNoLinks at the end of the uninstall (links never followed, review LOW 7).
@@ -189,6 +201,9 @@ const
   Marker = 'ujwalam-install.json';
   Journal = 'ujwalam-import.json';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  // D540 M1 posting monitor (services/posting/monitor-autostart.mjs RUN_VALUE, TRAY_EXE)
+  PostingRunValue = '{#PostingRunValue}';
+  PostingExe = '{#PostingExe}';
   UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1';
 
 var
@@ -222,6 +237,11 @@ var
   PullNote: TNewStaticText;
   // Decided in PrepareToInstall
   ImportWanted, ResumeWanted: Boolean;
+  // D540 M1: register and start the posting monitor (a fresh install, or an update that found it registered)
+  PostingOn: Boolean;
+  // D540 M1 review: this Setup closed a running posting monitor (started again when the install does not finish)
+  PostingClosed: Boolean;
+  PostingApp: String;
   ImpFrom, ImpMode, ImpGroups: String;
   // The after-install step's exit code (-1 until it ran)
   PostRc: Integer;
@@ -1133,7 +1153,7 @@ end;
 // Never this Setup itself or a process it was started from (its parent chain): a Setup inside Root, or the studio
 // server that started the update, must not be closed under Setup's feet (review M1). A parent counts only when it
 // started before its child (a process id can be reused).
-function ProcessesUnder(const Root: String): String;
+function ProcessesMatching(const Root, Only: String): String;
 var
   Locator, Svc, Items, Item: Variant;
   I, J, N, Pid, Cur, Steps: Integer;
@@ -1193,11 +1213,25 @@ begin
       Cur := Pid;
     end;
     for I := 0 to N - 1 do
-      if (Paths[I] <> '') and (Pos(R, Paths[I]) = 1) and (Pos(' ' + IntToStr(Pids[I]) + ' ', Skip) = 0) then
+      if (Paths[I] <> '') and (Pos(R, Paths[I]) = 1) and (Pos(' ' + IntToStr(Pids[I]) + ' ', Skip) = 0)
+        and ((Only = '') or (Paths[I] = R + Lowercase(Only))) then
         Result := Result + IntToStr(Pids[I]) + ' ';
   except
     Result := '?';
   end;
+end;
+
+function ProcessesUnder(const Root: String): String;
+begin
+  Result := ProcessesMatching(Root, '');
+end;
+
+// D540 M1: the ids of Root\Name processes ('' also when the list cannot be read: the caller's EnsureClosed reports that).
+function ProcessesNamed(const Root, Name: String): String;
+begin
+  Result := ProcessesMatching(Root, Name);
+  if Result = '?' then
+    Result := '';
 end;
 
 // Ends every program running from Root: a polite close first (like clicking the window's X), then, after 30 s, a
@@ -1422,6 +1456,63 @@ begin
     Result := 'There is not enough free space on ' + ExtractFileDrive(App) + ': Setup needs ' + SizeText(Need) + ' and ' + SizeText(Free) + ' is free. Nothing was changed.';
 end;
 
+// D540 M1: does the Run value "Ujwalam posting" start this copy's posting monitor?
+function PostingRunIsMine(const App: String): Boolean;
+var
+  Run: String;
+begin
+  Result := RegQueryStringValue(HKCU, RunKey, PostingRunValue, Run) and (Pos(Lowercase('"' + App + '\'), Lowercase(Run)) = 1);
+end;
+
+// D540 M1 "Keep posting when Ujwalam is closed" is on by default: a copy without the posting monitor yet (a fresh
+// install, or an update from a version before it) gets it; a copy that has it keeps the user's choice, which the app
+// keeps in the Run value (Settings removes the value when the user turns the setting off).
+function DecidePosting(const App: String): Boolean;
+begin
+  Result := (not FileExists(App + '\' + PostingExe)) or PostingRunIsMine(App);
+  if Result then
+    Log('posting monitor: on after this install')
+  else
+    Log('posting monitor: off after this install (turned off in Settings)');
+end;
+
+// D540 M1: ends this copy's posting monitor the way its tray's Quit does (a polite close of ujwalam-posting.exe, which
+// asks the monitor to stop and waits for it). Whatever is left is closed by EnsureClosed with the rest.
+procedure ClosePostingMonitor(const App: String);
+var
+  Pids, Pid: String;
+  N, Rc: Integer;
+begin
+  Pids := ProcessesNamed(App, PostingExe);
+  if Pids = '' then
+    Exit;
+  PostingClosed := True;
+  PostingApp := App;
+  Log('closing the posting monitor: ' + Pids);
+  while Pids <> '' do
+  begin
+    Pid := Copy(Pids, 1, Pos(' ', Pids) - 1);
+    Delete(Pids, 1, Pos(' ', Pids));
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + Pid, '', SW_HIDE, ewWaitUntilTerminated, Rc);
+  end;
+  N := 0;
+  repeat
+    Sleep(500);
+    N := N + 1;
+    Pids := ProcessesNamed(App, PostingExe);
+  until (Pids = '') or (N >= 30);
+end;
+
+function PostingWanted: Boolean;
+begin
+  Result := PostingOn;
+end;
+
+function StartPosting: Boolean;
+begin
+  Result := PostingOn and (PostRc = 0) and (not FileExists(ExpandConstant('{app}\') + Journal));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   App, From: String;
@@ -1439,6 +1530,10 @@ begin
     Result := SilentSpaceProblem(App);
   if Result <> '' then
     Exit;
+  PostingOn := DecidePosting(App);
+  // The posting monitor runs in the background (nobody opened a window for it): closed without asking, started again
+  // after the install (StartPosting).
+  ClosePostingMonitor(App);
   Result := EnsureClosed(App, 'Ujwalam');
   // The Ujwalam whose data is moved or copied must be closed too (a file in use would stay behind).
   if (Result = '') and ImportWanted then
@@ -1536,7 +1631,7 @@ begin
 end;
 
 // A failed or cancelled install: the program folder moved aside goes back (what this Setup copied is deleted first).
-procedure DeinitializeSetup;
+procedure PutProgramBack;
 var
   App, Prog, Aside: String;
 begin
@@ -1556,6 +1651,29 @@ begin
   end
   else
     Log('install did not finish, and the program folder from before could not be put back: it is in ' + Aside);
+end;
+
+// D540 M1 review: Setup closed the posting monitor before it knew whether Ujwalam could be closed. When the install
+// does not go ahead (the user clicked Cancel, Ujwalam could not be closed, an error), the monitor is started again,
+// as this user (Setup never runs elevated), from the program that is there now.
+procedure RestartPostingMonitor;
+var
+  Rc: Integer;
+begin
+  if (not PostingClosed) or (not PostingOn) or FilesDone or (PostingApp = '') then
+    Exit;
+  if not FileExists(PostingApp + '\' + PostingExe) then
+    Exit;
+  if Exec(PostingApp + '\' + PostingExe, '', PostingApp, SW_SHOWNORMAL, ewNoWait, Rc) then
+    Log('install did not finish: the posting monitor is started again')
+  else
+    Log('install did not finish, and the posting monitor could not be started again (it starts at the next sign-in): ' + SysErrorMessage(Rc));
+end;
+
+procedure DeinitializeSetup;
+begin
+  PutProgramBack;
+  RestartPostingMonitor;
 end;
 
 // Review M3: Ujwalam is started by Setup only when the after-install step ended well and no data move is half done
@@ -1766,6 +1884,10 @@ begin
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   if CurUninstallStep = usUninstall then
   begin
+    // D540 M1: the posting monitor ends first (its files are removed below), and it no longer starts at sign-in.
+    ClosePostingMonitor(App);
+    if PostingRunIsMine(App) then
+      RegDeleteValue(HKCU, RunKey, PostingRunValue);
     InitGroups;
     RemoveIds := '';
     if UninstallSilent then

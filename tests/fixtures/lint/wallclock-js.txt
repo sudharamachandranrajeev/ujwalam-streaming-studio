@@ -1,4 +1,4 @@
-// wallclock-test samples for tests/lint.test.mjs, linted there as tests/sample.test.mjs (D530).
+// wallclock-test samples for tests/lint.test.mjs, linted there as tests/sample.test.mjs (D539).
 // A line that ends with the comment "finding" is a finding (a multi-line assertion is reported at its first line).
 import assert from 'node:assert/strict';
 assert.ok(Date.now() - t0 < 1000); // finding

@@ -214,7 +214,7 @@ export function createBots(opts) {
     if (alive(mine.pid) && list(c.exe).some((p) => sameProc(rec, p))) { // identity checked again before the hard kill
       killTool(mine.pid, true); forced = true;
       // taskkill is a helper process: on a fully loaded PC it can reach its 15 s limit and be ended before it kills
-      // anything (a stop of 36.7 s that left the bot running, CI 2026-12-12, D530). The bot itself is then ended
+      // anything (a stop of 36.7 s that left the bot running, CI 2026-12-12, D539). The bot itself is then ended
       // directly, its identity checked once more.
       if (alive(mine.pid) && list(c.exe).some((p) => sameProc(rec, p))) { try { process.kill(mine.pid, 'SIGKILL'); } catch { /* already gone */ } }
       const hard = Date.now() + 5_000;

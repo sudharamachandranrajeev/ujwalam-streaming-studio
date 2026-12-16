@@ -1,4 +1,4 @@
-# wallclock-test samples for tests/lint.test.mjs, linted there as tests/py/test_sample.py (D530).
+# wallclock-test samples for tests/lint.test.mjs, linted there as tests/py/test_sample.py (D539).
 # A line that ends with the comment "finding" is a finding.
 import time
 import unittest

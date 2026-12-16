@@ -1,6 +1,6 @@
-# 2026-12-15 D530: CI that holds on the user's laptop
+# 2026-12-15 D539: CI that holds on the user's laptop
 
-Decision: D530 (`docs/plan/2026-10-29-v1-decisions.md`). Rules: `docs/procedures/test-rules.md`.
+Decision: D539 (`docs/plan/2026-10-29-v1-decisions.md`). Rules: `docs/procedures/test-rules.md`.
 Branch `ci/load-rework`, 938ff8f8..89f0020a (25 commits).
 
 ## Problem
@@ -29,6 +29,9 @@ RTX 4050 6 GB). Logs: `_data/Ujwalam/scratch/ci-full*.out`, `ci-full-*.txt`, `ci
 ## Proof
 
 `node tools/ci.mjs` on 89f0020a (tree f7b04c6489e1), PC in normal use, installed studio closed, no retries:
+
+This decision was D530 on `ci/load-rework`; it became D539 at the merge into `feat/posting-status` (integrate/2026-12-13
+already uses D530/D531). The log files on disk keep their d530 names.
 
 | Run | Log (`_data/Ujwalam/scratch/`) | Result | Test step | Total |
 |---|---|---|---|---|

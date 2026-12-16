@@ -44,6 +44,24 @@ Column {
         : schedCount + (schedCount === 1 ? " scheduled post" : " scheduled posts") + (schedNext !== "" ? ", the next on " + localTime(schedNext) : "") + "."
     property string message: ""
     property string stuckLockId: ""       // D409 fifth review: a posting lock left by a closed copy (empty = none)
+    // D540 POSTING STATUS (user 2026-12-15): per platform the next post or why it is held, and the buttons that run the
+    // scheduling when Ujwalam did not. Every line keeps its place (no layout jumps); a failure shows its reason and Retry.
+    property var pst: null                // ui/api/posts/posting-status
+    property var anl: null                // D540 M3 ui/api/posts/analytics (the posting monitor's analytics status)
+    // hidden once a Connect again finished after the last YouTube read (the monitor reads again within minutes)
+    readonly property bool ytReconnect: !!anl && (anl.platforms || []).some(p => p.platform === "youtube" && p.state === "needs-reconnect"
+        && !(anl.reconnect && anl.reconnect.doneAt && (!p.lastTryAt || Date.parse(anl.reconnect.doneAt) > Date.parse(p.lastTryAt))))
+    property bool reconnectWait: false     // Google is open in the browser: the analytics status is polled until it ends
+    property string pstInfo: "Loading..."
+    property var pstAct: ({})             // per button ("schedule" | "retry" | "read" | "source"): { busy, msg, failed }
+    property string pstLast: ""           // the button clicked last (the probe's msg)
+    readonly property string pstBusy: ["schedule", "retry", "read", "source"].filter(k => pstAct[k] && pstAct[k].busy).join(",")
+    property int pstWatch: 0              // status refreshes left after Schedule now (the chain picks it up within half a minute)
+    property string ytSource: "clips"     // "YouTube gets", as saved
+    property int ytWinners: 1
+    property string ytSourcePick: "clips" // as picked on the card, saved with its own click
+    property int ytWinnersPick: 1
+    readonly property bool ytSourceDirty: ytSourcePick !== ytSource || (ytSourcePick === "instagram-winners" && ytWinnersPick !== ytWinners)
     // "What gets posted" (user 2026-11-20): the rules in use when they are the user's own shape (edited in place, unknown
     // rules and keys kept by the server); otherwise the card's own controls below write the rules.
     property bool rulesOwn: false
@@ -253,6 +271,9 @@ Column {
         gen++;
         started = false;
         loaded = false;
+        pstAct = ({});
+        pstLast = "";
+        pstWatch = 0;
         card = ({ autoUpload: true, kinds: [], minScore: 0, maxPerDay: 1, intervalHours: 1, maxAheadDays: 365, placement: "grid-tiers", quotaUnitsPerDay: 10000, postsPerDayMin: 3, postsPerDayMax: 6, windowStart: "09:00", windowEnd: "23:00", minGapMinutes: 60, customTimes: ({}), skipDates: [], tierOffsets: [0, 15, 30, 45], gridGapMinutes: 15, readReuseMinutes: 120 });
         orig = "";
         quota = ({});
@@ -294,6 +315,7 @@ Column {
         });
         loadIg();
         loadCh();
+        loadStatus();
         Api.get("ui/api/posts/prefs", (ok, b, err) => {
             if (g !== gen) return;
             if (!ok) { prefsError = "Post text settings are not available: " + err; return }
@@ -373,6 +395,10 @@ Column {
         rulesEdit = { autoUpload: b.autoUpload === true, maxUploadsPerDay: clamp(b.maxUploadsPerDay, 1, maxPerDayLimit, 1),
             rules: (b.rules || []).map(r => ({ id: String(r.id), target: String(r.targetLabel || r.target), kinds: kindList.map(k => k.id).filter(id => (r.kinds || []).includes(id)), maxPerDay: clamp(r.maxPerDay, 1, maxPerDayLimit, 1) })) };
         rulesOrig = JSON.stringify(rulesEdit);
+        ytSource = b.youtubeSource === "instagram-winners" ? "instagram-winners" : "clips";
+        ytWinners = clamp(b.youtubeWinnersPerDay, 1, maxPerDayLimit, 1);
+        ytSourcePick = ytSource;
+        ytWinnersPick = ytWinners;
     }
 
     function render(b) {
@@ -434,7 +460,9 @@ Column {
         stuckLockId = (b.stuckLock && typeof b.stuckLock.id === "string") ? b.stuckLock.id : "";
         let info;
         if (err === "schedule-read-incomplete")
-            info = "The last channel read did not reach back far enough to see every scheduled post, so no time is given (nothing uploads until it does).";
+            info = "The last channel read stopped at its page limit before it saw every scheduled post, so no time is given (nothing uploads until it does). Raise maxPages in data/posting/schedule.json.";
+        else if (err === "schedule-read-bad-answer")
+            info = "YouTube's last answer about the scheduled posts was incomplete or late, so no time is given; it is read again in a few minutes.";
         else if (err !== "")
             info = "The schedule settings are not valid, so no time is given.";
         else if (b.source === "none")
@@ -443,7 +471,8 @@ Column {
             info = "Channel read " + (b.channelReadAt ? localTime(b.channelReadAt) : "earlier") + ". Times are in your time zone; each post is at least "
                 + (b.placement === "random-daily" ? (b.minGapMinutes || 0) + " min" : b.placement === "grid-tiers" ? (b.gridGapMinutes || 0) + " min" : (b.intervalHours || 0) + " h") + " from the next.";
         if (live === "schedule-scope-missing") info += " Could not read the channel: sign in again so YouTube allows reading scheduled posts.";
-        else if (live !== "") info += " Could not read the channel just now (" + live + ").";
+        else if (live === "schedule-read-incomplete") info += " The channel read just now stopped at its page limit (raise maxPages in data/posting/schedule.json).";
+        else if (live !== "") info += " Could not read the channel just now (" + live + (b.liveDetail ? ": " + b.liveDetail : "") + ").";
         timesInfo = info;
         const g = gen; // the count and the next time are the manager's own (YouTube, Instagram, the channel), counts only
         Api.get("ui/api/posts/schedule/list?brief=1", (ok, c) => {
@@ -616,6 +645,164 @@ Column {
         });
     }
 
+    // ---- D540 POSTING STATUS ----
+    function loadStatus() {
+        const g = gen;
+        Api.get("ui/api/posts/posting-status", (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstInfo = "The posting status is not available: " + ((b && b.error) ? b.error : err); return }
+            pst = b;
+            pstInfo = b.autoPostOn === false ? "Auto post is off (Settings > Features), so nothing is scheduled by itself." : "";
+        });
+        loadAnl();
+    }
+    function loadAnl() {
+        const g = gen;
+        Api.get("ui/api/posts/analytics", (ok, b) => {
+            if (g !== gen || !ok || !b) return;
+            anl = b;
+            const r = b.reconnect || {};
+            if (r.running) return; // still signing in: the Timer below asks again
+            const waited = reconnectWait;
+            reconnectWait = false;
+            // D540 M3: the Connect again result in plain words (done, a different channel, permissions not given)
+            if (r.text && (waited || !act("reconnect").busy)) setAct("reconnect", false, r.text, !!r.error);
+        });
+    }
+    function pstWhy(b, err) {
+        const e = (b && b.error) ? b.error : err;
+        if (b && b.text) return b.text;
+        if (e === "stream-live") return "a stream is live or starting; posting waits until it ends";
+        if (e === "output-state-unreadable") return "could not confirm that no stream is live";
+        if (e === "auto-post-off") return "auto post is off (Settings > Features)";
+        if (e === "posting-off") return "posting is off (Settings > Features)";
+        if (e === "save-failed" || e === "bad-params" || e === "no-data-dir") return "could not save; try again";
+        return String(e || "no answer");
+    }
+    // Each button has its own progress, result line and Retry: { busy, msg, failed } per action.
+    function act(k) { return pstAct[k] || ({ busy: false, msg: "", failed: false }) }
+    function setAct(k, busy, msg, failed) { const o = Object.assign({}, pstAct); o[k] = { busy: busy, msg: msg, failed: failed }; pstAct = o; if (busy) pstLast = k }
+    function pstFail(k, text) { setAct(k, false, text, true) }
+    function pstDone(k, text) { setAct(k, false, text, false); loadStatus() }
+    // "Schedule now": a pass at once that also gives the clips waiting on a read, a sign-in or a busy pass their times now.
+    // The 60-minute gap, the quota and the day's caps still apply (the chain's own rules).
+    function scheduleNow() {
+        if (act("schedule").busy) return false;
+        const g = gen;
+        setAct("schedule", true, "Asking auto-post to schedule now...", false);
+        Api.post("ui/api/posts/auto/schedule-now", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("schedule", "Not scheduled: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
+            pstDone("schedule", "Asked; the lines above show the result.");
+            pstWatch = 6;
+        });
+        return true;
+    }
+    // D540 M2 "Open dashboard": asks the UI server for the monitor's one-time link and opens it (never shown or logged).
+    function openDashboard() {
+        if (act("dash").busy) return false;
+        const g = gen;
+        setAct("dash", true, "Opening the posting dashboard...", false);
+        Api.get("ui/api/posts/dashboard-link", (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok || !b || typeof b.url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+\/open\?c=[a-f0-9]+$/.test(b.url)) { pstFail("dash", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
+            if (!studioHidden) Qt.openUrlExternally(b.url); // tests (hidden mode): the link is checked, never opened
+            setAct("dash", false, "Opened in your browser.", false);
+        });
+        return true;
+    }
+    // D540 M3 "Connect again": Google opens in the browser and asks again, this time with reading statistics allowed.
+    function reconnectYoutube() {
+        if (act("reconnect").busy) return false;
+        const g = gen;
+        setAct("reconnect", true, "Opening Google in your browser...", false);
+        Api.post("ui/api/posts/analytics/reconnect-youtube", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("reconnect", "Not opened: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); return }
+            setAct("reconnect", false, b && b.text ? b.text : "Google opened in your browser.", false);
+            reconnectWait = true;
+        });
+        return true;
+    }
+    function useChannel() {
+        if (act("usech").busy) return false;
+        const g = gen;
+        setAct("usech", true, "Saving...", false);
+        Api.post("ui/api/posts/analytics/use-channel", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("usech", "Not saved: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); loadAnl(); return }
+            setAct("usech", false, b && b.text ? b.text : "Saved.", false);
+            loadAnl();
+        });
+        return true;
+    }
+    // "Retry failed": every failed upload and Reel that can work again goes back in its queue; pacing still applies.
+    function retryFailed() {
+        if (act("retry").busy) return false;
+        const g = gen;
+        setAct("retry", true, "Putting the failed posts back in their queues...", false);
+        Api.post("ui/api/posts/retry-failed", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("retry", "Not retried: " + pstWhy(b, err) + "."); return }
+            const y = b.youtube || ({}), i = b.instagram || ({});
+            const n = (y.retried || 0) + (i.retried || 0), kept = (y.skipped || 0) + (i.skipped || 0);
+            const parts = [];
+            if (b.skippedText) parts.push(b.skippedText);
+            if (i.skipped) parts.push(i.skipped + " Instagram: needs a fix first; use Retry on that row");
+            const keptText = parts.length ? " Left on their own row: " + parts.join("; ") + "." : "";
+            if (n === 0) { pstDone("retry", kept ? "Nothing queued again." + keptText : "Nothing failed, so nothing to retry."); return }
+            const when = [];
+            if (y.retried) when.push(y.retried + " YouTube upload(s); " + (b.youtubeNext || "next at the next pass"));
+            if (i.retried) when.push(i.retried + " Instagram post(s); " + (b.instagramNext || "next in their turn"));
+            pstDone("retry", "Queued again: " + when.join(". ") + "." + keptText);
+        });
+        return true;
+    }
+    function checkChannel() {
+        if (act("read").busy) return false;
+        const g = gen;
+        setAct("read", true, "Reading the posts scheduled on your channel...", false);
+        Api.get("ui/api/posts/auto/schedule?brief=1&count=0&fresh=1", (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("read", "Channel not read: " + pstWhy(b, err) + "."); return }
+            renderTimes(b);
+            if (b.liveError) { pstFail("read", "Channel not read: " + (b.liveError === "schedule-read-incomplete" ? "it stopped at its page limit (raise maxPages in data/posting/schedule.json)"
+                : b.liveError === "schedule-read-bad-answer" ? "YouTube's answer was incomplete or late" : b.liveError === "schedule-scope-missing" ? "sign in again and allow reading scheduled posts"
+                : b.liveError) + (b.liveDetail ? " (" + b.liveDetail + ")" : "") + "."); loadStatus() }
+            else pstDone("read", "Channel read: fine.");
+        });
+        return true;
+    }
+    function retryAct(k) {
+        if (!act(k).failed) return false;
+        if (k === "schedule") return scheduleNow();
+        if (k === "retry") return retryFailed();
+        if (k === "read") return checkChannel();
+        if (k === "dash") return openDashboard();
+        if (k === "reconnect") return reconnectYoutube();
+        if (k === "usech") return useChannel();
+        if (k === "source") return saveSource();
+        return false;
+    }
+    function saveSource() {
+        if (act("source").busy) return false;
+        const g = gen;
+        const body = ytSourcePick === "instagram-winners" ? { youtubeSource: ytSourcePick, youtubeWinnersPerDay: ytWinnersPick } : { youtubeSource: "clips" };
+        setAct("source", true, "Saving what YouTube gets...", false);
+        Api.post("ui/api/posts/auto/rules", body, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("source", "Not saved: " + ((b && Array.isArray(b.problems) && b.problems.length) ? problemsText(b.problems) : pstWhy(b, err)) + "."); return }
+            ytSource = b.youtubeSource === "instagram-winners" ? "instagram-winners" : "clips";
+            ytWinners = clamp(b.youtubeWinnersPerDay, 1, maxPerDayLimit, 1);
+            ytSourcePick = ytSource; ytWinnersPick = ytWinners;
+            pstDone("source", ytSource === "instagram-winners" ? "Saved: YouTube gets the Instagram winners, " + ytWinners + " a day." : "Saved: YouTube gets every approved clip.");
+        });
+        return true;
+    }
+    Timer { interval: 5000; repeat: true; running: ap.pstWatch > 0 && ap.visible; onTriggered: { ap.pstWatch--; ap.loadStatus() } }
+    Timer { interval: 2000; repeat: true; running: ap.reconnectWait && ap.visible; onTriggered: ap.loadAnl() }
+    Timer { interval: 60000; repeat: true; running: ap.active && ap.started && ap.visible && ap.pstWatch === 0; onTriggered: ap.loadStatus() }
+
     component Words: Text {
         color: Theme.c.text
         font.family: Theme.family
@@ -650,6 +837,205 @@ Column {
         id: kt
         property bool want: false
         Binding { target: kt; property: "checked"; value: kt.want }
+    }
+
+    // D540: one action of the status card: its button (fixed width), its own result line and its own Retry, each kept in
+    // its place (Retry only fades), so nothing moves when a result appears. st = ap.act(key); an inline component has no
+    // access to the page's ids, so the page feeds it.
+    component ActionRow: Row {
+        id: ar
+        property string name: ""
+        property string label: ""
+        property string busyLabel: ""
+        property bool primary: false
+        property bool ready: true
+        property string tip: ""
+        property var st: ({ busy: false, msg: "", failed: false })
+        signal run()
+        signal again()
+        width: parent ? parent.width : 0
+        spacing: Theme.sp.s
+        UButton {
+            id: arBtn
+            objectName: ar.name
+            width: 210
+            text: ar.st.busy ? ar.busyLabel : ar.label
+            kind: ar.primary ? "primary" : "normal"
+            enabled: ar.ready && !ar.st.busy
+            tip: ar.tip
+            onClicked: ar.run()
+        }
+        Text {
+            objectName: ar.name + "Msg"
+            width: Math.max(0, ar.width - arBtn.width - arRetry.width - Theme.sp.s * 2)
+            anchors.verticalCenter: parent.verticalCenter
+            wrapMode: Text.Wrap
+            text: ar.st.msg
+            color: ar.st.failed ? Theme.c.danger : Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.small
+        }
+        UButton {
+            id: arRetry
+            objectName: ar.name + "Retry"
+            text: "Retry"
+            opacity: ar.st.failed ? 1 : 0
+            enabled: ar.st.failed && !ar.st.busy
+            tip: "Tries the same thing again."
+            onClicked: ar.again()
+        }
+    }
+
+    component StatusLine: Text {
+        property bool bad: false
+        width: parent ? parent.width : 0
+        wrapMode: Text.Wrap
+        color: bad ? Theme.c.danger : Theme.c.muted
+        font.family: Theme.family
+        font.pixelSize: Theme.ty.small
+    }
+
+    UCard {
+        title: "POSTING STATUS"
+        objectName: "pstCard"
+        Quiet { objectName: "pstInfo"; text: ap.pstInfo }
+        Words { text: "YouTube"; font.weight: Font.Medium }
+        Words {
+            objectName: "pstYtLine"
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: ap.pst ? ap.pst.youtube.line : "Loading..."
+        }
+        StatusLine { objectName: "pstYtSource"; text: ap.pst ? ap.pst.youtube.sourceText : "" }
+        StatusLine { objectName: "pstYtRead"; text: ap.pst ? ap.pst.youtube.readText : ""; bad: !!ap.pst && ap.pst.youtube.readOk === false }
+        StatusLine {
+            objectName: "pstYtMore"
+            bad: !!ap.pst && ap.pst.youtube.failed > 0
+            text: !ap.pst ? "" : [ap.pst.youtube.nextAt ? ap.pst.youtube.heldText : "", ap.pst.youtube.failedText].filter(s => s).join(". ")
+        }
+        Words { text: "Instagram"; font.weight: Font.Medium }
+        Words {
+            objectName: "pstIgLine"
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: ap.pst ? ap.pst.instagram.line : "Loading..."
+        }
+        StatusLine { objectName: "pstIgToday"; text: ap.pst ? ap.pst.instagram.todayText : "" }
+        StatusLine {
+            objectName: "pstIgMore"
+            bad: !!ap.pst && ap.pst.instagram.failed > 0
+            text: !ap.pst ? "" : [ap.pst.instagram.reasonText || "", ap.pst.instagram.failedText || ""].filter(s => s).join(". ")
+        }
+        // kept in place even when empty, so nothing below moves when it appears
+        Quiet { objectName: "pstClosed"; text: ap.pst ? ap.pst.closedText : "" }
+        // D540 M1: the posting monitor (posts while the studio is closed) and its own toggle; kept in place when empty
+        StatusLine { objectName: "pstMonitor"; text: ap.pst && ap.pst.monitorText ? ap.pst.monitorText : ""; bad: !!ap.pst && !!ap.pst.monitor && ap.pst.monitor.paused === true }
+        // D540 M2: the monitor's local dashboard (Now, Queue, Posted, Errors) in the browser, through its one-time link
+        ActionRow {
+            name: "pstDashboard"
+            st: ap.act("dash")
+            label: "Open dashboard"
+            busyLabel: "Opening..."
+            tip: "Opens the posting dashboard in your browser: what the posting monitor is doing, what is left per platform, recent posts and errors with Retry and Clear. Only this PC can open it."
+            onRun: ap.openDashboard()
+            onAgain: ap.retryAct("dash")
+        }
+        // D540 M3: shown only when the posting monitor's analytics found the YouTube sign-in without the statistics permission
+        StatusLine { objectName: "pstAnalyticsYt"; visible: ap.ytReconnect; bad: true
+            text: "Analytics: the YouTube sign-in does not allow reading statistics, so channel numbers are not collected." }
+        ActionRow {
+            name: "pstReconnect"
+            visible: ap.ytReconnect || ap.act("reconnect").msg !== ""
+            st: ap.act("reconnect")
+            label: "Connect again"
+            busyLabel: "Opening..."
+            tip: "Opens Google in your browser. Sign in with the main posting channel and allow reading statistics. Uploads keep working as before."
+            onRun: ap.reconnectYoutube()
+            onAgain: ap.retryAct("reconnect")
+        }
+        // D540 M3: the saved posting sign-in is gone and nothing on record names the posting channel: one click picks it
+        ActionRow {
+            name: "pstUseChannel"
+            visible: !!ap.anl && !!ap.anl.reconnect && !!ap.anl.reconnect.choose
+            st: ap.act("usech")
+            label: "Use this channel for posting"
+            busyLabel: "Saving..."
+            tip: "Uses the channel you just signed in with for posting and statistics. Uploads then go to this channel."
+            onRun: ap.useChannel()
+            onAgain: ap.retryAct("usech")
+        }
+        FeatureSwitch {
+            box: ap.box; fid: "posting-monitor"
+            text: "Keep posting when Ujwalam is closed"
+            hint: "A small posting program starts when you sign in to Windows and posts on schedule while the studio is closed. Its icon in the taskbar tray has Open dashboard, Pause posting and Quit. Nothing is posted while you stream."
+        }
+        ActionRow {
+            name: "pstScheduleNow"
+            st: ap.act("schedule")
+            label: "Schedule now"
+            busyLabel: "Scheduling..."
+            primary: true
+            tip: "Runs the scheduling at once: clips waiting on a channel read, a sign-in or a busy pass get their times now. The 60-minute gap, the daily limits and the quota still apply. Never while a stream is live or starting."
+            onRun: ap.scheduleNow()
+            onAgain: ap.retryAct("schedule")
+        }
+        ActionRow {
+            name: "pstRetryFailed"
+            st: ap.act("retry")
+            label: "Retry failed"
+            busyLabel: "Retrying..."
+            tip: "Puts every failed YouTube upload and Instagram post that can work again back in its queue. They go out in their turn (pacing still applies); one that needs a fix first keeps its own row."
+            onRun: ap.retryFailed()
+            onAgain: ap.retryAct("retry")
+        }
+        ActionRow {
+            name: "pstCheckChannel"
+            st: ap.act("read")
+            label: "Check the channel again"
+            busyLabel: "Reading..."
+            tip: "Reads the posts already scheduled on your channel (read only, at most every 10 minutes)."
+            onRun: ap.checkChannel()
+            onAgain: ap.retryAct("read")
+        }
+        Flow {
+            width: parent.width
+            spacing: Theme.sp.m
+            Field {
+                label: "YouTube gets:"
+                PickBox {
+                    objectName: "pstYtSourcePick"
+                    width: parent.width
+                    label: "YouTube gets"
+                    model: [{ value: "instagram-winners", text: "Instagram winners" }, { value: "clips", text: "Every clip" }]
+                    want: ap.ytSourcePick === "instagram-winners" ? 0 : 1
+                    onChose: (v) => { ap.ytSourcePick = v }
+                }
+            }
+            Field {
+                label: "Winners a day:"
+                enabled: ap.ytSourcePick === "instagram-winners"
+                opacity: enabled ? 1 : 0.5
+                SpinBox2 {
+                    objectName: "pstYtWinners"
+                    label: "Winners a day"
+                    from: 1
+                    to: ap.maxPerDayLimit
+                    want: ap.ytWinnersPick
+                    onValueModified: ap.ytWinnersPick = ap.clamp(Math.round(value), 1, ap.maxPerDayLimit, 1)
+                }
+            }
+        }
+        Quiet { text: ap.ytSourcePick === "instagram-winners" ? "Reels test on Instagram first; the best ones of each day go to YouTube." : "Every approved clip goes to YouTube in its turn." }
+        ActionRow {
+            name: "pstYtSourceSave"
+            st: ap.act("source")
+            onAgain: ap.retryAct("source")
+            label: "Save"
+            busyLabel: "Saving..."
+            ready: ap.ytSourceDirty
+            tip: "Saves what YouTube gets. The other posting rules stay as they are."
+            onRun: ap.saveSource()
+        }
     }
 
     UCard {
@@ -1408,6 +1794,9 @@ Column {
             ig: { loaded: igLoaded, hasApp: ig.hasApp === true, connected: ig.connected === true, username: ig.username || "", flagOn: ig.flagOn === true, connecting: ig.connecting === true,
                 status: igStatus, queue: igQueueText, redirectUri: ig.redirectUri || "", msg: igMsg, appIdTyped: igAppId, secretTyped: igSecret.length > 0 },
             socials: socBlock.probe(),
+            status: { info: pstInfo, busy: pstBusy, msg: act(pstLast).msg, failed: act(pstLast).failed, last: pstLast, acts: JSON.parse(JSON.stringify(pstAct)), watch: pstWatch,
+                youtube: pst ? JSON.parse(JSON.stringify(pst.youtube)) : null, instagram: pst ? JSON.parse(JSON.stringify(pst.instagram)) : null, closed: pst ? pst.closedText : "", monitor: pst && pst.monitorText ? pst.monitorText : "",
+                ytSource: ytSource, ytWinners: ytWinners, ytSourcePick: ytSourcePick, ytWinnersPick: ytWinnersPick, ytSourceDirty: ytSourceDirty },
             channels: { loaded: chLoaded, adding: chans.adding === true, error: chans.lastError || "", msg: chMsg, pool: chans.pool, full: chFull, labelTyped: chLabel,
                 list: chans.channels.map(c => ({ id: c.id, label: c.label, main: c.main, enabled: c.enabled, signedIn: c.signedIn, postsPerDay: c.postsPerDay, todayCap: c.todayCap, row: chRow(c) })) } };
     }
@@ -1473,6 +1862,17 @@ Column {
         if (a === "ap-refresh") { loadTimes(true); return true }
         if (a === "ap-open-manager") { box.store.scheduleWanted(); return true }
         if (a === "ap-run") { runNow(); return true }
+        // D540: ap-status-refresh | ap-schedule-now | ap-retry-failed | ap-check-channel | ap-status-retry | ap-ytsource:<instagram-winners|clips> | ap-winners:<n> | ap-ytsource-save
+        if (a === "ap-status-refresh") { loadStatus(); return true }
+        if (a === "ap-schedule-now") return scheduleNow();
+        if (a === "ap-reconnect") return reconnectYoutube();
+        if (a === "ap-use-channel") return useChannel();
+        if (a === "ap-retry-failed") return retryFailed();
+        if (a === "ap-check-channel") return checkChannel();
+        if (a === "ap-status-retry") return retryAct(pstLast); // the Retry beside the result of the button clicked last
+        if (a === "ap-ytsource") { if (arg !== "instagram-winners" && arg !== "clips") return false; ytSourcePick = arg; return true }
+        if (a === "ap-winners") { const w = parseInt(arg, 10); if (isNaN(w)) return false; ytWinnersPick = clamp(w, 1, maxPerDayLimit, 1); return true }
+        if (a === "ap-ytsource-save") return ytSourceDirty ? saveSource() : false;
         // PT5: ap-tone:<hype|clean> | ap-emoji:<on|off> | ap-tags:<tags, space-separated, URI-encoded> | ap-own-tags:<search tags, comma-separated, URI-encoded> | ap-footer:<URI-encoded text> | ap-share:<kind>:<n> | ap-growth:<on|off> | ap-preview
         if (a === "ap-tone") return setTone(arg);
         if (a === "ap-emoji") return setPref(q => { q.text.emoji = on(arg) });

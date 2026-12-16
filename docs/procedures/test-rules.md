@@ -1,4 +1,4 @@
-# Test rules: tests that hold on the user's laptop (D530)
+# Test rules: tests that hold on the user's laptop (D539)
 
 Every agent that writes or changes a test, the test runner or the CI reads this first. Every coding brief points here.
 
@@ -70,7 +70,7 @@ String, regex and comment text is ignored. There is no allow marker for this rul
 passes at or below its count and fails above it; a file not listed fails on any finding. When a count drops, lint
 prints a note to lower the number (lint stays green); a file leaves the list when its timing is converted.
 
-## Model routing for tests (D530)
+## Model routing for tests (D539)
 
 - Test runner, CI, and any test of timeouts, processes, concurrency or scheduling: Opus (high effort for the 2026-12-14
   rework). Sonnet writes pure-logic and UI tests only.

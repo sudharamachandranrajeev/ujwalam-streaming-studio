@@ -70,7 +70,7 @@ test('serveSwaps: refuses the host, the overlay server, unknown services and bad
 test('launcher with the flag on: the event core and the UI server swap over IPC behind unchanged ports; the host is refused', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'lu3-launch-'));
   let child = null;
-  // D530: the launcher is ended before its folder is removed, in one hook (t.after hooks run in the order they were
+  // D539: the launcher is ended before its folder is removed, in one hook (t.after hooks run in the order they were
   // added: a removal first failed on the files the still running launcher holds and left ~170 MB per failed run).
   t.after(() => { if (child) killChildTree(child); try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp folder */ } });
   const dataDir = path.join(root, 'core');
@@ -84,7 +84,7 @@ test('launcher with the flag on: the event core and the UI server swap over IPC 
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
-  // D530: the UI line or the launcher's exit, never a fixed 30 s (a start slower than that under load failed the test).
+  // D539: the UI line or the launcher's exit, never a fixed 30 s (a start slower than that under load failed the test).
   await new Promise((resolve) => {
     const look = () => { if (/UI at http:\/\/127\.0\.0\.1:\d+\//.test(out)) { child.stdout.off('data', look); child.off('exit', resolve); resolve(); } };
     child.stdout.on('data', look);
@@ -120,7 +120,7 @@ test('launcher with the flag on: the event core and the UI server swap over IPC 
 test('launcher with the flag on: the one-time login key stays one-time across UI swaps (Codex review P2, security)', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'lu3-key-'));
   let child = null;
-  // D530: the launcher is ended before its folder is removed, in one hook (see the test above).
+  // D539: the launcher is ended before its folder is removed, in one hook (see the test above).
   t.after(() => { if (child) killChildTree(child); try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp folder */ } });
   const dataDir = path.join(root, 'core');
   mkdirSync(dataDir, { recursive: true });
@@ -139,7 +139,7 @@ test('launcher with the flag on: the one-time login key stays one-time across UI
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   let url = '';
-  // D530: until the stand-in browser wrote the URL or the launcher exited, never a fixed 30 s.
+  // D539: until the stand-in browser wrote the URL or the launcher exited, never a fixed 30 s.
   while (!url && child.exitCode === null) { await sleep(50); try { url = readFileSync(urlFile, 'utf8'); } catch { /* not yet */ } }
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/login\?k=[0-9a-f]{64}$/, out.slice(-2000));
   const u = new URL(url);

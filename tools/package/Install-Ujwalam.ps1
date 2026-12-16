@@ -206,7 +206,7 @@ function Get-RunningUnder([string]$dir) {
   try {
     Add-Type -AssemblyName System.Management
     # Under load the WMI provider can cancel the enumeration ("Call cancelled", WBEM_E_CALL_CANCELLED; seen in a full CI
-    # run 2026-12-12, D530). That one error is a transient refusal, not an answer: the query is tried again up to 5
+    # run 2026-12-12, D539). That one error is a transient refusal, not an answer: the query is tried again up to 5
     # times, 500 ms apart. Any other error, or a cancel on the 5th try, stops the install at once (exit 8 below; fail
     # closed: never install without knowing what runs).
     $all = $null
