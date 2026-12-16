@@ -6311,6 +6311,11 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     watch time and shares are logged once until a read works again; the crash log cuts paths with spaces from "(" or
     line start to the last separator; "early-read request was not taken" is logged once; a failed rename deletes its
     .tmp file.
+  - **Fourth review (2026-12-16):** the "Use this channel for posting" choice lasts 15 minutes and is checked again at
+    the click (a different main id on record or a saved sign-in that works again refuses it); an unreadable posted-video
+    list is "could not be confirmed", never a choice; up to 4 newest main videos are read in one call (a deleted one is
+    skipped); the id is recorded before the save and put back if the save fails; a Connect again running keeps its
+    status; crash-log frames keep only what follows the last separator.
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
     not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps

@@ -257,14 +257,16 @@ describe('D540 M3 dashboard and studio', () => {
   const KEY = 'k'.repeat(48);
   /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
    *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
-  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok', posted = [], videoOwner = null } = {}) {
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok', posted = [], videoOwner = null, clock = { t: NOW }, saveFails = false } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
     if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
     const db = openAnalyticsDb(path.join(dataDir, 'posting', DB_NAME));
     db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing' });
     db.close();
-    const saved = { value: 'old-refresh-placeholder', sets: 0, get: async () => saved.value, set: async (v) => { saved.sets += 1; saved.value = v; } };
+    const saved = { value: 'old-refresh-placeholder', sets: 0, get: async () => saved.value, set: async (v) => { if (mode.saveFails) throw new Error('store refused'); saved.sets += 1; saved.value = v; } };
+    // mutable between requests: the saved sign-in's state, a failing store
+    const mode = { saved: savedMode, saveFails };
     const calls = { signIns: 0, reads: 0, scope: null };
     const makeAuth = (mem, scope) => { calls.scope = scope; return { signIn: async () => { calls.signIns += 1; if (gate) await gate; await mem.set('new-refresh-placeholder'); return { port: 1 }; },
       grantedScopes: async () => granted, accessToken: async () => 'tok-placeholder' }; };
@@ -273,26 +275,30 @@ describe('D540 M3 dashboard and studio', () => {
     // videos.list for a posted video answers its owner (videoOwner; null: the read fails)
     const fetchImpl = async (url, init) => {
       calls.reads += 1;
-      if (/\/videos\?part=snippet&id=/.test(String(url))) { calls.videoReads = (calls.videoReads ?? 0) + 1; return videoOwner ? res(200, { items: [{ snippet: { channelId: videoOwner } }] }) : res(500, {}); }
+      if (/\/videos\?part=snippet&id=/.test(String(url))) { calls.videoReads = (calls.videoReads ?? 0) + 1; calls.videoIds = decodeURIComponent(/id=([^&]*)/.exec(String(url))[1]).split(',');
+        // videoOwner: one owner for every id, or { id: owner } (an id left out was deleted on YouTube)
+        if (!videoOwner) return res(500, {});
+        const own = (id) => (typeof videoOwner === 'string' ? videoOwner : videoOwner[id]);
+        return res(200, { items: calls.videoIds.filter((id) => own(id)).map((id) => ({ id, snippet: { channelId: own(id) } })) }); }
       assert.match(String(url), /\/channels\?part=snippet&mine=true$/);
       const id = init?.headers?.Authorization === 'Bearer tok-saved' ? savedChannelId : channelId;
       return id ? res(200, { items: [{ id, snippet: { title: 'Placeholder Channel' } }] }) : res(500, {});
     };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
-    const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => NOW,
+    const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => clock.t,
       analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: {
-        grantedScopes: async () => { if (savedMode !== 'ok') throw new OAuthError('oauth-reauth-needed', 'x'); return before; },
-        accessToken: async () => { if (savedMode === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p), posted: () => posted },
+        grantedScopes: async () => { if (mode.saved !== 'ok') throw new OAuthError('oauth-reauth-needed', 'x'); return before; },
+        accessToken: async () => { if (mode.saved === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p), posted: () => { if (calls.postedThrows) throw new Error('ledger unreadable'); return posted; } },
       youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
     t.after(() => srv.close());
     const cookie = (await raw(port, { url: `/login?k=${KEY}` })).headers['set-cookie'][0].split(';')[0];
     const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).json().csrf;
     const get = () => raw(port, { url: '/ui/api/posts/analytics', headers: { cookie } }).then((r) => r.json());
-    const post = (url = '/ui/api/posts/analytics/reconnect-youtube') => raw(port, { method: 'POST', url, body: '{}', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    const post = (url = '/ui/api/posts/analytics/reconnect-youtube', { noCsrf = false, badOrigin = false } = {}) => raw(port, { method: 'POST', url, body: '{}', headers: { cookie, origin: badOrigin ? 'http://evil.invalid' : `http://127.0.0.1:${port}`, 'content-type': 'application/json', ...(noCsrf ? {} : { 'x-ujwalam-csrf': csrf }) } });
     /** Awaits the sign-in the last POST started (the server hands its promise to the test seam), then reads the status. */
     const settled = async () => { await ends.at(-1); return get(); };
-    return { dataDir, saved, calls, get, post, settled };
+    return { dataDir, saved, calls, get, post, settled, mode, clock };
   }
 
   test('studio: GET ui/api/posts/analytics reads the monitor file read only; never signs in by itself; one sign-in at a time', async (t) => {
@@ -379,6 +385,92 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 409, 'used once');
   });
 
+  const choose = async (t, o = {}) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [], ...o });
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-choose-channel');
+    return s;
+  };
+
+  test('review 4 M1: the choice is checked again at the click: a main id learned meanwhile that differs refuses it', async (t) => {
+    const s = await choose(t);
+    writeFileSync(path.join(s.dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: 'UCplaceholderOther0000001' }] }));
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-other-channel');
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), 'UCplaceholderOther0000001');
+  });
+
+  test('review 4 M1: the saved sign-in works again at the click: nothing changes and the choice is gone', async (t) => {
+    const s = await choose(t);
+    s.mode.saved = 'ok';
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-saved-works');
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+    assert.equal((await s.get()).reconnect.choose, undefined);
+  });
+
+  test('review 4 M1: the choice runs out after 15 minutes (fake clock): no button, no save', async (t) => {
+    const s = await choose(t);
+    s.clock.t = NOW + 15 * 60e3;
+    assert.deepEqual((await s.get()).reconnect.choose, { title: 'Placeholder Channel' }, 'still offered at 15 minutes');
+    s.clock.t = NOW + 15 * 60e3 + 1;
+    const v = await s.get();
+    assert.equal(v.reconnect.choose, undefined); assert.equal(v.reconnect.error, null); assert.match(v.reconnect.text, /ran out/);
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-nothing-to-use'); assert.equal(s.saved.sets, 0);
+  });
+
+  test('review 4 M2: the posted-video list cannot be read: unconfirmed, no choice offered', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL });
+    // the seam stands for postedVideos; the server reads it through opts, so a throwing list is given here
+    s.calls.postedThrows = true;
+    const v = await (async () => { await s.post(); return s.settled(); })();
+    assert.equal(v.reconnect.error, 'reconnect-channel-unconfirmed'); assert.equal(v.reconnect.choose, undefined);
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 409, 'nothing to use');
+  });
+
+  test('review 4 LOW a: use-channel while Connect again runs: 409 and the running status is kept', async (t) => {
+    let release; const gate = new Promise((r) => { release = r; });
+    const s = await studio(t, { gate });
+    await s.post();
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-running');
+    assert.equal((await s.get()).reconnect.running, true, 'the sign-in still shows as running');
+    release(); await s.settled();
+  });
+
+  test('review 4 LOW b: the store refuses the save: the main id goes back and the answer says nothing changed', async (t) => {
+    const s = await choose(t);
+    s.mode.saveFails = true;
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-save-failed'); assert.match(r.json().text, /nothing changed/);
+    assert.equal(accountId(s.dataDir), null, 'no id left recorded for a sign-in that was not saved');
+  });
+
+  test('review 4 LOW c: the newest main video was deleted on YouTube: the next one names the owner', async (t) => {
+    const older = { videoId: 'vidMain0000', uploadedAt: '2026-12-01', account: 'main' };
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [mainVideo[0], older], videoOwner: { vidMain0000: MAINID } });
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, null);
+    assert.deepEqual(s.calls.videoIds, ['vidMain0001', 'vidMain0000'], 'one read for the newest main videos');
+    assert.equal(s.saved.value, 'new-refresh-placeholder'); assert.equal(accountId(s.dataDir), MAINID);
+  });
+
+  test('review 4: permissions missing: no choice offered even with a dead saved sign-in', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: [SCOPE, READONLY_SCOPE] });
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-scope-not-granted'); assert.equal(v.reconnect.choose, undefined);
+  });
+
+  test('review 4: use-channel without the CSRF header or from another origin is refused and changes nothing', async (t) => {
+    const s = await choose(t);
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel', { noCsrf: true })).status, 403);
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel', { badOrigin: true })).status, 403);
+    assert.equal(s.saved.sets, 0);
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 200, 'the choice is still there for the real click');
+  });
+
   test('re-review 4: unreadable saved permissions: captions are asked for and required', async (t) => {
     const s = await studio(t, { saved: 'scopes', granted: [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
     await s.post();
@@ -440,12 +532,12 @@ describe('D540 M3 review fixes', () => {
     for (let k = 0; k < 6; k += 1) proc.emit('unhandledRejection', new Error('secret text'));
     assert.equal(notes.length, 1, 'one notice, at the 5th'); assert.match(notes[0], /^notice /);
     // an uncaught exception: logged with its stack frames, never its message, then the process ends
-    const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user> Spaced Name\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2\n    at D:\\work folder\\z.mjs:3:3';
+    const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user> Spaced Name\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2\n    at D:\\work folder\\z.mjs:3:3\n    at b (C:\\Users\\<user> (Home)\\app\\w.mjs:4:4)';
     proc.emit('uncaughtException', err);
     assert.equal(exits, 1);
-    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3');
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3 | w.mjs:4:4');
     assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log, not even a second message line');
-    assert.ok(!/<user>|Spaced|Name|work folder/.test(mlog.join('\n')), 'no folder, not even part of a spaced name');
+    assert.ok(!/<user>|Spaced|Name|work folder|Home/.test(mlog.join('\n')), 'no folder, not even part of a spaced name');
   });
 
   test('2: a stream that starts mid-run: the next platform and the next post are not read', async (t) => {

@@ -572,11 +572,30 @@ export function createStudioServer(opts) {
   // a Connect again whose channel nothing on record can confirm, kept in memory for one click ("Use this channel for
   // posting"); never logged, never answered except its title, dropped at the next Connect again
   let choice = null;
+  // the choice lasts 15 minutes; after that the page no longer offers it (choice and reconnect.choose are cleared)
+  const CHOICE_TTL_MS = 15 * 60 * 1000;
+  const dropStaleChoice = () => {
+    if (choice && now() - choice.at > CHOICE_TTL_MS) choice = null;
+    if (!choice && reconnect.choose) { const { choose, ...rest } = reconnect; reconnect = { ...rest, error: rest.error === 'reconnect-choose-channel' ? null : rest.error, text: rest.error === 'reconnect-choose-channel' ? 'The offer to use that channel ran out; click Connect again.' : rest.text }; }
+  };
+  const mainIdOnRecord = () => { try { return readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { return null; } };
   async function useChosenChannel() {
+    dropStaleChoice();
     const c = choice; choice = null;
     if (!c) throw Object.assign(new Error('none'), { code: 'reconnect-nothing-to-use' });
-    await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held);
-    updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = c.id; });
+    // checked again at the click: the main channel may have been learned, or the saved sign-in may work again
+    const onRecord = mainIdOnRecord();
+    if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) throw Object.assign(new Error('other'), { code: 'reconnect-other-channel' });
+    let savedWorks = false;
+    try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); savedWorks = true; } catch { savedWorks = false; }
+    if (savedWorks) throw Object.assign(new Error('moot'), { code: 'reconnect-saved-works' });
+    // the id is recorded first, so a failed save never leaves a sign-in saved with "nothing changed"
+    try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = c.id; }); } catch { throw Object.assign(new Error('record'), { code: 'reconnect-save-failed' }); }
+    try { await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held); } catch (e) {
+      // nothing saved: the recorded id goes back to what it was
+      try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) { if (onRecord) m.channelId = onRecord; else delete m.channelId; } }); } catch { /* the next Connect again compares with it */ }
+      throw Object.assign(new Error('save'), { code: 'reconnect-save-failed', cause: e });
+    }
     try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
   }
   const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
@@ -626,19 +645,26 @@ export function createStudioServer(opts) {
         mainId = (await mineOf(seam.savedAuth ?? youtubeAuth(), true))?.id ?? null;
         if (!mainId && savedDead) {
           // the saved sign-in is gone: a video Ujwalam posted to the main channel names it (videos.list with the NEW token)
-          let video = null;
+          // the newest 4 main videos (one may have been deleted on YouTube); a failed read of the list is no answer
+          let videos;
           try {
             const list = (seam.posted ?? (() => postedVideos(opts.dataDir)))().filter((v) => (v?.account ?? 'main') === MAIN_CHANNEL && typeof v.videoId === 'string');
-            video = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? '')))[0] ?? null;
-          } catch { video = null; }
-          if (!video) {
+            videos = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? ''))).slice(0, 4);
+          } catch { throw unconfirmed(); }
+          if (videos.length === 0) {
             // nothing to compare with: the user picks with one click ("Use this channel for posting")
-            choice = { held, id: mine.id, title: mine.title };
+            choice = { held, id: mine.id, title: mine.title, at: now() };
             held = null;
             throw Object.assign(new Error('choose'), { code: 'reconnect-choose-channel', title: mine.title });
           }
           let owner = null;
-          try { owner = (await getJson(await auth.accessToken(), `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(video.videoId)}`))?.items?.[0]?.snippet?.channelId ?? null; } catch { owner = null; }
+          try {
+            const ids = videos.map((v) => encodeURIComponent(v.videoId)).join(',');
+            const items = (await getJson(await auth.accessToken(), `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${ids}`))?.items;
+            // the newest video YouTube still has
+            const byId = new Map((Array.isArray(items) ? items : []).map((x) => [x?.id, x?.snippet?.channelId]));
+            owner = videos.map((v) => byId.get(v.videoId)).find((x) => typeof x === 'string' && x) ?? null;
+          } catch { owner = null; }
           if (typeof owner !== 'string' || !owner) throw unconfirmed();
           if (owner !== mine.id) throw otherChannel();
           mainId = owner;
@@ -2639,6 +2665,7 @@ export function createStudioServer(opts) {
       // in progress. Files only, no network.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       let v = null; try { v = readAnalyticsView(opts.dataDir); } catch { v = null; }
+      dropStaleChoice();
       return json(res, 200, { platforms: v?.platforms ?? [], reconnect: { ...reconnect } });
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
@@ -2708,15 +2735,22 @@ export function createStudioServer(opts) {
     if (route === '/ui/api/posts/analytics/use-channel') {
       // the user's one click on "Use this channel for posting" (D332: no typed confirmation)
       if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      const USE_TEXT = {
+        'reconnect-nothing-to-use': 'Nothing to use: click Connect again first.',
+        'reconnect-other-channel': RECONNECT_TEXT['reconnect-other-channel'],
+        'reconnect-saved-works': 'The saved posting sign-in works again; nothing changed.',
+      };
       try { await useChosenChannel(); } catch (e) {
-        const none = e?.code === 'reconnect-nothing-to-use';
-        reconnect = { running: false, error: none ? e.code : 'reconnect-save-failed', doneAt: null,
-          text: none ? 'Nothing to use: click Connect again first.' : 'The sign-in could not be saved; nothing changed. Click Connect again.' };
-        return json(res, 409, { error: reconnect.error, text: reconnect.text });
+        const code = USE_TEXT[e?.code] ? e.code : 'reconnect-save-failed';
+        const t = USE_TEXT[code] ?? 'The sign-in could not be saved; nothing changed. Click Connect again.';
+        // a Connect again started meanwhile keeps its own status
+        if (!reconnect.running) reconnect = { running: false, error: code, doneAt: null, text: t };
+        return json(res, 409, { error: code, text: t });
       }
       ytAuth = opts.youtube?.auth ?? null;
-      reconnect = { running: false, error: null, text: 'This channel now posts. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() };
-      return json(res, 200, { ok: true, text: reconnect.text });
+      const ok = 'This channel now posts. Statistics are read again within a few minutes.';
+      if (!reconnect.running) reconnect = { running: false, error: null, text: ok, doneAt: new Date(now()).toISOString() };
+      return json(res, 200, { ok: true, text: ok });
     }
     if (route === '/ui/api/posts/analytics/reconnect-youtube') {
       // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).

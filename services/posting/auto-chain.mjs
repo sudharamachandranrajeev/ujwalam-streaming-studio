@@ -1098,7 +1098,7 @@ export function createPostChain(opts) {
       if (post.status === 'uploaded') {
         queue.patch(item.id, { state: 'done', videoId: post.videoId, reason: null, session: null });
         // the channel is noted here too, so statistics never read an added channel's video as main's
-        const psha = post.sha256 ?? item.sha ?? null;
+        const psha = item.sha ?? null;
         if (post.videoId && psha && acct !== MAIN) {
           try { store.ledger.annotate(psha, post.target, { account: acct }); } catch { /* uploads.json below names it too */ }
           await markPosted({ dataDir, run: item.run ?? null, sha256: psha, postIdValue: item.id, videoId: post.videoId, at: new Date(nowMs()).toISOString(), target: post.target, account: acct });
