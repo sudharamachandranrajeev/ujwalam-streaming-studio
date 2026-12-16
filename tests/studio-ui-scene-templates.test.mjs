@@ -66,8 +66,9 @@ async function setup({ targets = TARGETS } = {}) {
   const host = { describe: () => ({ kind: 'host', available: true }), call: async (m, p) => {
     if (m === 'host.status') return { live: state.live };
     if (m === 'outputs.status') return {};
-    if (m === 'overlay.status') return {}; // a read the apply makes (overlay layers), not a write
     if (m === 'capture.listTargets') { if (!targets) throw new Error('unknown method'); return targets; }
+    // reads (status and list calls from the apply or a background tick) are answered, never counted as writes
+    if (/\.(status|list[A-Za-z]*)$/.test(m)) return {};
     if (state.fail) throw new Error('host says no');
     calls.push([m, p?.scene?.id ?? p?.scene, p?.layer, p?.scene?.canvas]);
     return {};
@@ -117,8 +118,7 @@ test('scenario routes: list, no flag needed, dry run in plain words, live lock, 
     assert.equal((await t.post('/build', { template: 'gameplay' })).body.error, 'live-locked');
     t.state.live = false;
 
-    // dry run: a plan with one new scene (H and V), nothing written, nothing sent (counted from right before the build)
-    t.calls.length = 0;
+    // dry run: a plan with one new scene (H and V), nothing written, nothing sent
     r = await t.post('/build', { template: 'gameplay' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.name, 'Gameplay');

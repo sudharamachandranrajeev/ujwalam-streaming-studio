@@ -288,7 +288,7 @@ export function keepRunningOnStrayErrors(log, { proc = process, notify = () => {
       if (i < 0) return t;
       const file = t.slice(i + 1).replace(/\)+$/, '');
       const fn = /^at ([^\s()\\/]+) \(/.exec(t)?.[1];
-      return fn ? `at ${fn} ${file}` : file;
+      return fn ? `${fn} ${file}` : file;
     }).join(' | ') : '');
   let strays = 0;
   proc.on('unhandledRejection', (e) => {

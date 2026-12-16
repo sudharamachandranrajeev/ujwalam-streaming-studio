@@ -568,6 +568,35 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal(accountId(s.dataDir), 'UCplaceholderNewer0000001', 'the rollback only undoes its own id');
   });
 
+  // an added channel (YM6) whose channel id is the new sign-in's
+  const addedIs = (d, channelId) => writeFileSync(path.join(d, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [
+    { id: 'main', label: 'Main', enabled: true }, { id: 'ch-abcdef1', label: 'Added', enabled: true, shortsOnly: true, channelId }] }));
+
+  test('review 6: an added channel is never offered as main (no main video)', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [] });
+    addedIs(s.dataDir, MAINID);
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-other-channel'); assert.equal(v.reconnect.choose, undefined);
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+  });
+
+  test('review 6: an added channel that owns the main videos is not recorded as main (video-owner path)', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [mainVideo[0]], videoOwner: MAINID });
+    addedIs(s.dataDir, MAINID);
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-other-channel');
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+  });
+
+  test('review 6: a channel added with the chosen id before the click: the click is refused', async (t) => {
+    const s = await choose(t);
+    addedIs(s.dataDir, MAINID);
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-other-channel');
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+  });
+
   test('re-review 4: unreadable saved permissions: captions are asked for and required', async (t) => {
     const s = await studio(t, { saved: 'scopes', granted: [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
     await s.post();
@@ -632,7 +661,7 @@ describe('D540 M3 review fixes', () => {
     const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user> Spaced Name\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2\n    at D:\\work folder\\z.mjs:3:3\n    at b (C:\\Users\\<user> (Home)\\app\\w.mjs:4:4)';
     proc.emit('uncaughtException', err);
     assert.equal(exits, 1);
-    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3 | at b w.mjs:4:4');
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at a x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3 | b w.mjs:4:4');
     assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log, not even a second message line');
     assert.ok(!/<user>|Spaced|Name|work folder|Home/.test(mlog.join('\n')), 'no folder, not even part of a spaced name');
   });

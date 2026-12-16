@@ -578,20 +578,31 @@ export function createStudioServer(opts) {
   let using = false;
   const dropStaleChoice = () => {
     if (using) return;
-    if (choice && now() - choice.at > CHOICE_TTL_MS) choice = null;
+    if (choice && now() - choice.at > CHOICE_TTL_MS) clearChoice();
     if (!choice && reconnect.choose) { const { choose, ...rest } = reconnect; reconnect = { ...rest, error: rest.error === 'reconnect-choose-channel' ? null : rest.error, text: rest.error === 'reconnect-choose-channel' ? 'The offer to use that channel ran out; click Connect again.' : rest.text }; }
   };
+  // the held token leaves memory after 15 minutes even when nobody opens the page; clearing the choice stops that timer
+  // and drops the token from the cleared object too
+  let choiceTimer = null;
+  function clearChoice() {
+    if (choiceTimer) { clearTimeout(choiceTimer); choiceTimer = null; }
+    if (choice) choice.held = null;
+    choice = null;
+  }
   const offerChoice = (c) => {
+    clearChoice();
     choice = c;
-    // the held token leaves memory after 15 minutes even when nobody opens the page
-    const timer = setTimeout(() => { if (choice === c && !using) choice = null; }, CHOICE_TTL_MS); timer.unref?.();
+    choiceTimer = setTimeout(() => { choiceTimer = null; if (choice === c && !using) clearChoice(); }, CHOICE_TTL_MS); choiceTimer.unref?.();
   };
+  // an id that is already an added channel is never the main channel
+  const isAddedChannel = (d, id) => d.accounts.some((x) => x.id !== MAIN_CHANNEL && x.channelId === id);
   const codeErr = (code) => Object.assign(new Error(code), { code });
   // the main channel id on record; a channel list that exists but cannot be read is no answer (throws)
   const mainIdOnRecord = () => readAccounts(opts.dataDir, { strict: true }).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null;
   // records the main id; an id already on record that differs refuses (checked inside the same read-change-write)
   const recordMain = (id) => updateAccounts(opts.dataDir, (d) => {
     const m = d.accounts.find((x) => x.id === MAIN_CHANNEL);
+    if (isAddedChannel(d, id)) throw codeErr('reconnect-other-channel');
     if (m?.channelId && m.channelId !== id) throw codeErr('reconnect-other-channel');
     if (m) m.channelId = id;
   });
@@ -604,20 +615,20 @@ export function createStudioServer(opts) {
       // checked again at the click: the main channel may have been learned, or the saved sign-in may work again
       let onRecord;
       try { onRecord = mainIdOnRecord(); } catch { throw codeErr('reconnect-channel-unconfirmed'); }
-      if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) { choice = null; throw codeErr('reconnect-other-channel'); }
-      try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); choice = null; throw codeErr('reconnect-saved-works'); } catch (e) {
+      if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) { clearChoice(); throw codeErr('reconnect-other-channel'); }
+      try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); clearChoice(); throw codeErr('reconnect-saved-works'); } catch (e) {
         if (e?.code === 'reconnect-saved-works') throw e;
         // only Google's refusal of the saved sign-in counts as gone (as Connect again); anything else: try again
         if (!(e?.code === 'oauth-reauth-needed' && e.transient !== true)) throw codeErr('reconnect-check-failed');
       }
       // the id is recorded first, so a failed save never leaves a sign-in saved with "nothing changed"
-      try { recordMain(c.id); } catch (e) { if (e?.code === 'reconnect-other-channel') { choice = null; throw e; } throw codeErr('reconnect-save-failed'); }
+      try { recordMain(c.id); } catch (e) { if (e?.code === 'reconnect-other-channel') { clearChoice(); throw e; } throw codeErr('reconnect-save-failed'); }
       try { await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held); } catch (e) {
         // nothing saved: the recorded id goes back, only if it is still the one recorded here
         try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m && m.channelId === c.id) { if (onRecord) m.channelId = onRecord; else delete m.channelId; } }); } catch { /* the next Connect again compares with it */ }
         throw Object.assign(codeErr('reconnect-save-failed'), { cause: e });
       }
-      choice = null;
+      clearChoice();
     } finally { using = false; }
     try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
   }
@@ -674,6 +685,10 @@ export function createStudioServer(opts) {
             videos = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? ''))).slice(0, 4);
           } catch { throw unconfirmed(); }
           if (videos.length === 0) {
+            // an added channel's sign-in is never offered as main
+            let added = true;
+            try { added = isAddedChannel(readAccounts(opts.dataDir, { strict: true }), mine.id); } catch { throw unconfirmed(); }
+            if (added) throw otherChannel();
             // nothing to compare with: the user picks with one click ("Use this channel for posting")
             offerChoice({ held, id: mine.id, title: mine.title, at: now() });
             held = null;
@@ -2782,7 +2797,7 @@ export function createStudioServer(opts) {
       // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
       if (reconnect.running || using) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
       reconnect = { running: true, error: null, doneAt: null };
-      choice = null;
+      clearChoice();
       const p = (async () => {
         try { await reconnectMain(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, text: 'Connected again. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() }; } catch (e) {
           const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed';

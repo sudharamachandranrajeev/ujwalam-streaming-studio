@@ -6324,6 +6324,9 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     click, keeps the offer, and a failed save only undoes its own id; the held token leaves memory after 15 minutes even
     unseen; the already-uploaded path reads the sha from post.json when the item has none and never stops the pass on a
     clips-list write; crash-log frames keep the function name.
+  - **Sixth review (2026-12-16):** an id that is already an added channel is never recorded or offered as main (one-click
+    choice, video-owner match and the click itself); clearing the choice stops its timer and drops the held token.
+    UNVERIFIED: channels.list mine=true with an upload-only token; one real check with the user.
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
     not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps
