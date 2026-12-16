@@ -280,7 +280,9 @@ export const STRAY_NOTICE_AFTER = 5;
 export function keepRunningOnStrayErrors(log, { proc = process, notify = () => {}, noticeAfter = STRAY_NOTICE_AFTER } = {}) {
   const name = (e) => String(e?.code ?? e?.name ?? 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
   // where it happened: the stack's frames only (line 0 carries the message, which may hold a response's text)
-  const frames = (e) => (typeof e?.stack === 'string' ? e.stack.split('\n').slice(1, 6).map((l) => l.trim()).join(' | ') : '');
+  // only real "at" frames (a message can span lines), each path cut to its file name (no user folder)
+  const frames = (e) => (typeof e?.stack === 'string' ? e.stack.split('\n').filter((l) => /^\s*at /.test(l)).slice(0, 5)
+    .map((l) => l.trim().replace(/(?:file:\/\/\/?)?(?:[A-Za-z]:)?[^\s()]*[\\/]([^\\/\s()]+:\d+(?::\d+)?)/g, '$1')).join(' | ') : '');
   let strays = 0;
   proc.on('unhandledRejection', (e) => {
     strays += 1;

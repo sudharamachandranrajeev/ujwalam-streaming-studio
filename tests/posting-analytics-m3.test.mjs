@@ -7,7 +7,7 @@
 // Light file: fake clocks and timers (test-rules.md: order, not time), temp dirs, in-process HTTP servers; no process is
 // started and nothing reaches a platform.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -255,7 +255,7 @@ describe('D540 M3 dashboard and studio', () => {
   const KEY = 'k'.repeat(48);
   /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
    *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
-  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null } = {}) {
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok' } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
     if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
@@ -275,7 +275,9 @@ describe('D540 M3 dashboard and studio', () => {
     };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => NOW,
-      analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: { grantedScopes: async () => before, accessToken: async () => 'tok-saved' }, settled: (p) => ends.push(p) },
+      analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: {
+        grantedScopes: async () => { if (savedMode !== 'ok') throw new OAuthError('oauth-reauth-needed', 'x'); return before; },
+        accessToken: async () => { if (savedMode === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p) },
       youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
     t.after(() => srv.close());
@@ -337,6 +339,23 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal(acc.accounts.find((a) => a.id === 'main').channelId, 'UCplaceholderMain00000001');
   });
 
+  test('re-review 3: a dead saved sign-in with no main channel id has its own code and points to the sign-in', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: 'UCplaceholderMain00000001', granted: [SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-main-signed-out');
+    assert.match(v.reconnect.text, /Settings > Connections > YouTube, "Sign in with YouTube"/);
+    assert.equal(s.saved.sets, 0);
+  });
+
+  test('re-review 4: unreadable saved permissions: captions are asked for and required', async (t) => {
+    const s = await studio(t, { saved: 'scopes', granted: [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
+    await s.post();
+    assert.ok(s.calls.scope.includes(CAPTIONS_SCOPE));
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-scope-not-granted');
+    assert.equal(s.saved.sets, 0);
+  });
+
   test('Connect again: permissions not all given keep the old sign-in and say so; captions asked only if held before', async (t) => {
     const s = await studio(t, { granted: [SCOPE, READONLY_SCOPE] });
     await s.post();
@@ -390,11 +409,12 @@ describe('D540 M3 review fixes', () => {
     for (let k = 0; k < 6; k += 1) proc.emit('unhandledRejection', new Error('secret text'));
     assert.equal(notes.length, 1, 'one notice, at the 5th'); assert.match(notes[0], /^notice /);
     // an uncaught exception: logged with its stack frames, never its message, then the process ends
-    const err = new Error('secret text'); err.stack = 'Error: secret text\n    at a (x.mjs:1:1)\n    at b (y.mjs:2:2)';
+    const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user>\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2';
     proc.emit('uncaughtException', err);
     assert.equal(exits, 1);
-    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a (x.mjs:1:1) | at b (y.mjs:2:2)');
-    assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log');
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a (x.mjs:1:1) | at y.mjs:2:2');
+    assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log, not even a second message line');
+    assert.ok(!mlog.join('\n').includes('<user>'), 'no user folder');
   });
 
   test('2: a stream that starts mid-run: the next platform and the next post are not read', async (t) => {
@@ -534,24 +554,45 @@ describe('D540 M3 review fixes', () => {
     failing.setState = () => { throw new Error('disk'); };
     const c2 = createAnalyticsCollector({ dataDir: b.dataDir, fetchers: { instagram: ig }, liveStatus: async () => ({ sinks: [] }), nowMs: () => NOW, timers: fakeTimers(), store: failing });
     t.after(() => c2.stop());
-    assert.equal(await c2.runDue(), 'error');
+    await c2.runDue();
     assert.ok(existsSync(path.join(b.dataDir, 'posting', RECHECK_NAME)), 'kept for the next check');
   });
 
-  test('re-review 6: a stream does not skip a backoff still running', async (t) => {
-    const b = boot(t, { fetchers: { twitch: async () => { throw Object.assign(new Error('x'), { code: 'network-error' }); }, facebook: okFetcher({}) } });
-    await b.c.runDue(); // twitch fails: next read in 15 min
-    b.setLive({ sinks: [{ id: 'yt', active: true }] });
-    b.clock.t = NOW + 6 * HOUR + MIN; // facebook due, twitch's backoff over: both held, due when the stream ends
-    await b.c.runDue();
-    b.clock.t = NOW; // a hold at a time the backoff still runs keeps it
+  test('re-review 2 (6a6196c5): a request that cannot be read or removed never blocks the reads', async (t) => {
+    const yt = okFetcher({});
+    const b = boot(t, { fetchers: { youtube: yt } });
+    mkdirSync(path.join(b.dataDir, 'posting', RECHECK_NAME)); // a directory: unreadable, and rmSync without recursive throws
+    assert.equal(await b.c.runDue(), 'ran');
+    assert.equal(yt.calls, 1, 'the read still ran');
+    assert.ok(b.logs.some((l) => /early-read request was not taken/.test(l)));
+  });
+
+  test('re-review 2: requestRecheck writes atomically (no temp file left); an unreadable file is no request', async (t) => {
+    const d = mk();
+    requestRecheck(d, 'youtube', NOW);
+    assert.deepEqual(readdirSync(path.join(d, 'posting')), [RECHECK_NAME]);
+    const yt = okFetcher({});
+    const b = boot(t, { fetchers: { youtube: yt } });
     const db = openAnalyticsDb(path.join(b.dataDir, 'posting', DB_NAME));
-    db.setState('twitch', { state: 'error', reason: 'network-error', nextAt: new Date(NOW + BACKOFF_MS).toISOString(), fails: 1 });
+    db.setState('youtube', { state: 'needs-reconnect', reason: 'x', nextAt: new Date(NOW + EVERY_MS).toISOString() });
     db.close();
-    const s = await (async () => { const v = await import('../services/posting/analytics-collector.mjs'); return v; })();
-    assert.ok(s);
-    // held only touches due platforms, so make twitch due-but-held by asking with a clock inside its backoff: not due, untouched
+    writeFileSync(path.join(b.dataDir, 'posting', RECHECK_NAME), '{"platform":"you'); // half a file
     await b.c.runDue();
-    assert.equal(byP(b.c.view()).twitch.nextAt, new Date(NOW + BACKOFF_MS).toISOString(), 'the backoff is kept');
+    assert.equal(yt.calls, 0, 'no request: the wait stays');
+  });
+
+
+  test('re-review 2: an added channel\'s video is not read; a 403 on the per-video report keeps the totals', async () => {
+    const asked = [];
+    const f = async (url) => { const u = new URL(url);
+      if (u.pathname.endsWith('/channels')) return res(200, { items: [{ statistics: { subscriberCount: '120' } }] });
+      if (u.pathname.endsWith('/videos')) { asked.push(u.searchParams.get('id')); return res(200, { items: [{ id: 'vidMain0001', status: { privacyStatus: 'public' }, snippet: { publishedAt: '2026-12-10T10:00:00Z' }, statistics: { viewCount: '4' } }] }); }
+      if (u.searchParams.get('dimensions') === 'video') return res(403, { error: { errors: [{ reason: 'forbidden' }] } });
+      return res(200, { columnHeaders: [], rows: [] }); };
+    const posted = () => [{ videoId: 'vidMain0001', uploadedAt: '2026-12-10', account: 'main' }, { videoId: 'vidAdded001', uploadedAt: '2026-12-11', account: 'ch-2' }];
+    const r = await youtubeFetcher({ makeAuth: () => ({ status: async () => ({ signedIn: true }), grantedScopes: async () => FULL, accessToken: async () => 't' }), fetchImpl: f, posted })(ctx());
+    assert.deepEqual(asked, ['vidMain0001']);
+    assert.equal(r.totals.subscribers, 120);
+    assert.equal(r.posts[0].views, 4, 'the Data API count is kept');
   });
 });

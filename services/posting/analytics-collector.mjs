@@ -19,7 +19,7 @@
 // services/analytics/index.mjs postedVideos, youtube-control channelStats; Instagram readReelInsights/postedReels;
 // follower counts services/event-core/counters-direct.mjs (Twitch, Instagram, Facebook; D508); Kick from the Streamer.bot
 // global named in data/counters.json (D508: Kick has no follower endpoint). TikTok: not set up.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { liveBlock } from './auto-post.mjs';
@@ -146,7 +146,11 @@ export function readAnalyticsView(dataDir) {
  *  instead of after 6 h. A request file (the monitor removes it once taken). */
 export const RECHECK_NAME = 'analytics-recheck.json';
 export function requestRecheck(dataDir, platform, nowMs = Date.now()) {
-  writeFileSync(path.join(dataDir, 'posting', RECHECK_NAME), JSON.stringify({ platform, at: new Date(nowMs).toISOString() }));
+  // written whole or not at all (temp file, then rename), so the monitor never reads half a request
+  const f = path.join(dataDir, 'posting', RECHECK_NAME);
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ platform, at: new Date(nowMs).toISOString() }));
+  renameSync(tmp, f);
 }
 
 /**
@@ -173,9 +177,8 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     const s = store.getState(p);
     // waiting for a reconnect or a connection stays as it is: a stream changes nothing there
     if (s?.state === 'held' || QUIET.has(s?.state)) return;
-    // a backoff still running is kept (a stream never shortens it); otherwise due once the stream ends
-    const later = Date.parse(s?.next_at ?? '') > nowMs() ? s.next_at : null;
-    store.setState(p, { state: 'held', reason: why, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: later, fails: s?.fails ?? 0, posts: s?.posts ?? 0 });
+    // only due platforms are held (their next read has come), so it is due again once the stream ends
+    store.setState(p, { state: 'held', reason: why, lastTryAt: s?.last_try_at ?? null, lastOkAt: s?.last_ok_at ?? null, nextAt: null, fails: s?.fails ?? 0, posts: s?.posts ?? 0 });
   };
 
   async function fetchOne(platform) {
@@ -204,7 +207,7 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     const f = path.join(dataDir, 'posting', RECHECK_NAME);
     if (!existsSync(f)) return;
     let p = null;
-    try { p = JSON.parse(readFileSync(f, 'utf8'))?.platform ?? null; } catch { p = null; }
+    try { p = JSON.parse(readFileSync(f, 'utf8'))?.platform ?? null; } catch { p = null; } // unreadable: no request
     if (PLATFORMS.includes(p)) {
       const s = store.getState(p);
       if (s?.state === 'needs-reconnect') {
@@ -222,7 +225,8 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     if (running) return running.then(() => 'busy');
     running = (async () => {
       try {
-        takeRecheck();
+        // its own try: a request that cannot be read or removed never blocks the reads
+        try { takeRecheck(); } catch (e) { log(`analytics: the early-read request was not taken (${errName(e)})`); }
         const due = PLATFORMS.filter((p) => typeof fetchers[p] === 'function').filter((p) => {
           const n = Date.parse(store.getState(p)?.next_at ?? '');
           return !Number.isFinite(n) || n <= nowMs();

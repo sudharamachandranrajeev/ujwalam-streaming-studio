@@ -117,7 +117,8 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
     const col = (n) => { const k = cols.indexOf(n); return row && k >= 0 && Number.isFinite(Number(row[k])) ? Number(row[k]) : null; };
     totals.views28d = col('views'); totals.watchMinutes28d = col('estimatedMinutesWatched'); totals.subscribersGained28d = col('subscribersGained');
     // per posted video: the newest postsMax by upload time
-    const list = newestFirstThenTake(posted(), 'uploadedAt', postsMax);
+    // only the main channel's videos: the report is channel==MINE for the main sign-in (an added channel's video 403s)
+    const list = newestFirstThenTake((posted() ?? []).filter((v) => (v?.account ?? 'main') === 'main'), 'uploadedAt', postsMax);
     const posts = [];
     if (list.length) {
       await clearOrHold(ctx);
@@ -134,8 +135,10 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
         const start = starts.length ? Math.min(...starts) : nowMs - 28 * DAY;
         try { an = await readAnalytics({ ids: pub, startDate: ymd(Math.min(start, nowMs)), endDate: ymd(nowMs), accessToken: token, fetchImpl: f }); } catch (e) {
           if (e instanceof CollectError || e?.name === 'QuotaError') throw e;
-          if (e instanceof AnalyticsError && e.code === 'analytics-scope-missing') throw lastAnswer ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : e;
-          an = new Map(); // the counts below are still kept
+          // only a sign-in problem stops the read; any other refusal keeps the totals and the counts below
+          const c = e instanceof AnalyticsError && e.code === 'analytics-scope-missing' ? (lastAnswer ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : classify(e)) : null;
+          if (c?.state === 'needs-reconnect') throw c;
+          an = new Map();
         }
       }
       for (const v of list) {

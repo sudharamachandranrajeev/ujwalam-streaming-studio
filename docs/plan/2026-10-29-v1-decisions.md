@@ -6278,7 +6278,10 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     channel; a different channel keeps the old sign-in and says so in plain words. Re-review: when the main channel id
     is not stored yet, it is read with the saved main sign-in (as Add channel does) and recorded, then compared; if
     that read or the new sign-in's read fails, nothing changes ("The posting channel could not be confirmed; nothing
-    changed. Try again."). No channel id or token is logged.
+    changed. Try again."). When Google refuses the saved sign-in itself (invalid_grant or none stored) the answer has
+    its own code (`reconnect-main-signed-out`) and points to Settings > Connections > YouTube, "Sign in with YouTube".
+    When the saved sign-in's permissions cannot be read, captions count as held and the new sign-in must keep them.
+    No channel id or token is logged.
   - **Review fixes (2026-12-15):** a collector run never throws (logged, posting unaffected) and the monitor logs a
     stray rejected promise and keeps running; the stream is checked again before each platform and between per-post
     reads (a stream that starts mid-run holds the rest); errors by cause (re-review): invalid_grant (a 4xx from the
@@ -6290,9 +6293,12 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     captions are on; the page asks again until the sign-in has ended and hides the warning once a Connect again
     finished after the last read; on success the studio writes `posting/analytics-recheck.json` and the collector
     reads the platform it names (when waiting for a reconnect) at its next check (5 min) instead of 6 h, removing the
-    file only after the state is saved; a held run leaves needs-reconnect and not-connected as they are and keeps a
-    backoff still running; the monitor logs an uncaught exception's stack frames (never its message) and gives one
-    tray notice after 5 stray rejections; posts are the newest by upload time; `state.posts` replaces the
+    file only after the state is saved (the file is written atomically; an unreadable one is no request; a failure
+    taking it never blocks the reads); a held run leaves needs-reconnect and not-connected as they are; the monitor
+    logs an uncaught exception's "at" frames only, each path cut to its file name, and gives one tray notice after 5
+    stray rejections; per-video statistics read only the main channel's videos (the report is channel==MINE; YM4
+    added channels' videos are left out), and a refused per-video report keeps the totals unless it is a sign-in
+    problem; posts are the newest by upload time; `state.posts` replaces the
     COUNT DISTINCT, and an index on daily (platform, metric, date).
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are

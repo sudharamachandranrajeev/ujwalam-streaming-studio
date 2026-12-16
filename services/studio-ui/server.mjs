@@ -566,16 +566,18 @@ export function createStudioServer(opts) {
   // channel id nor the token is logged. opts.analyticsReconnect = { makeAuth(refreshStore), saveStore, fetchImpl } seams.
   const RECONNECT_TEXT = Object.freeze({
     'reconnect-other-channel': 'That Google account is a different channel; nothing changed. Sign in with the posting channel.',
+    'reconnect-main-signed-out': 'The saved posting sign-in no longer works, so the posting channel cannot be confirmed; nothing changed. Sign in again with the posting channel (Settings > Connections > YouTube, "Sign in with YouTube"), then click Connect again.',
     'reconnect-channel-unconfirmed': 'The posting channel could not be confirmed; nothing changed. Try again.',
     'reconnect-scope-not-granted': 'Google did not allow everything Ujwalam asked for; nothing changed. Click Connect again and tick every box on the Google page.',
   });
   const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
   async function reconnectMain() {
     const seam = opts.analyticsReconnect ?? {};
-    // captions (youtube.force-ssl) are asked for again only when the saved sign-in had them or reel captions are on
+    // captions (youtube.force-ssl) are asked for again only when the saved sign-in had them or reel captions are on;
+    // when its permissions cannot be read, captions count as held (fail closed: the new sign-in must keep them)
     let before = null;
     try { before = await (seam.savedAuth ?? youtubeAuth()).grantedScopes(); } catch { before = null; }
-    const hadCaptions = Array.isArray(before) && before.includes(CAPTIONS_SCOPE);
+    const hadCaptions = !Array.isArray(before) || before.includes(CAPTIONS_SCOPE);
     let captionsOn = false; try { captionsOn = !!flags && flags.isOn('reel-captions'); } catch { captionsOn = false; }
     const scope = joinScopes(UPLOAD_SCOPE, (hadCaptions || captionsOn) && CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE);
     let held = null;
@@ -589,9 +591,12 @@ export function createStudioServer(opts) {
       const unconfirmed = () => Object.assign(new Error('unconfirmed'), { code: 'reconnect-channel-unconfirmed' });
       const meter = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
       // channels.list mine=true for one sign-in -> its channel id, or null when the read fails (1 unit, shared budget)
-      const mineOf = async (a) => {
+      let savedDead = false;
+      const mineOf = async (a, saved = false) => {
         try {
-          const token = await a.accessToken();
+          let token;
+          // the saved sign-in refused by Google (invalid_grant, or none stored): not a passing failure
+          try { token = await a.accessToken(); } catch (e) { if (saved && e?.code === 'oauth-reauth-needed' && e.transient !== true) savedDead = true; throw e; }
           const r = await meter('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
           const b = r.ok ? await r.json().catch(() => null) : null;
           return Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' && b.items[0].id ? b.items[0].id : null;
@@ -601,7 +606,8 @@ export function createStudioServer(opts) {
       try { mainId = readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
       if (typeof mainId !== 'string' || !mainId) {
         // not learned yet: read it with the SAVED main sign-in (as Add channel does) and record it
-        mainId = await mineOf(seam.savedAuth ?? youtubeAuth());
+        mainId = await mineOf(seam.savedAuth ?? youtubeAuth(), true);
+        if (!mainId && savedDead) throw Object.assign(new Error('main signed out'), { code: 'reconnect-main-signed-out' });
         if (!mainId) throw unconfirmed();
         const learned = mainId;
         updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = learned; });

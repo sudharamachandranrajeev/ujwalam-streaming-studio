@@ -60,12 +60,15 @@ export function openStore(file) {
   };
 }
 
-/** The post store's uploaded videos -> [{ videoId, postId, kind, clipId, title, uploadedAt }]. */
+/** The post store's uploaded videos -> [{ videoId, postId, kind, clipId, title, uploadedAt, account }]. account: the
+ *  posting channel (YM4: the ledger names an added channel; no name = 'main'). */
 export function postedVideos(dataDir) {
   const posts = createPostStore({ ledgerFile: path.join(dataDir, 'posting', LEDGER_NAME), dataDir });
   const out = new Map();
+  const accountOf = new Map();
+  for (const e of posts.ledger.list()) if (typeof e?.videoId === 'string' && e.videoId && typeof e.account === 'string' && e.account) accountOf.set(e.videoId, e.account);
   for (const p of posts.list()) {
-    if (p.status === 'uploaded' && typeof p.videoId === 'string' && p.videoId) out.set(p.videoId, { videoId: p.videoId, postId: p.id, kind: p.kind, clipId: p.clipId, title: p.title, uploadedAt: p.updatedAt });
+    if (p.status === 'uploaded' && typeof p.videoId === 'string' && p.videoId) out.set(p.videoId, { videoId: p.videoId, postId: p.id, kind: p.kind, clipId: p.clipId, title: p.title, uploadedAt: p.updatedAt, account: accountOf.get(p.videoId) ?? 'main' });
   }
   // S2 (D475): list() only shows packages still on disk, and an uploaded package is cleared after upload (D405), so most
   // posted videos were never read. The ledger keeps every upload: kind from the clip id, no title (the stored one stays).
@@ -73,7 +76,7 @@ export function postedVideos(dataDir) {
     if (e?.status !== 'uploaded' || typeof e.videoId !== 'string' || !e.videoId || out.has(e.videoId) || typeof e.sha256 !== 'string' || typeof e.target !== 'string') continue;
     const clipId = typeof e.clipId === 'string' ? e.clipId : null;
     const kind = clipId ? (/^(won-reel|impact-play|long-highlights)-/.exec(clipId)?.[1] ?? clipId.split('-')[0]) : null;
-    out.set(e.videoId, { videoId: e.videoId, postId: postId(e), kind, clipId, title: null, uploadedAt: typeof e.updatedAt === 'string' ? e.updatedAt : null });
+    out.set(e.videoId, { videoId: e.videoId, postId: postId(e), kind, clipId, title: null, uploadedAt: typeof e.updatedAt === 'string' ? e.updatedAt : null, account: accountOf.get(e.videoId) ?? 'main' });
   }
   return [...out.values()];
 }
