@@ -13,7 +13,7 @@
 // with its age in hours since it went public. It needs both read scopes (youtube.readonly, yt-analytics.readonly) and
 // fails closed without them. A run within minIntervalMin of the last one is skipped unless forced (quota care).
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { LEDGER_NAME, createPostStore, postId } from '../posting/index.mjs';
@@ -65,8 +65,21 @@ export function openStore(file) {
 export function postedVideos(dataDir) {
   const posts = createPostStore({ ledgerFile: path.join(dataDir, 'posting', LEDGER_NAME), dataDir });
   const out = new Map();
+  // The ledger's account note can be missing (written after the upload is recorded, inside a catch), so the clips
+  // list's posted[].account and the upload queue's item account count too: any of them naming an added channel wins.
   const accountOf = new Map();
-  for (const e of posts.ledger.list()) if (typeof e?.videoId === 'string' && e.videoId && typeof e.account === 'string' && e.account) accountOf.set(e.videoId, e.account);
+  const note = (videoId, account) => {
+    if (typeof videoId !== 'string' || !videoId || typeof account !== 'string' || !account) return;
+    if (account !== 'main' || !accountOf.has(videoId)) accountOf.set(videoId, account);
+  };
+  for (const e of posts.ledger.list()) note(e?.videoId, e?.account);
+  const readJsonOr = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+  const uploads = readJsonOr(path.join(dataDir, 'clips', 'uploads.json'));
+  for (const row of Array.isArray(uploads?.files) ? uploads.files : []) {
+    for (const p of Array.isArray(row?.posted) ? row.posted : []) if (p?.platform === 'youtube') note(p.videoId, p.account);
+  }
+  const queue = readJsonOr(path.join(dataDir, 'posting', 'upload-queue.json'));
+  for (const it of queue && typeof queue.items === 'object' && queue.items ? Object.values(queue.items) : []) note(it?.videoId, it?.account);
   for (const p of posts.list()) {
     if (p.status === 'uploaded' && typeof p.videoId === 'string' && p.videoId) out.set(p.videoId, { videoId: p.videoId, postId: p.id, kind: p.kind, clipId: p.clipId, title: p.title, uploadedAt: p.updatedAt, account: accountOf.get(p.videoId) ?? 'main' });
   }

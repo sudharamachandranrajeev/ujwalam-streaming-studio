@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { BACKOFF_MS, CollectError, DB_NAME, EVERY_MS, FIRST_DELAY_MS, RECHECK_NAME, createAnalyticsCollector, openAnalyticsDb, readAnalyticsView, requestRecheck } from '../services/posting/analytics-collector.mjs';
 import { classify, facebookFetcher, instagramFetcher, kickFetcher, oneShotGlobal, twitchFetcher, youtubeFetcher } from '../services/posting/analytics-fetchers.mjs';
 import { createDashboard } from '../services/posting/dashboard.mjs';
+import { postedVideos } from '../services/analytics/index.mjs';
+import { LEDGER_NAME } from '../services/posting/index.mjs';
 import { OWNER_NAME } from '../services/posting/monitor-owner.mjs';
 import { loadIgConfig } from '../services/posting/instagram.mjs';
 import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, OAuthError, READONLY_SCOPE, SCOPE, createYoutubeAuth } from '../services/posting/oauth.mjs';
@@ -255,7 +257,7 @@ describe('D540 M3 dashboard and studio', () => {
   const KEY = 'k'.repeat(48);
   /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
    *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
-  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok' } = {}) {
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok', posted = [], videoOwner = null } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
     if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
@@ -268,23 +270,26 @@ describe('D540 M3 dashboard and studio', () => {
       grantedScopes: async () => granted, accessToken: async () => 'tok-placeholder' }; };
     const ends = [];
     // the saved main sign-in reads with tok-saved (savedChannelId), the new sign-in with tok-placeholder (channelId)
+    // videos.list for a posted video answers its owner (videoOwner; null: the read fails)
     const fetchImpl = async (url, init) => {
-      calls.reads += 1; assert.match(String(url), /\/channels\?part=id&mine=true$/);
+      calls.reads += 1;
+      if (/\/videos\?part=snippet&id=/.test(String(url))) { calls.videoReads = (calls.videoReads ?? 0) + 1; return videoOwner ? res(200, { items: [{ snippet: { channelId: videoOwner } }] }) : res(500, {}); }
+      assert.match(String(url), /\/channels\?part=snippet&mine=true$/);
       const id = init?.headers?.Authorization === 'Bearer tok-saved' ? savedChannelId : channelId;
-      return id ? res(200, { items: [{ id }] }) : res(500, {});
+      return id ? res(200, { items: [{ id, snippet: { title: 'Placeholder Channel' } }] }) : res(500, {});
     };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => NOW,
       analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: {
         grantedScopes: async () => { if (savedMode !== 'ok') throw new OAuthError('oauth-reauth-needed', 'x'); return before; },
-        accessToken: async () => { if (savedMode === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p) },
+        accessToken: async () => { if (savedMode === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p), posted: () => posted },
       youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
     t.after(() => srv.close());
     const cookie = (await raw(port, { url: `/login?k=${KEY}` })).headers['set-cookie'][0].split(';')[0];
     const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).json().csrf;
     const get = () => raw(port, { url: '/ui/api/posts/analytics', headers: { cookie } }).then((r) => r.json());
-    const post = () => raw(port, { method: 'POST', url: '/ui/api/posts/analytics/reconnect-youtube', body: '{}', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    const post = (url = '/ui/api/posts/analytics/reconnect-youtube') => raw(port, { method: 'POST', url, body: '{}', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
     /** Awaits the sign-in the last POST started (the server hands its promise to the test seam), then reads the status. */
     const settled = async () => { await ends.at(-1); return get(); };
     return { dataDir, saved, calls, get, post, settled };
@@ -339,13 +344,39 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal(acc.accounts.find((a) => a.id === 'main').channelId, 'UCplaceholderMain00000001');
   });
 
-  test('re-review 3: a dead saved sign-in with no main channel id has its own code and points to the sign-in', async (t) => {
-    const s = await studio(t, { mainId: null, saved: 'dead', channelId: 'UCplaceholderMain00000001', granted: [SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
+  // third review H1: the saved posting sign-in is dead and the main channel id unknown
+  const MAINID = 'UCplaceholderMain00000001'; const ALL = [SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE];
+  const mainVideo = [{ videoId: 'vidMain0001', uploadedAt: '2026-12-10', account: 'main' }, { videoId: 'vidAdded001', uploadedAt: '2026-12-11', account: 'ch-2' }];
+  const accountId = (d) => { try { return JSON.parse(readFileSync(path.join(d, 'posting', 'accounts.json'), 'utf8')).accounts.find((a) => a.id === 'main')?.channelId ?? null; } catch { return null; } };
+
+  test('H1: dead saved sign-in, a main video owned by the new channel: saved and the main id recorded', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: mainVideo, videoOwner: MAINID });
     await s.post();
     const v = await s.settled();
-    assert.equal(v.reconnect.error, 'reconnect-main-signed-out');
-    assert.match(v.reconnect.text, /Settings > Connections > YouTube, "Sign in with YouTube"/);
-    assert.equal(s.saved.sets, 0);
+    assert.equal(v.reconnect.error, null); assert.equal(s.saved.sets, 1); assert.equal(s.calls.videoReads, 1);
+    assert.equal(accountId(s.dataDir), MAINID);
+  });
+
+  test('H1: dead saved sign-in, the main video belongs to another channel: refused as a different channel', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: 'UCplaceholderOther0000001', granted: ALL, posted: mainVideo, videoOwner: MAINID });
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-other-channel'); assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+  });
+
+  test('H1: dead saved sign-in, no main video: one click "Use this channel for posting" saves it and records the id', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [mainVideo[1]] });
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-choose-channel');
+    assert.deepEqual(v.reconnect.choose, { title: 'Placeholder Channel' });
+    assert.match(v.reconnect.text, /Use this channel for posting/);
+    assert.ok(!JSON.stringify(v).includes(MAINID) && !JSON.stringify(v).includes('new-refresh'), 'no id or token in the answer');
+    assert.equal(s.saved.sets, 0, 'nothing saved before the click');
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 200);
+    assert.equal(s.saved.value, 'new-refresh-placeholder'); assert.equal(accountId(s.dataDir), MAINID);
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 409, 'used once');
   });
 
   test('re-review 4: unreadable saved permissions: captions are asked for and required', async (t) => {
@@ -409,12 +440,12 @@ describe('D540 M3 review fixes', () => {
     for (let k = 0; k < 6; k += 1) proc.emit('unhandledRejection', new Error('secret text'));
     assert.equal(notes.length, 1, 'one notice, at the 5th'); assert.match(notes[0], /^notice /);
     // an uncaught exception: logged with its stack frames, never its message, then the process ends
-    const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user>\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2';
+    const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user> Spaced Name\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2\n    at D:\\work folder\\z.mjs:3:3';
     proc.emit('uncaughtException', err);
     assert.equal(exits, 1);
-    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a (x.mjs:1:1) | at y.mjs:2:2');
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3');
     assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log, not even a second message line');
-    assert.ok(!mlog.join('\n').includes('<user>'), 'no user folder');
+    assert.ok(!/<user>|Spaced|Name|work folder/.test(mlog.join('\n')), 'no folder, not even part of a spaced name');
   });
 
   test('2: a stream that starts mid-run: the next platform and the next post are not read', async (t) => {
@@ -594,5 +625,50 @@ describe('D540 M3 review fixes', () => {
     assert.deepEqual(asked, ['vidMain0001']);
     assert.equal(r.totals.subscribers, 120);
     assert.equal(r.posts[0].views, 4, 'the Data API count is kept');
+  });
+
+  test('L2: an early-read request that cannot be taken is logged once, not at every check', async (t) => {
+    const b = boot(t, { fetchers: { youtube: okFetcher({}) } });
+    mkdirSync(path.join(b.dataDir, 'posting', RECHECK_NAME));
+    await b.c.runDue(); await b.c.runDue(); await b.c.runDue();
+    assert.equal(b.logs.filter((l) => /early-read request was not taken/.test(l)).length, 1);
+  });
+
+  test('L3: a failed rename leaves no temp file behind', () => {
+    const d = mk();
+    mkdirSync(path.join(d, 'posting', RECHECK_NAME));
+    writeFileSync(path.join(d, 'posting', RECHECK_NAME, 'keep'), 'x'); // a non-empty folder: the rename fails
+    assert.throws(() => requestRecheck(d, 'youtube', NOW));
+    assert.deepEqual(readdirSync(path.join(d, 'posting')), [RECHECK_NAME]);
+  });
+
+  test('M1: postedVideos takes the channel from uploads.json or the queue when the ledger has no note', () => {
+    const d = mk();
+    mkdirSync(path.join(d, 'clips'), { recursive: true });
+    const run = 'run-placeholder';
+    writeFileSync(path.join(d, 'clips', 'uploads.json'), JSON.stringify({ files: [{ run, file: 'x.mp4', posted: [{ platform: 'youtube', videoId: 'vidAddedA01', account: 'ch-2' }] }] }));
+    writeFileSync(path.join(d, 'posting', 'upload-queue.json'), JSON.stringify({ items: { q1: { id: 'q1', videoId: 'vidAddedB01', account: 'ch-3' } } }));
+    // the ledger records both uploads without an account note
+    const ledger = path.join(d, 'posting', LEDGER_NAME);
+    const e = (c, videoId, day) => ({ sha256: c.repeat(64), target: 'youtube-shorts', dir: path.join(d, 'gone'), clipId: `short-${c}`, status: 'uploaded', videoId, updatedAt: `2026-12-${day}T00:00:00Z` });
+    const list = [e('a', 'vidAddedA01', '10'), e('b', 'vidAddedB01', '11'), e('c', 'vidMain0001', '12')];
+    writeFileSync(ledger, JSON.stringify({ version: 1, entries: Object.fromEntries(list.map((x) => [`${x.sha256}:youtube-shorts`, x])) }));
+    const acc = Object.fromEntries(postedVideos(d).map((v) => [v.videoId, v.account]));
+    assert.deepEqual(acc, { vidAddedA01: 'ch-2', vidAddedB01: 'ch-3', vidMain0001: 'main' });
+  });
+
+  test('M1: a dropped per-video batch is logged once until one works again', async () => {
+    const logs = [];
+    let fail = true;
+    const f = async (url) => { const u = new URL(url);
+      if (u.pathname.endsWith('/channels')) return res(200, { items: [{ statistics: { subscriberCount: '1' } }] });
+      if (u.pathname.endsWith('/videos')) return res(200, { items: [{ id: 'vidMain0001', status: { privacyStatus: 'public' }, snippet: { publishedAt: '2026-12-10T10:00:00Z' }, statistics: { viewCount: '4' } }] });
+      if (u.searchParams.get('dimensions') === 'video') return fail ? res(403, { error: { errors: [{ reason: 'forbidden' }] } }) : res(200, { columnHeaders: [], rows: [] });
+      return res(200, { columnHeaders: [], rows: [] }); };
+    const y = youtubeFetcher({ log: (l) => logs.push(l), makeAuth: () => ({ status: async () => ({ signedIn: true }), grantedScopes: async () => FULL, accessToken: async () => 't' }), fetchImpl: f, posted: () => [{ videoId: 'vidMain0001', uploadedAt: '2026-12-10' }] });
+    await y(ctx()); await y(ctx());
+    assert.equal(logs.length, 1); assert.match(logs[0], /per-video watch time and shares not read \(forbidden\)/);
+    fail = false; await y(ctx()); fail = true; await y(ctx());
+    assert.equal(logs.length, 2, 'said again after a batch worked');
   });
 });

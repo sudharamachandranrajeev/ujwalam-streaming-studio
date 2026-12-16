@@ -150,7 +150,7 @@ export function requestRecheck(dataDir, platform, nowMs = Date.now()) {
   const f = path.join(dataDir, 'posting', RECHECK_NAME);
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify({ platform, at: new Date(nowMs).toISOString() }));
-  renameSync(tmp, f);
+  try { renameSync(tmp, f); } catch (e) { try { rmSync(tmp, { force: true }); } catch { /* left for the next write */ } throw e; }
 }
 
 /**
@@ -163,7 +163,7 @@ export function requestRecheck(dataDir, platform, nowMs = Date.now()) {
 export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs = Date.now, timers = globalThis, log = () => {},
   firstDelayMs = FIRST_DELAY_MS, everyMs = EVERY_MS, checkMs = CHECK_MS, backoffMs = BACKOFF_MS, ytCap = YT_UNITS_CAP, store: given }) {
   const store = given ?? openAnalyticsDb(path.join(dataDir, 'posting', DB_NAME));
-  let first = null; let timer = null; let running = null; let stopped = false; let startedAt = null;
+  let first = null; let timer = null; let running = null; let stopped = false; let startedAt = null; let recheckSaid = false;
   const iso = (t) => new Date(t).toISOString();
   const errName = (e) => String(e?.code ?? e?.name ?? 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
   try { if (!store.getState('tiktok')) store.setState('tiktok', { state: 'not-set-up' }); } catch (e) { log(`analytics: state not saved (${errName(e)})`); }
@@ -226,7 +226,9 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
     running = (async () => {
       try {
         // its own try: a request that cannot be read or removed never blocks the reads
-        try { takeRecheck(); } catch (e) { log(`analytics: the early-read request was not taken (${errName(e)})`); }
+        try { takeRecheck(); recheckSaid = false; } catch (e) {
+          if (!recheckSaid) { recheckSaid = true; log(`analytics: the early-read request was not taken (${errName(e)})`); } // once, not every 5 min
+        }
         const due = PLATFORMS.filter((p) => typeof fetchers[p] === 'function').filter((p) => {
           const n = Date.parse(store.getState(p)?.next_at ?? '');
           return !Number.isFinite(n) || n <= nowMs();

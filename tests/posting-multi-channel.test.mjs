@@ -321,3 +321,32 @@ describe('review 2026-11-26: per-channel counts, no lost clips, per-channel uplo
     assert.ok(!yt.inits.some((x) => x.token === 'tok-main'));
   });
 });
+
+describe('third review 2026-12-16: an already-uploaded clip keeps its channel', () => {
+  test("a clip YouTube already has, dealt to an added channel, is noted as that channel's in the ledger and uploads.json", async () => {
+    const e = env(['a', 'b']);
+    addChannels(e.dataDir, [{ id: A, label: 'Channel A', postsPerDay: { min: 1, max: 1 } }]);
+    const yt = fakeYt({ limitFor: new Set(['tok-main', 'tok-A']) }); const { c } = chain(e, { yt });
+    await c.tick(IDLE);
+    const items = e.queue().items();
+    const itemA = items.find((i) => accountOf(i) === A);
+    assert.ok(itemA, 'one clip is dealt to the added channel');
+    // the clip was uploaded earlier (e.g. by hand): the ledger already has its video, without a channel note
+    const doc = JSON.parse(readFileSync(e.ledgerFile, 'utf8'));
+    for (const x of Object.values(doc.entries)) { x.status = 'uploaded'; x.videoId = `vid-${x.clipId}`; }
+    writeFileSync(e.ledgerFile, JSON.stringify(doc));
+    for (const i of items) e.queue().patch(i.id, { state: 'queued', reason: null });
+    const later = fakeYt(); const { c: c2 } = chain(e, { yt: later, clock: { t: T0 + 2 * 86400000 } });
+    await ticks(c2, 3);
+    assert.equal(later.inits.length, 0, 'nothing is uploaded again');
+    const doneA = e.queue().get(itemA.id);
+    assert.equal(doneA.state, 'done');
+    const entry = Object.values(JSON.parse(readFileSync(e.ledgerFile, 'utf8')).entries).find((x) => x.videoId === doneA.videoId);
+    assert.equal(entry.account, A, 'the ledger notes the added channel');
+    const rows = JSON.parse(readFileSync(path.join(e.dataDir, 'clips', 'uploads.json'), 'utf8')).files;
+    const posted = rows.flatMap((r) => r.posted);
+    assert.equal(posted.find((x) => x.videoId === doneA.videoId)?.account, A, 'uploads.json notes it too');
+    const mainEntry = Object.values(JSON.parse(readFileSync(e.ledgerFile, 'utf8')).entries).find((x) => x.videoId !== doneA.videoId);
+    assert.equal(mainEntry.account, undefined, "main's entry stays as before");
+  });
+});

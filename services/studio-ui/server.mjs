@@ -60,7 +60,7 @@ import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQu
 import { scheduleManagerView } from '../posting/schedule-manager.mjs';
 import { postingPlan } from '../posting/posting-plan.mjs';
 import { retryMissing } from '../posting/post-proof.mjs';
-import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView } from '../analytics/index.mjs';
+import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView, postedVideos } from '../analytics/index.mjs';
 import { MIX_FLAG, step as mixStep, undo as mixUndo, view as mixView, weeklyReport as mixReport } from '../learning/mix.mjs';
 import { AnalyticsError } from '../analytics/youtube.mjs';
 import { createFeedback } from './feedback.mjs';
@@ -566,10 +566,19 @@ export function createStudioServer(opts) {
   // channel id nor the token is logged. opts.analyticsReconnect = { makeAuth(refreshStore), saveStore, fetchImpl } seams.
   const RECONNECT_TEXT = Object.freeze({
     'reconnect-other-channel': 'That Google account is a different channel; nothing changed. Sign in with the posting channel.',
-    'reconnect-main-signed-out': 'The saved posting sign-in no longer works, so the posting channel cannot be confirmed; nothing changed. Sign in again with the posting channel (Settings > Connections > YouTube, "Sign in with YouTube"), then click Connect again.',
     'reconnect-channel-unconfirmed': 'The posting channel could not be confirmed; nothing changed. Try again.',
     'reconnect-scope-not-granted': 'Google did not allow everything Ujwalam asked for; nothing changed. Click Connect again and tick every box on the Google page.',
   });
+  // a Connect again whose channel nothing on record can confirm, kept in memory for one click ("Use this channel for
+  // posting"); never logged, never answered except its title, dropped at the next Connect again
+  let choice = null;
+  async function useChosenChannel() {
+    const c = choice; choice = null;
+    if (!c) throw Object.assign(new Error('none'), { code: 'reconnect-nothing-to-use' });
+    await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held);
+    updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = c.id; });
+    try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
+  }
   const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
   async function reconnectMain() {
     const seam = opts.analyticsReconnect ?? {};
@@ -589,32 +598,55 @@ export function createStudioServer(opts) {
       const need = [UPLOAD_SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE, ...(hadCaptions ? [CAPTIONS_SCOPE] : [])];
       if (!Array.isArray(granted) || !need.every((x) => granted.includes(x))) throw Object.assign(new Error('scope'), { code: 'reconnect-scope-not-granted' });
       const unconfirmed = () => Object.assign(new Error('unconfirmed'), { code: 'reconnect-channel-unconfirmed' });
+      const otherChannel = () => Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
       const meter = createQuotaBudget({ dataDir: opts.dataDir, nowMs: now }).meter(seam.fetchImpl ?? fetch);
-      // channels.list mine=true for one sign-in -> its channel id, or null when the read fails (1 unit, shared budget)
+      const getJson = async (token, url) => {
+        const r = await meter(url, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+        return r.ok ? await r.json().catch(() => null) : null;
+      };
+      // channels.list mine=true for one sign-in -> { id, title }, or null when the read fails (1 unit, shared budget)
       let savedDead = false;
       const mineOf = async (a, saved = false) => {
         try {
           let token;
           // the saved sign-in refused by Google (invalid_grant, or none stored): not a passing failure
           try { token = await a.accessToken(); } catch (e) { if (saved && e?.code === 'oauth-reauth-needed' && e.transient !== true) savedDead = true; throw e; }
-          const r = await meter('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true', { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
-          const b = r.ok ? await r.json().catch(() => null) : null;
-          return Array.isArray(b?.items) && typeof b.items[0]?.id === 'string' && b.items[0].id ? b.items[0].id : null;
+          const b = await getJson(token, 'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true');
+          const it = Array.isArray(b?.items) ? b.items[0] : null;
+          return typeof it?.id === 'string' && it.id ? { id: it.id, title: typeof it.snippet?.title === 'string' ? it.snippet.title.slice(0, 100) : '' } : null;
         } catch { return null; }
       };
+      const record = (id) => updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = id; });
       let mainId = null;
       try { mainId = readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
-      if (typeof mainId !== 'string' || !mainId) {
-        // not learned yet: read it with the SAVED main sign-in (as Add channel does) and record it
-        mainId = await mineOf(seam.savedAuth ?? youtubeAuth(), true);
-        if (!mainId && savedDead) throw Object.assign(new Error('main signed out'), { code: 'reconnect-main-signed-out' });
-        if (!mainId) throw unconfirmed();
-        const learned = mainId;
-        updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = learned; });
-      }
       const mine = await mineOf(auth);
       if (!mine || typeof held !== 'string' || !held) throw unconfirmed();
-      if (mine !== mainId) throw Object.assign(new Error('other channel'), { code: 'reconnect-other-channel' });
+      if (typeof mainId !== 'string' || !mainId) {
+        // not learned yet: read it with the SAVED main sign-in (as Add channel does) and record it
+        mainId = (await mineOf(seam.savedAuth ?? youtubeAuth(), true))?.id ?? null;
+        if (!mainId && savedDead) {
+          // the saved sign-in is gone: a video Ujwalam posted to the main channel names it (videos.list with the NEW token)
+          let video = null;
+          try {
+            const list = (seam.posted ?? (() => postedVideos(opts.dataDir)))().filter((v) => (v?.account ?? 'main') === MAIN_CHANNEL && typeof v.videoId === 'string');
+            video = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? '')))[0] ?? null;
+          } catch { video = null; }
+          if (!video) {
+            // nothing to compare with: the user picks with one click ("Use this channel for posting")
+            choice = { held, id: mine.id, title: mine.title };
+            held = null;
+            throw Object.assign(new Error('choose'), { code: 'reconnect-choose-channel', title: mine.title });
+          }
+          let owner = null;
+          try { owner = (await getJson(await auth.accessToken(), `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(video.videoId)}`))?.items?.[0]?.snippet?.channelId ?? null; } catch { owner = null; }
+          if (typeof owner !== 'string' || !owner) throw unconfirmed();
+          if (owner !== mine.id) throw otherChannel();
+          mainId = owner;
+        }
+        if (!mainId) throw unconfirmed();
+        record(mainId);
+      }
+      if (mine.id !== mainId) throw otherChannel();
       await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
     } finally { held = null; }
     // the posting monitor reads YouTube again at its next check instead of after 6 h
@@ -2673,14 +2705,31 @@ export function createStudioServer(opts) {
     if (typeof h !== 'string' || !sameSecret(h, s.csrf)) return text(res, 403, 'bad-csrf');
     const body = await readBody(req, res);
     if (body === null) return undefined;
+    if (route === '/ui/api/posts/analytics/use-channel') {
+      // the user's one click on "Use this channel for posting" (D332: no typed confirmation)
+      if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      try { await useChosenChannel(); } catch (e) {
+        const none = e?.code === 'reconnect-nothing-to-use';
+        reconnect = { running: false, error: none ? e.code : 'reconnect-save-failed', doneAt: null,
+          text: none ? 'Nothing to use: click Connect again first.' : 'The sign-in could not be saved; nothing changed. Click Connect again.' };
+        return json(res, 409, { error: reconnect.error, text: reconnect.text });
+      }
+      ytAuth = opts.youtube?.auth ?? null;
+      reconnect = { running: false, error: null, text: 'This channel now posts. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() };
+      return json(res, 200, { ok: true, text: reconnect.text });
+    }
     if (route === '/ui/api/posts/analytics/reconnect-youtube') {
       // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
       if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
       reconnect = { running: true, error: null, doneAt: null };
+      choice = null;
       const p = (async () => {
         try { await reconnectMain(); ytAuth = opts.youtube?.auth ?? null; reconnect = { running: false, error: null, text: 'Connected again. Statistics are read again within a few minutes.', doneAt: new Date(now()).toISOString() }; } catch (e) {
           const code = typeof e?.code === 'string' && /^[a-z0-9-]{1,40}$/.test(e.code) ? e.code : 'sign-in-failed';
-          reconnect = { running: false, error: code, text: reconnectText(code), doneAt: null };
+          reconnect = code === 'reconnect-choose-channel'
+            ? { running: false, error: code, doneAt: null, choose: { title: e.title || 'this channel' },
+              text: `Google signed in as "${e.title || 'this channel'}". The saved posting sign-in no longer works and no video Ujwalam posted shows which channel is the posting one. Click Use this channel for posting if this is it; otherwise click Connect again and pick the posting channel.` }
+            : { running: false, error: code, text: reconnectText(code), doneAt: null };
         }
       })();
       opts.analyticsReconnect?.settled?.(p); // test seam: the sign-in's end, awaited instead of polled

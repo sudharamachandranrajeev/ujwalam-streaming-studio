@@ -282,7 +282,7 @@ export function keepRunningOnStrayErrors(log, { proc = process, notify = () => {
   // where it happened: the stack's frames only (line 0 carries the message, which may hold a response's text)
   // only real "at" frames (a message can span lines), each path cut to its file name (no user folder)
   const frames = (e) => (typeof e?.stack === 'string' ? e.stack.split('\n').filter((l) => /^\s*at /.test(l)).slice(0, 5)
-    .map((l) => l.trim().replace(/(?:file:\/\/\/?)?(?:[A-Za-z]:)?[^\s()]*[\\/]([^\\/\s()]+:\d+(?::\d+)?)/g, '$1')).join(' | ') : '');
+    .map((l) => l.trim().replace(/\(?[^()]*[\\/]([^\\/()]+:\d+(?::\d+)?)\)?/, '$1')).join(' | ') : '');
   let strays = 0;
   proc.on('unhandledRejection', (e) => {
     strays += 1;
@@ -339,7 +339,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     const { createAnalyticsCollector } = await import('./analytics-collector.mjs');
     const { buildFetchers } = await import('./analytics-fetchers.mjs');
-    collector = createAnalyticsCollector({ dataDir, log, liveStatus: monitor.liveStatus, fetchers: await buildFetchers({ dataDir }) });
+    collector = createAnalyticsCollector({ dataDir, log, liveStatus: monitor.liveStatus, fetchers: await buildFetchers({ dataDir, log }) });
     collector.start();
   } catch (e) { collector = null; log(`posting monitor: analytics off (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
   void monitor.done.then(() => collector?.stop());

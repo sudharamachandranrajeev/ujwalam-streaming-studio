@@ -290,6 +290,34 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     assert.ok(!node(r.p, 'pstAnalyticsYt')?.visible, 'the warning is gone once Connect again finished after the last read');
   });
 
+  test('D540 M3 third review: Use this channel for posting shows only when Connect again could not tell the channel; one click saves it (fakes, no browser, no network)', async () => {
+    const saved = { sets: 0, set: async () => { saved.sets += 1; } };
+    const makeAuth = (mem) => ({ signIn: async () => { await mem.set('new-refresh-placeholder'); },
+      grantedScopes: async () => [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], accessToken: async () => 'tok-placeholder' });
+    const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ items: [{ id: 'UCplaceholderNew000000001', snippet: { title: 'Placeholder Channel' } }] }) });
+    const dead = { grantedScopes: async () => [SCOPE], accessToken: async () => { throw Object.assign(new Error('rejected'), { code: 'oauth-reauth-needed' }); } };
+    const seed = (d) => {
+      const db = openAnalyticsDb(path.join(d, 'posting', ANALYTICS_DB));
+      db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing', lastTryAt: new Date(NOW - 3600e3).toISOString() });
+      db.close();
+    };
+    const server = { analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: dead, posted: () => [] } };
+    const before = await probe({ actions: [...open, ...WAIT], seed });
+    assert.ok(!node(before.p, 'pstUseChannel')?.visible, 'hidden before Connect again asks');
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-reconnect', ...WAIT], server, seed });
+    assert.equal(saved.sets, 0, 'nothing saved while the channel is unknown');
+    assert.ok(node(r.p, 'pstUseChannel')?.visible, 'the button shows with the choice');
+    assert.equal(node(r.p, 'pstUseChannel').text, 'Use this channel for posting');
+    const st = settled(r.ap.status, 'reconnect');
+    assert.match(st.msg, /Placeholder Channel/); assert.equal(st.failed, true);
+    const u = await probe({ actions: [...open, ...WAIT, 'ap-reconnect', ...WAIT, 'ap-use-channel', ...WAIT], server, seed });
+    assert.equal(done(u.p)['ap-use-channel'], true, 'the button is clickable');
+    assert.equal(saved.sets, 1, 'one click saves the new sign-in');
+    const use = settled(u.ap.status, 'usech');
+    assert.equal(use.failed, false); assert.match(use.msg, /^This channel now posts\./);
+    assert.ok(!node(u.p, 'pstUseChannel')?.visible, 'hidden again once saved');
+  });
+
   test('D540: Schedule now asks the chain for a filling pass (one click); Retry failed with nothing failed says so', async () => {
     const r = await probe({ actions: [...open, ...WAIT, 'ap-schedule-now', 'ap-retry-failed'] });
     const d = done(r.p);

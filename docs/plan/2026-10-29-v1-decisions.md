@@ -6278,9 +6278,14 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     channel; a different channel keeps the old sign-in and says so in plain words. Re-review: when the main channel id
     is not stored yet, it is read with the saved main sign-in (as Add channel does) and recorded, then compared; if
     that read or the new sign-in's read fails, nothing changes ("The posting channel could not be confirmed; nothing
-    changed. Try again."). When Google refuses the saved sign-in itself (invalid_grant or none stored) the answer has
-    its own code (`reconnect-main-signed-out`) and points to Settings > Connections > YouTube, "Sign in with YouTube".
-    When the saved sign-in's permissions cannot be read, captions count as held and the new sign-in must keep them.
+    changed. Try again."). Third review (2026-12-16): when Google refuses the saved sign-in itself (invalid_grant or
+    none stored), the newest video Ujwalam posted on main (ledger, uploads.json or queue says main) is read with the
+    NEW sign-in (videos.list part=snippet); its channel must be the new sign-in's own channel, then the id is recorded
+    and the sign-in saved; another owner is refused (`reconnect-other-channel`), a failed read changes nothing. With no
+    main video, the page names the new sign-in's channel and shows one button in Settings > Posting, "Use this
+    channel for posting" (one click, no typed yes, D332), which saves it and records the id
+    (`POST /ui/api/posts/analytics/use-channel`). The earlier pointer to Settings > Connections was wrong: that page
+    stores the stream sign-in, not the posting one. When the saved sign-in's permissions cannot be read, captions count as held and the new sign-in must keep them.
     No channel id or token is logged.
   - **Review fixes (2026-12-15):** a collector run never throws (logged, posting unaffected) and the monitor logs a
     stray rejected promise and keeps running; the stream is checked again before each platform and between per-post
@@ -6300,6 +6305,12 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     added channels' videos are left out), and a refused per-video report keeps the totals unless it is a sign-in
     problem; posts are the newest by upload time; `state.posts` replaces the
     COUNT DISTINCT, and an index on daily (platform, metric, date).
+  - **Third review (2026-12-16):** a video's channel comes from the ledger note, uploads.json `posted[].account` or
+    the queue item (an added channel wins over main); the chain now notes the channel also when a clip turns out to be
+    uploaded already (both paths), so an added channel's video never enters main's per-video report; dropped per-video
+    watch time and shares are logged once until a read works again; the crash log cuts paths with spaces from "(" or
+    line start to the last separator; "early-read request was not taken" is logged once; a failed rename deletes its
+    .tmp file.
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
     not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps

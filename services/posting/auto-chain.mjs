@@ -1095,7 +1095,16 @@ export function createPostChain(opts) {
       if (!cur || cur.state !== 'queued') continue;
       const post = store.get(item.id);
       if (!post) { queue.patch(item.id, { state: 'failed', reason: store.missing?.(item.id) ? 'package-missing' : 'unknown-post' }); continue; }
-      if (post.status === 'uploaded') { queue.patch(item.id, { state: 'done', videoId: post.videoId, reason: null, session: null }); continue; }
+      if (post.status === 'uploaded') {
+        queue.patch(item.id, { state: 'done', videoId: post.videoId, reason: null, session: null });
+        // the channel is noted here too, so statistics never read an added channel's video as main's
+        const psha = post.sha256 ?? item.sha ?? null;
+        if (post.videoId && psha && acct !== MAIN) {
+          try { store.ledger.annotate(psha, post.target, { account: acct }); } catch { /* uploads.json below names it too */ }
+          await markPosted({ dataDir, run: item.run ?? null, sha256: psha, postIdValue: item.id, videoId: post.videoId, at: new Date(nowMs()).toISOString(), target: post.target, account: acct });
+        }
+        continue;
+      }
       // Only an item with a slot uploads (the slot is fixed before the upload starts, never guessed).
       const publishAt = cur.publishAt ?? null;
       if (!publishAt) continue;
@@ -1220,7 +1229,9 @@ export function createPostChain(opts) {
           taskEnd = { state: 'done', note: 'Already uploaded' };
           const v = store.get(item.id)?.videoId ?? null;
           queue.patch(item.id, { state: 'done', videoId: v, reason: null, session: null });
-          if (v) await markPosted({ dataDir, run, sha256: sha, postIdValue: item.id, videoId: v, at: new Date(nowMs()).toISOString(), target: post.target });
+          // the channel is noted here too, so statistics never read an added channel's video as main's
+          if (v && acct !== MAIN) { try { store.ledger.annotate(sha, post.target, { account: acct }); } catch { /* uploads.json below names it too */ } }
+          if (v) await markPosted({ dataDir, run, sha256: sha, postIdValue: item.id, videoId: v, at: new Date(nowMs()).toISOString(), target: post.target, account: acct });
         } else if (code === 'stopped-by-user') {
           queue.patch(item.id, { state: 'queued', reason: halted ? 'stopped-by-user' : null });
           return;

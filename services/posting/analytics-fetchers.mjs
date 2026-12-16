@@ -74,7 +74,8 @@ export function youtubeAnswerError(status, body) {
  *  the next run). posted() -> [{ videoId, postId, uploadedAt }]. fetchImpl: the shared budget's meter in a real run.
  *  Only Data API requests (www.googleapis.com/youtube/v3) count against the collector's cap; the Analytics API has
  *  its own quota. A request is counted once the meter let it go. */
-export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted, postsMax = POSTS_MAX }) {
+export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted, postsMax = POSTS_MAX, log = () => {} }) {
+  let droppedSaid = false; // the per-video drop is said once, again only after a batch worked
   return guard(async (ctx) => {
     const { nowMs, yt } = ctx;
     const auth = makeAuth();
@@ -133,12 +134,13 @@ export function youtubeFetcher({ makeAuth, fetchImpl = globalThis.fetch, posted,
         await clearOrHold(ctx);
         const starts = pub.map((id) => Date.parse(state.get(id).publishedAt ?? '')).filter(Number.isFinite);
         const start = starts.length ? Math.min(...starts) : nowMs - 28 * DAY;
-        try { an = await readAnalytics({ ids: pub, startDate: ymd(Math.min(start, nowMs)), endDate: ymd(nowMs), accessToken: token, fetchImpl: f }); } catch (e) {
+        try { an = await readAnalytics({ ids: pub, startDate: ymd(Math.min(start, nowMs)), endDate: ymd(nowMs), accessToken: token, fetchImpl: f }); droppedSaid = false; } catch (e) {
           if (e instanceof CollectError || e?.name === 'QuotaError') throw e;
           // only a sign-in problem stops the read; any other refusal keeps the totals and the counts below
           const c = e instanceof AnalyticsError && e.code === 'analytics-scope-missing' ? (lastAnswer ? youtubeAnswerError(lastAnswer.status, lastAnswer.body) : classify(e)) : null;
           if (c?.state === 'needs-reconnect') throw c;
           an = new Map();
+          if (!droppedSaid) { droppedSaid = true; log(`analytics: youtube per-video watch time and shares not read (${c?.code ?? 'read-failed'}); the counts are kept`); }
         }
       }
       for (const v of list) {
@@ -239,7 +241,7 @@ export function oneShotGlobal({ connect, waitMs = 15_000, timers = globalThis })
 }
 
 /** The real readers (the monitor process only; tests build their own with fakes). */
-export async function buildFetchers({ dataDir }) {
+export async function buildFetchers({ dataDir, log = () => {} }) {
   const { createCredentialStore, credentialProvider, DEFAULT_TARGET } = await import('../event-core/streamerbot/credential.mjs');
   const { createYoutubeAuth } = await import('./oauth.mjs');
   const { createQuotaBudget } = await import('./quota-budget.mjs');
@@ -255,7 +257,7 @@ export async function buildFetchers({ dataDir }) {
   const ytFetch = createQuotaBudget({ dataDir }).meter(globalThis.fetch);
   const getPassword = credentialProvider(DEFAULT_TARGET);
   return {
-    youtube: youtubeFetcher({ makeAuth: () => createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } }),
+    youtube: youtubeFetcher({ log, makeAuth: () => createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } }),
       fetchImpl: ytFetch, posted: () => postedVideos(dataDir) }),
     instagram: instagramFetcher({ tokenStore: createCredentialStore(TOKEN_TARGET), reels: () => postedReels(dataDir) }),
     facebook: facebookFetcher({ pageStore: createCredentialStore(PAGE_TARGET) }),

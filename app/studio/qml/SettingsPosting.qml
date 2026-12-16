@@ -724,6 +724,18 @@ Column {
         });
         return true;
     }
+    function useChannel() {
+        if (act("usech").busy) return false;
+        const g = gen;
+        setAct("usech", true, "Saving...", false);
+        Api.post("ui/api/posts/analytics/use-channel", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pstFail("usech", "Not saved: " + pstWhy(b, err) + (/[.!]$/.test(pstWhy(b, err)) ? "" : ".")); loadAnl(); return }
+            setAct("usech", false, b && b.text ? b.text : "Saved.", false);
+            loadAnl();
+        });
+        return true;
+    }
     // "Retry failed": every failed upload and Reel that can work again goes back in its queue; pacing still applies.
     function retryFailed() {
         if (act("retry").busy) return false;
@@ -768,6 +780,7 @@ Column {
         if (k === "read") return checkChannel();
         if (k === "dash") return openDashboard();
         if (k === "reconnect") return reconnectYoutube();
+        if (k === "usech") return useChannel();
         if (k === "source") return saveSource();
         return false;
     }
@@ -939,6 +952,17 @@ Column {
             tip: "Opens Google in your browser. Sign in with the main posting channel and allow reading statistics. Uploads keep working as before."
             onRun: ap.reconnectYoutube()
             onAgain: ap.retryAct("reconnect")
+        }
+        // D540 M3: the saved posting sign-in is gone and nothing on record names the posting channel: one click picks it
+        ActionRow {
+            name: "pstUseChannel"
+            visible: !!ap.anl && !!ap.anl.reconnect && !!ap.anl.reconnect.choose
+            st: ap.act("usech")
+            label: "Use this channel for posting"
+            busyLabel: "Saving..."
+            tip: "Uses the channel you just signed in with for posting and statistics. Uploads then go to this channel."
+            onRun: ap.useChannel()
+            onAgain: ap.retryAct("usech")
         }
         FeatureSwitch {
             box: ap.box; fid: "posting-monitor"
@@ -1842,6 +1866,7 @@ Column {
         if (a === "ap-status-refresh") { loadStatus(); return true }
         if (a === "ap-schedule-now") return scheduleNow();
         if (a === "ap-reconnect") return reconnectYoutube();
+        if (a === "ap-use-channel") return useChannel();
         if (a === "ap-retry-failed") return retryFailed();
         if (a === "ap-check-channel") return checkChannel();
         if (a === "ap-status-retry") return retryAct(pstLast); // the Retry beside the result of the button clicked last
