@@ -335,7 +335,8 @@ describe('third review 2026-12-16: an already-uploaded clip keeps its channel', 
     const doc = JSON.parse(readFileSync(e.ledgerFile, 'utf8'));
     for (const x of Object.values(doc.entries)) { x.status = 'uploaded'; x.videoId = `vid-${x.clipId}`; }
     writeFileSync(e.ledgerFile, JSON.stringify(doc));
-    for (const i of items) e.queue().patch(i.id, { state: 'queued', reason: null });
+    // an older item: no sha on it (the chain reads it from post.json)
+    for (const i of items) e.queue().patch(i.id, { state: 'queued', reason: null, sha: null, run: null });
     const later = fakeYt(); const { c: c2 } = chain(e, { yt: later, clock: { t: T0 + 2 * 86400000 } });
     await ticks(c2, 3);
     assert.equal(later.inits.length, 0, 'nothing is uploaded again');

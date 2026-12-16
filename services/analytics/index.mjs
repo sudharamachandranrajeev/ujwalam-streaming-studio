@@ -62,7 +62,15 @@ export function openStore(file) {
 
 /** The post store's uploaded videos -> [{ videoId, postId, kind, clipId, title, uploadedAt, account }]. account: the
  *  posting channel (YM4: the ledger names an added channel; no name = 'main'). */
-export function postedVideos(dataDir) {
+export function postedVideos(dataDir, { strict = false } = {}) {
+  if (strict) {
+    // strict (Connect again): a ledger, clips list or queue that exists but cannot be read is no answer (throws), never "nothing posted"
+    for (const f of [path.join(dataDir, 'posting', LEDGER_NAME), path.join(dataDir, 'clips', 'uploads.json'), path.join(dataDir, 'posting', 'upload-queue.json')]) {
+      let txt = null;
+      try { txt = readFileSync(f, 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') throw Object.assign(new Error('posted list unreadable'), { code: 'posted-unreadable' }); }
+      if (txt !== null) { try { JSON.parse(txt); } catch { throw Object.assign(new Error('posted list unreadable'), { code: 'posted-unreadable' }); } }
+    }
+  }
   const posts = createPostStore({ ledgerFile: path.join(dataDir, 'posting', LEDGER_NAME), dataDir });
   const out = new Map();
   // The ledger's account note can be missing (written after the upload is recorded, inside a catch), so the clips

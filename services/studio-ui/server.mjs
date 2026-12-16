@@ -574,28 +574,51 @@ export function createStudioServer(opts) {
   let choice = null;
   // the choice lasts 15 minutes; after that the page no longer offers it (choice and reconnect.choose are cleared)
   const CHOICE_TTL_MS = 15 * 60 * 1000;
+  // a use-channel click in flight: Connect again and a second click wait (409), and the offer never runs out under it
+  let using = false;
   const dropStaleChoice = () => {
+    if (using) return;
     if (choice && now() - choice.at > CHOICE_TTL_MS) choice = null;
     if (!choice && reconnect.choose) { const { choose, ...rest } = reconnect; reconnect = { ...rest, error: rest.error === 'reconnect-choose-channel' ? null : rest.error, text: rest.error === 'reconnect-choose-channel' ? 'The offer to use that channel ran out; click Connect again.' : rest.text }; }
   };
-  const mainIdOnRecord = () => { try { return readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { return null; } };
+  const offerChoice = (c) => {
+    choice = c;
+    // the held token leaves memory after 15 minutes even when nobody opens the page
+    const timer = setTimeout(() => { if (choice === c && !using) choice = null; }, CHOICE_TTL_MS); timer.unref?.();
+  };
+  const codeErr = (code) => Object.assign(new Error(code), { code });
+  // the main channel id on record; a channel list that exists but cannot be read is no answer (throws)
+  const mainIdOnRecord = () => readAccounts(opts.dataDir, { strict: true }).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null;
+  // records the main id; an id already on record that differs refuses (checked inside the same read-change-write)
+  const recordMain = (id) => updateAccounts(opts.dataDir, (d) => {
+    const m = d.accounts.find((x) => x.id === MAIN_CHANNEL);
+    if (m?.channelId && m.channelId !== id) throw codeErr('reconnect-other-channel');
+    if (m) m.channelId = id;
+  });
   async function useChosenChannel() {
     dropStaleChoice();
-    const c = choice; choice = null;
-    if (!c) throw Object.assign(new Error('none'), { code: 'reconnect-nothing-to-use' });
-    // checked again at the click: the main channel may have been learned, or the saved sign-in may work again
-    const onRecord = mainIdOnRecord();
-    if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) throw Object.assign(new Error('other'), { code: 'reconnect-other-channel' });
-    let savedWorks = false;
-    try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); savedWorks = true; } catch { savedWorks = false; }
-    if (savedWorks) throw Object.assign(new Error('moot'), { code: 'reconnect-saved-works' });
-    // the id is recorded first, so a failed save never leaves a sign-in saved with "nothing changed"
-    try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = c.id; }); } catch { throw Object.assign(new Error('record'), { code: 'reconnect-save-failed' }); }
-    try { await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held); } catch (e) {
-      // nothing saved: the recorded id goes back to what it was
-      try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) { if (onRecord) m.channelId = onRecord; else delete m.channelId; } }); } catch { /* the next Connect again compares with it */ }
-      throw Object.assign(new Error('save'), { code: 'reconnect-save-failed', cause: e });
-    }
+    const c = choice;
+    if (!c) throw codeErr('reconnect-nothing-to-use');
+    using = true;
+    try {
+      // checked again at the click: the main channel may have been learned, or the saved sign-in may work again
+      let onRecord;
+      try { onRecord = mainIdOnRecord(); } catch { throw codeErr('reconnect-channel-unconfirmed'); }
+      if (typeof onRecord === 'string' && onRecord && onRecord !== c.id) { choice = null; throw codeErr('reconnect-other-channel'); }
+      try { await ((opts.analyticsReconnect ?? {}).savedAuth ?? youtubeAuth()).accessToken(); choice = null; throw codeErr('reconnect-saved-works'); } catch (e) {
+        if (e?.code === 'reconnect-saved-works') throw e;
+        // only Google's refusal of the saved sign-in counts as gone (as Connect again); anything else: try again
+        if (!(e?.code === 'oauth-reauth-needed' && e.transient !== true)) throw codeErr('reconnect-check-failed');
+      }
+      // the id is recorded first, so a failed save never leaves a sign-in saved with "nothing changed"
+      try { recordMain(c.id); } catch (e) { if (e?.code === 'reconnect-other-channel') { choice = null; throw e; } throw codeErr('reconnect-save-failed'); }
+      try { await ((opts.analyticsReconnect ?? {}).saveStore ?? createCredentialStore(REFRESH_TARGET)).set(c.held); } catch (e) {
+        // nothing saved: the recorded id goes back, only if it is still the one recorded here
+        try { updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m && m.channelId === c.id) { if (onRecord) m.channelId = onRecord; else delete m.channelId; } }); } catch { /* the next Connect again compares with it */ }
+        throw Object.assign(codeErr('reconnect-save-failed'), { cause: e });
+      }
+      choice = null;
+    } finally { using = false; }
     try { requestRecheck(opts.dataDir, 'youtube', now()); } catch { /* read at its normal time */ }
   }
   const reconnectText = (code) => RECONNECT_TEXT[code] ?? 'The sign-in did not finish; nothing changed. Click Connect again to try once more.';
@@ -635,9 +658,8 @@ export function createStudioServer(opts) {
           return typeof it?.id === 'string' && it.id ? { id: it.id, title: typeof it.snippet?.title === 'string' ? it.snippet.title.slice(0, 100) : '' } : null;
         } catch { return null; }
       };
-      const record = (id) => updateAccounts(opts.dataDir, (d) => { const m = d.accounts.find((x) => x.id === MAIN_CHANNEL); if (m) m.channelId = id; });
       let mainId = null;
-      try { mainId = readAccounts(opts.dataDir).accounts.find((x) => x.id === MAIN_CHANNEL)?.channelId ?? null; } catch { mainId = null; }
+      try { mainId = mainIdOnRecord(); } catch { throw unconfirmed(); }
       const mine = await mineOf(auth);
       if (!mine || typeof held !== 'string' || !held) throw unconfirmed();
       if (typeof mainId !== 'string' || !mainId) {
@@ -648,29 +670,31 @@ export function createStudioServer(opts) {
           // the newest 4 main videos (one may have been deleted on YouTube); a failed read of the list is no answer
           let videos;
           try {
-            const list = (seam.posted ?? (() => postedVideos(opts.dataDir)))().filter((v) => (v?.account ?? 'main') === MAIN_CHANNEL && typeof v.videoId === 'string');
+            const list = (seam.posted ?? (() => postedVideos(opts.dataDir, { strict: true })))().filter((v) => (v?.account ?? 'main') === MAIN_CHANNEL && typeof v.videoId === 'string');
             videos = list.sort((x, y) => String(y.uploadedAt ?? '').localeCompare(String(x.uploadedAt ?? ''))).slice(0, 4);
           } catch { throw unconfirmed(); }
           if (videos.length === 0) {
             // nothing to compare with: the user picks with one click ("Use this channel for posting")
-            choice = { held, id: mine.id, title: mine.title, at: now() };
+            offerChoice({ held, id: mine.id, title: mine.title, at: now() });
             held = null;
             throw Object.assign(new Error('choose'), { code: 'reconnect-choose-channel', title: mine.title });
           }
-          let owner = null;
+          // uploads are private: another channel's token sees main's videos as missing. So at least half of the ids must
+          // come back, and every owner returned must be the same channel; else nothing is confirmed.
+          let owners = [];
           try {
             const ids = videos.map((v) => encodeURIComponent(v.videoId)).join(',');
             const items = (await getJson(await auth.accessToken(), `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${ids}`))?.items;
-            // the newest video YouTube still has
-            const byId = new Map((Array.isArray(items) ? items : []).map((x) => [x?.id, x?.snippet?.channelId]));
-            owner = videos.map((v) => byId.get(v.videoId)).find((x) => typeof x === 'string' && x) ?? null;
-          } catch { owner = null; }
-          if (typeof owner !== 'string' || !owner) throw unconfirmed();
-          if (owner !== mine.id) throw otherChannel();
-          mainId = owner;
+            const wanted = new Set(videos.map((v) => v.videoId));
+            owners = (Array.isArray(items) ? items : []).filter((x) => wanted.has(x?.id)).map((x) => x?.snippet?.channelId);
+          } catch { owners = []; }
+          if (owners.length === 0 || owners.length * 2 < videos.length || !owners.every((x) => typeof x === 'string' && x)) throw unconfirmed();
+          if (owners.every((x) => x === mine.id)) mainId = mine.id;
+          else if (owners.every((x) => x === owners[0])) throw otherChannel();
+          else throw unconfirmed();
         }
         if (!mainId) throw unconfirmed();
-        record(mainId);
+        try { recordMain(mainId); } catch (e) { throw e?.code === 'reconnect-other-channel' ? e : unconfirmed(); }
       }
       if (mine.id !== mainId) throw otherChannel();
       await (seam.saveStore ?? createCredentialStore(REFRESH_TARGET)).set(held);
@@ -2734,8 +2758,10 @@ export function createStudioServer(opts) {
     if (body === null) return undefined;
     if (route === '/ui/api/posts/analytics/use-channel') {
       // the user's one click on "Use this channel for posting" (D332: no typed confirmation)
-      if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      if (reconnect.running || using) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
       const USE_TEXT = {
+        'reconnect-channel-unconfirmed': RECONNECT_TEXT['reconnect-channel-unconfirmed'],
+        'reconnect-check-failed': 'The saved sign-in could not be checked; nothing changed. Click Use this channel for posting again.',
         'reconnect-nothing-to-use': 'Nothing to use: click Connect again first.',
         'reconnect-other-channel': RECONNECT_TEXT['reconnect-other-channel'],
         'reconnect-saved-works': 'The saved posting sign-in works again; nothing changed.',
@@ -2754,7 +2780,7 @@ export function createStudioServer(opts) {
     }
     if (route === '/ui/api/posts/analytics/reconnect-youtube') {
       // D540 M3 "Connect again": runs on the user's click only; the answer comes later (GET /ui/api/posts/analytics).
-      if (reconnect.running) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
+      if (reconnect.running || using) return json(res, 409, { error: 'reconnect-running', text: 'Google is already open in your browser. Finish the sign-in there.' });
       reconnect = { running: true, error: null, doneAt: null };
       choice = null;
       const p = (async () => {

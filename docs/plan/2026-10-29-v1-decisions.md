@@ -6316,6 +6316,14 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     list is "could not be confirmed", never a choice; up to 4 newest main videos are read in one call (a deleted one is
     skipped); the id is recorded before the save and put back if the save fails; a Connect again running keeps its
     status; crash-log frames keep only what follows the last separator.
+  - **Fifth review (2026-12-16):** Connect again reads the posted list and the channel list strictly (a file that exists
+    but cannot be read is "could not be confirmed", never "nothing posted" or "main only"); updateAccounts never rewrites
+    a list it cannot read, and the main id is checked inside that write; at least half of the newest main videos must come
+    back and every owner must be the new channel (uploads are private); at the click only Google's refusal of the saved
+    sign-in counts as gone, a network error asks to click again; a click in flight blocks Connect again and a second
+    click, keeps the offer, and a failed save only undoes its own id; the held token leaves memory after 15 minutes even
+    unseen; the already-uploaded path reads the sha from post.json when the item has none and never stops the pass on a
+    clips-list write; crash-log frames keep the function name.
   - **Quota (review fix):** only Data API requests count against the 60 a day cap, checked before and counted once
     the shared meter let them go (a refused read is not counted); Analytics API requests have their own quota and are
     not counted. Not added to `uploadsFit`: at most 60 units a day, each reserved through the same meter that keeps

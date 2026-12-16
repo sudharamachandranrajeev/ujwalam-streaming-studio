@@ -282,7 +282,14 @@ export function keepRunningOnStrayErrors(log, { proc = process, notify = () => {
   // where it happened: the stack's frames only (line 0 carries the message, which may hold a response's text)
   // only real "at" frames (a message can span lines), each path cut to its file name (no user folder)
   const frames = (e) => (typeof e?.stack === 'string' ? e.stack.split('\n').filter((l) => /^\s*at /.test(l)).slice(0, 5)
-    .map((l) => { const t = l.trim(); const i = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\')); return i < 0 ? t : t.slice(i + 1).replace(/\)+$/, ''); }).join(' | ') : '');
+    .map((l) => {
+      // "at name (path)" keeps the name and the file:line:col after the path's last separator; a folder with "(" never leaks
+      const t = l.trim(); const i = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
+      if (i < 0) return t;
+      const file = t.slice(i + 1).replace(/\)+$/, '');
+      const fn = /^at ([^\s()\\/]+) \(/.exec(t)?.[1];
+      return fn ? `at ${fn} ${file}` : file;
+    }).join(' | ') : '');
   let strays = 0;
   proc.on('unhandledRejection', (e) => {
     strays += 1;

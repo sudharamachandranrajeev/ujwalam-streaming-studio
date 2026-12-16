@@ -18,6 +18,7 @@ import { classify, facebookFetcher, instagramFetcher, kickFetcher, oneShotGlobal
 import { createDashboard } from '../services/posting/dashboard.mjs';
 import { postedVideos } from '../services/analytics/index.mjs';
 import { LEDGER_NAME } from '../services/posting/index.mjs';
+import { updateAccounts } from '../services/posting/accounts.mjs';
 import { OWNER_NAME } from '../services/posting/monitor-owner.mjs';
 import { loadIgConfig } from '../services/posting/instagram.mjs';
 import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, OAuthError, READONLY_SCOPE, SCOPE, createYoutubeAuth } from '../services/posting/oauth.mjs';
@@ -257,14 +258,16 @@ describe('D540 M3 dashboard and studio', () => {
   const KEY = 'k'.repeat(48);
   /** A studio server whose Connect again uses fakes: the sign-in puts newToken in the store it is given (memory), the
    *  channel read answers channelId (null: the read fails), saveStore is the "saved main sign-in". */
-  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok', posted = [], videoOwner = null, clock = { t: NOW }, saveFails = false } = {}) {
+  async function studio(t, { mainId = 'UCplaceholderMain00000001', channelId = mainId, gate = null, granted = [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE], before = [SCOPE], savedChannelId = null, saved: savedMode = 'ok', posted = [], videoOwner = null, clock = { t: NOW }, saveFails = false, saveGate = null } = {}) {
     const dataDir = mk();
     writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { posting: true } }));
     if (mainId) writeFileSync(path.join(dataDir, 'posting', 'accounts.json'), JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: mainId }] }));
     const db = openAnalyticsDb(path.join(dataDir, 'posting', DB_NAME));
     db.setState('youtube', { state: 'needs-reconnect', reason: 'analytics-scope-missing' });
     db.close();
-    const saved = { value: 'old-refresh-placeholder', sets: 0, get: async () => saved.value, set: async (v) => { if (mode.saveFails) throw new Error('store refused'); saved.sets += 1; saved.value = v; } };
+    const saved = { value: 'old-refresh-placeholder', sets: 0, get: async () => saved.value, set: async (v) => { startSave(); if (saveGate) await saveGate; if (mode.saveFails) throw new Error('store refused'); saved.sets += 1; saved.value = v; } };
+    // resolved when the server reaches the store (a click in flight), awaited instead of polled
+    let startSave; const saveStarted = new Promise((r) => { startSave = r; });
     // mutable between requests: the saved sign-in's state, a failing store
     const mode = { saved: savedMode, saveFails };
     const calls = { signIns: 0, reads: 0, scope: null };
@@ -288,7 +291,7 @@ describe('D540 M3 dashboard and studio', () => {
     const srv = createStudioServer({ uiRoot: UI, core, host: createFakeHost({ outputsReady: true }), launchKey: KEY, dataDir, feedbackDir: mk(), now: () => clock.t,
       analyticsReconnect: { makeAuth, saveStore: saved, fetchImpl, savedAuth: {
         grantedScopes: async () => { if (mode.saved !== 'ok') throw new OAuthError('oauth-reauth-needed', 'x'); return before; },
-        accessToken: async () => { if (mode.saved === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p), posted: () => { if (calls.postedThrows) throw new Error('ledger unreadable'); return posted; } },
+        accessToken: async () => { if (mode.saved === 'net') throw Object.assign(new Error('network'), { code: 'oauth-network' }); if (mode.saved === 'dead') throw Object.assign(new OAuthError('oauth-reauth-needed', 'x'), { transient: false }); return 'tok-saved'; } }, settled: (p) => ends.push(p), ...(posted === 'real' ? {} : { posted: () => { if (calls.postedThrows) throw new Error('ledger unreadable'); return posted; } }) },
       youtube: { auth: { status: async () => ({ signedIn: true, hasClient: true }) }, outputsStatus: async () => ({ sinks: [] }), fetchImpl: async () => { throw new Error('no network in tests'); } } });
     const { port } = await srv.listen();
     t.after(() => srv.close());
@@ -298,7 +301,7 @@ describe('D540 M3 dashboard and studio', () => {
     const post = (url = '/ui/api/posts/analytics/reconnect-youtube', { noCsrf = false, badOrigin = false } = {}) => raw(port, { method: 'POST', url, body: '{}', headers: { cookie, origin: badOrigin ? 'http://evil.invalid' : `http://127.0.0.1:${port}`, 'content-type': 'application/json', ...(noCsrf ? {} : { 'x-ujwalam-csrf': csrf }) } });
     /** Awaits the sign-in the last POST started (the server hands its promise to the test seam), then reads the status. */
     const settled = async () => { await ends.at(-1); return get(); };
-    return { dataDir, saved, calls, get, post, settled, mode, clock };
+    return { dataDir, saved, calls, get, post, settled, mode, clock, saveStarted };
   }
 
   test('studio: GET ui/api/posts/analytics reads the monitor file read only; never signs in by itself; one sign-in at a time', async (t) => {
@@ -471,6 +474,100 @@ describe('D540 M3 dashboard and studio', () => {
     assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 200, 'the choice is still there for the real click');
   });
 
+  test('review 5 M1: a corrupt ledger file is no answer: unconfirmed, no choice (the real postedVideos, strict)', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: 'real' });
+    writeFileSync(path.join(s.dataDir, 'posting', LEDGER_NAME), '{"version":1,"entries":{');
+    await s.post();
+    const v = await s.settled();
+    assert.equal(v.reconnect.error, 'reconnect-channel-unconfirmed'); assert.equal(v.reconnect.choose, undefined);
+    assert.equal(s.saved.sets, 0);
+  });
+
+  test('review 5 M1: with no posting files at all the real postedVideos still offers the choice', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: 'real' });
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-choose-channel');
+  });
+
+  test('review 5 M2: private uploads: the new channel sees 1 of 4 main videos (a mis-noted one it owns): unconfirmed', async (t) => {
+    const four = [1, 2, 3, 4].map((n) => ({ videoId: `vidMain000${n}`, uploadedAt: `2026-12-1${n}`, account: 'main' }));
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: four, videoOwner: { vidMain0004: MAINID } });
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-channel-unconfirmed');
+    assert.equal(s.saved.sets, 0); assert.equal(accountId(s.dataDir), null);
+  });
+
+  test('review 5 M2: owners that differ among the returned videos: unconfirmed', async (t) => {
+    const two = [1, 2].map((n) => ({ videoId: `vidMain000${n}`, uploadedAt: `2026-12-1${n}`, account: 'main' }));
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: two, videoOwner: { vidMain0001: MAINID, vidMain0002: 'UCplaceholderOther0000001' } });
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-channel-unconfirmed'); assert.equal(s.saved.sets, 0);
+  });
+
+  test('review 5 M3: a corrupt channel list: Connect again is unconfirmed and the file is not rewritten', async (t) => {
+    const s = await studio(t, { mainId: null, saved: 'dead', channelId: MAINID, granted: ALL, posted: [mainVideo[0]], videoOwner: MAINID });
+    const f = path.join(s.dataDir, 'posting', 'accounts.json');
+    writeFileSync(f, '{"version":1,"accounts":[{"id":"main"');
+    await s.post();
+    assert.equal((await s.settled()).reconnect.error, 'reconnect-channel-unconfirmed');
+    assert.equal(readFileSync(f, 'utf8'), '{"version":1,"accounts":[{"id":"main"', 'never rewritten from the defaults');
+    assert.equal(s.saved.sets, 0);
+  });
+
+  test('review 5 M3: a channel list that turns corrupt before the click: refused, file kept, the choice stays', async (t) => {
+    const s = await choose(t);
+    const f = path.join(s.dataDir, 'posting', 'accounts.json');
+    writeFileSync(f, 'not json');
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-channel-unconfirmed');
+    assert.equal(readFileSync(f, 'utf8'), 'not json'); assert.equal(s.saved.sets, 0);
+  });
+
+  test('review 5 M3: updateAccounts never rewrites a list it cannot read (added channels kept)', () => {
+    const d = mk();
+    const f = path.join(d, 'posting', 'accounts.json');
+    writeFileSync(f, '{"version":1,"accounts":[{"id":"main"},{"id":"ch-abcdef1"');
+    assert.throws(() => updateAccounts(d, () => {}), { code: 'accounts-unreadable' });
+    assert.equal(readFileSync(f, 'utf8'), '{"version":1,"accounts":[{"id":"main"},{"id":"ch-abcdef1"');
+  });
+
+  test('review 5 LOW a: a network error checking the saved sign-in at the click: try again, the choice stays', async (t) => {
+    const s = await choose(t);
+    s.mode.saved = 'net';
+    const r = await s.post('/ui/api/posts/analytics/use-channel');
+    assert.equal(r.status, 409); assert.equal(r.json().error, 'reconnect-check-failed'); assert.match(r.json().text, /again/);
+    assert.equal(s.saved.sets, 0);
+    s.mode.saved = 'dead';
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 200, 'the second click works');
+  });
+
+  test('review 5 LOW b/c: while a use-channel click runs: Connect again 409, a second click 409, the offer never runs out', async (t) => {
+    let release; const gate = new Promise((r) => { release = r; });
+    const s = await choose(t, { saveGate: gate });
+    const first = s.post('/ui/api/posts/analytics/use-channel');
+    await s.saveStarted; // the click is in flight: the server waits on the store
+    s.clock.t = NOW + 16 * 60e3;
+    assert.deepEqual((await s.get()).reconnect.choose, { title: 'Placeholder Channel' }, 'not "ran out" while the click runs');
+    assert.equal((await s.post()).status, 409, 'Connect again waits');
+    assert.equal((await s.post('/ui/api/posts/analytics/use-channel')).status, 409, 'a second click waits');
+    release();
+    assert.equal((await first).status, 200);
+    assert.equal(s.saved.sets, 1); assert.equal(accountId(s.dataDir), MAINID);
+  });
+
+  test('review 5 LOW b: a failed save after the id changed meanwhile leaves the newer id alone', async (t) => {
+    let release; const gate = new Promise((r) => { release = r; });
+    const s = await choose(t, { saveGate: gate, saveFails: true });
+    const first = s.post('/ui/api/posts/analytics/use-channel');
+    const f = path.join(s.dataDir, 'posting', 'accounts.json');
+    await s.saveStarted;
+    assert.equal(accountId(s.dataDir), MAINID, 'recorded before the save');
+    writeFileSync(f, JSON.stringify({ version: 1, accounts: [{ id: 'main', label: 'Main', enabled: true, channelId: 'UCplaceholderNewer0000001' }] }));
+    release();
+    assert.equal((await first).status, 409);
+    assert.equal(accountId(s.dataDir), 'UCplaceholderNewer0000001', 'the rollback only undoes its own id');
+  });
+
   test('re-review 4: unreadable saved permissions: captions are asked for and required', async (t) => {
     const s = await studio(t, { saved: 'scopes', granted: [SCOPE, READONLY_SCOPE, ANALYTICS_SCOPE] });
     await s.post();
@@ -535,7 +632,7 @@ describe('D540 M3 review fixes', () => {
     const err = new Error('secret text\nsecond secret line'); err.stack = 'Error: secret text\nsecond secret line\n    at a (C:\\Users\\<user> Spaced Name\\app\\x.mjs:1:1)\n    at file:///C:/Users/<user>/app/y.mjs:2:2\n    at D:\\work folder\\z.mjs:3:3\n    at b (C:\\Users\\<user> (Home)\\app\\w.mjs:4:4)';
     proc.emit('uncaughtException', err);
     assert.equal(exits, 1);
-    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3 | w.mjs:4:4');
+    assert.equal(mlog.at(-1), 'posting monitor: stopped by an error (Error) at at a x.mjs:1:1 | y.mjs:2:2 | z.mjs:3:3 | at b w.mjs:4:4');
     assert.ok(!mlog.join('\n').includes('secret'), 'no error text in the log, not even a second message line');
     assert.ok(!/<user>|Spaced|Name|work folder|Home/.test(mlog.join('\n')), 'no folder, not even part of a spaced name');
   });

@@ -1098,10 +1098,18 @@ export function createPostChain(opts) {
       if (post.status === 'uploaded') {
         queue.patch(item.id, { state: 'done', videoId: post.videoId, reason: null, session: null });
         // the channel is noted here too, so statistics never read an added channel's video as main's
-        const psha = item.sha ?? null;
+        let psha = item.sha ?? null; let prun = item.run ?? null;
+        if (!psha && post.videoId && acct !== MAIN) {
+          // an older item without its sha: read it from post.json (as the upload path below does)
+          const dir = store.dir(item.id);
+          const pj = dir ? readJson(path.join(dir, 'post.json')) : null;
+          psha = pj?.source?.sha256 ?? null; prun = prun ?? pj?.source?.run ?? null;
+        }
         if (post.videoId && psha && acct !== MAIN) {
           try { store.ledger.annotate(psha, post.target, { account: acct }); } catch { /* uploads.json below names it too */ }
-          await markPosted({ dataDir, run: item.run ?? null, sha256: psha, postIdValue: item.id, videoId: post.videoId, at: new Date(nowMs()).toISOString(), target: post.target, account: acct });
+          try { await markPosted({ dataDir, run: prun, sha256: psha, postIdValue: item.id, videoId: post.videoId, at: new Date(nowMs()).toISOString(), target: post.target, account: acct }); } catch (e) {
+            log(`posting: ${item.id}: the clips list could not note its channel (${String(e?.code ?? 'error').slice(0, 40)}); the pass goes on`);
+          }
         }
         continue;
       }
