@@ -44,7 +44,7 @@ import time
 import clip_common as cc
 import match_gate as mg
 
-EVENT_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+EVENT_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 DETECTOR_ID = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
 LABEL = re.compile(r"^[A-Za-z0-9 +'.-]{1,40}$")
 WHY_ALLOWED = {"negative_role", "reference_medal"}
@@ -79,6 +79,9 @@ def check_live_events(doc, pack):
             b = s.get("banners")
             if b is not None and (not isinstance(b, list) or not b or not set(b) <= BANNER_KINDS):
                 raise ValueError(f"live-events: {ev['id']} has a bad banners list")
+            if "reading" in s:
+                if not isinstance(s["reading"], str) or not re.match(r"^[A-Za-z][A-Za-z0-9]{0,31}$", s["reading"]):
+                    raise ValueError(f"live-events: {ev['id']} has a bad reading")
             if "count" in s:
                 if not isinstance(s["count"], str) or not re.match(r"^[A-Za-z][A-Za-z0-9]{0,31}$", s["count"]):
                     raise ValueError(f"live-events: {ev['id']} has a bad count")
@@ -166,6 +169,21 @@ class LiveEvents:
         on_now = set()
         for name, s in self.rules:
             if s.get("ownKill") or s.get("count"):
+                continue
+            if s.get("reading"):
+                val = (readings or {}).get(s["detector"], {}).get(s["reading"])
+                if not isinstance(val, str) or not LABEL.match(val):
+                    continue
+                key = (name, s["detector"], val)
+                if key in on_now:
+                    continue
+                on_now.add(key)
+                last = self.seen.get(key)
+                self.seen[key] = t
+                if last is not None and t - last <= self.hold + 1e-6:
+                    continue
+                out.append(self._event(name, s["detector"], val, mode, at_ms))
+                self.last_sent[name] = (t, s["detector"])
                 continue
             for r in rows:
                 if r.get("detector") != s["detector"]:

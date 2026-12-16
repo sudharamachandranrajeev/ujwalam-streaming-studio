@@ -4,7 +4,7 @@
   "game": "codm",
   "maxFlashPerSec": 3,
   "uses": {
-    "mode-title": { "label": "Game mode title", "fullScreen": true, "events": ["manual:mode-title"], "place": "full", "maxMs": 4000, "help": "Full-screen title of the game mode when a match starts. No match-start or mode detector exists yet, so it plays on the Mode title button (pick the mode first)." },
+    "mode-title": { "label": "Game mode title", "fullScreen": true, "events": ["match_mode", "manual:mode-title"], "place": "full", "maxMs": 4000, "help": "Full-screen title of the game mode when a match mode is detected (match_mode) or when you press Mode title." },
     "kill-pop": { "label": "Kill pop", "fullScreen": false, "events": ["kill"], "place": "game-right-mid", "maxMs": 1600, "help": "A short pop to the right of the crosshair on your kill." },
     "ko-pop": { "label": "Knock-out pop", "fullScreen": false, "events": ["multikill", "revenge"], "place": "game-right-mid", "maxMs": 2000, "help": "A bigger pop for a multi-kill or a revenge kill." },
     "streak-badge": { "label": "Streak or medal badge", "fullScreen": false, "events": ["medal", "multikill"], "place": "game-top-left", "maxMs": 2200, "help": "A badge in the free top-left corner of the game on a medal or streak." },

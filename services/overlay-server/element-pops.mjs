@@ -86,6 +86,11 @@ export function createElementPops(opts) {
     if (faces.length && (event !== 'death' || deathReacts(ruleUses(), deaths, now()))) f = playFace(faces, source);
     return { ...r, face: f };
   }
+  function playModeTitle(mode, source = 'manual') {
+    if (!on(POP_FLAGS.master)) return { ok: false, reason: 'flag-off' };
+    const e = modeTitleFor(state().entries.filter((x) => x.ticked), typeof mode === 'string' ? mode.slice(0, 40) : null);
+    return e ? play(e, source) : { ok: false, reason: 'no-title' };
+  }
 
   return {
     /** D494 live game event frame data { event, ... }. */
@@ -96,6 +101,7 @@ export function createElementPops(opts) {
       if (ev === 'win' || ev === 'loss') for (const b of bursts.values()) b.gameEvent(ev, now());
       // keep the death count even with the pops off (D521 review), so turning them on mid-match judges the right streak
       if (ev === 'death' && (!on(POP_FLAGS.master) || !state().entries.some((e) => e.use === 'face-reaction' && e.ticked && e.events?.includes('death')))) deathReacts(ruleUses(), deaths, now()); // keep the count
+      if (ev === 'match_mode') return playModeTitle(typeof d?.label === 'string' ? d.label : null, 'game');
       return onEvent(ev, 'game');
     },
     /** event-core alert (kind alert.*). */
@@ -119,12 +125,8 @@ export function createElementPops(opts) {
       }
       return null;
     },
-    /** The Mode title button: mode (e.g. "control") or null for the generic title. */
-    modeTitle(mode) {
-      if (!on(POP_FLAGS.master)) return { ok: false, reason: 'flag-off' };
-      const e = modeTitleFor(state().entries.filter((x) => x.ticked), typeof mode === 'string' ? mode.slice(0, 40) : null);
-      return e ? play(e, 'manual') : { ok: false, reason: 'no-title' };
-    },
+    /** The Mode title button or match_mode game event: mode (e.g. "control") or null for the generic title. */
+    modeTitle(mode, source = 'manual') { return playModeTitle(mode, source); },
     /** A use effect by name (host effect.fire, the fx test): one ticked clip of that use, through the guards. */
     fire(name) {
       if (!on(POP_FLAGS.master)) return { ok: false, reason: 'flag-off' };

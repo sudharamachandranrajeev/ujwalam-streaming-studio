@@ -38,6 +38,7 @@ describe('providers', () => {
     assert.ok(cx.includes('--ephemeral') && cx.at(-1) === '-' && cx[cx.indexOf('--image') + 1] === 'I.png' && cx[cx.indexOf('-C') + 1] === 'W');
     assert.ok(!providerArgs('codex', { workDir: 'W' }).includes('--image'));
     assert.deepEqual(providerArgs('agy', { prompt: 'Q; rm -rf' }).slice(0, 3), ['--print', '--mode', 'plan']);
+    assert.deepEqual(providerArgs('agy', { prompt: '--flag' }).slice(-2), ['--', '--flag'], 'separator before prompt stops flag injection');
     assert.equal(providerArgs('agy', { prompt: 'Q; rm -rf' }).at(-1), 'Q; rm -rf', 'one argument, never split by a shell');
     assert.throws(() => providerArgs('evil'));
     assert.ok(!PROVIDERS.some((p) => /bypass|dangerously/.test(providerArgs(p.id, { workDir: 'W', prompt: 'x' }).join(' '))));

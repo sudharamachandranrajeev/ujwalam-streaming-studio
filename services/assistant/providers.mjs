@@ -52,7 +52,7 @@ export function providerArgs(id, { workDir, image = null, prompt = '' } = {}) {
   switch (id) {
     case 'claude': return ['-p', '--output-format', 'text', '--tools', '', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence'];
     case 'codex': return ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-C', workDir, ...(image ? ['--image', image] : []), '-'];
-    case 'agy': return ['--print', '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--output-format', 'text', prompt];
+    case 'agy': return ['--print', '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--output-format', 'text', '--', prompt];
     case 'gemini': return ['--approval-mode', 'default'];
     default: throw new Error(`unknown provider ${id}`);
   }

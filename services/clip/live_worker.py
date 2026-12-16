@@ -316,11 +316,18 @@ class Worker:
             self.log(f"live-clips: live events skipped a frame ({type(e).__name__})")
 
     def _readings(self, boxes, mode):
-        """D510: this frame's BR HUD own kill counter (H1) and BR end screen (S2) for the live events' count
-        source; none in MP. {detector: reading}; pack texts and numbers only."""
-        if mode == "mp" or not boxes:
+        """D510 + D521: per-frame readings for live events: S1 gameMode (match_mode), and in BR the HUD own kill
+        counter (H1) and BR end screen (S2). {detector: reading}; pack texts and numbers only."""
+        if not boxes:
             return {}
         out = {}
+        s1 = match_gate.s1_detector(self.pack)
+        if s1:
+            gm = match_gate.parse_mode_label(boxes, s1, match_gate.stats_config(self.pack))
+            if gm:
+                out["S1"] = {"gameMode": gm}
+        if mode == "mp":
+            return out
         h1 = match_gate.br_hud_detector(self.pack)
         r = match_gate.parse_br_hud(boxes, h1) if h1 else None
         if r and r.get("ownKills") is not None:

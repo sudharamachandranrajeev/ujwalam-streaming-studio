@@ -107,6 +107,7 @@ describe('platform rows (pure)', () => {
   test('custom server checks: rtmp(s) only, a key with no spaces', () => {
     assert.match(customProblem({ name: 'x', server: 'http://a', key: 'k' }), /rtmp:\/\/ or rtmps:\/\//);
     assert.match(customProblem({ name: 'x', server: 'rtmps://a/app', key: 'a b' }), /no spaces/);
+    assert.match(customProblem({ name: 'x', server: 'rtmps://a/app', key: 'abc\x00def' }), /control characters/);
     assert.equal(customProblem({ name: 'x', server: 'rtmps://a/app', key: 'k' }), '');
   });
 });

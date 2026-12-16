@@ -205,6 +205,18 @@ class LiveEventsTests(unittest.TestCase):
             le.step(i * 10, [{"detector": "M3", "label": f"Medal {i}", "signal": True, "why": []}], (), at_ms=i)
         self.assertLessEqual(len(le.seen), 257)
 
+    def test_match_mode_from_s1_reading_and_hold(self):
+        doc, p = shipped()
+        le = lev.LiveEvents(doc, p)
+        e1 = le.step(1.0, [], (), at_ms=1000, readings={"S1": {"gameMode": "hardpoint"}}, mode="mp")
+        self.assertEqual([(e["event"], e["detector"], e["label"], e["mode"]) for e in e1],
+                         [("match_mode", "S1", "hardpoint", "mp")])
+        # Held while the same mode banner stays on screen
+        self.assertEqual(le.step(2.0, [], (), at_ms=2000, readings={"S1": {"gameMode": "hardpoint"}}, mode="mp"), [])
+        # Fires again after holdSec
+        e3 = le.step(10.0, [], (), at_ms=10000, readings={"S1": {"gameMode": "control"}}, mode="mp")
+        self.assertEqual([(e["event"], e["label"]) for e in e3], [("match_mode", "control")])
+
 
 class EventSenderTests(unittest.TestCase):
     def test_sends_in_order_and_records_latency(self):

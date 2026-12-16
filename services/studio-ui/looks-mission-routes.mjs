@@ -30,6 +30,7 @@ import { ITEM_ID, itemFile, readLibrary } from '../looks/elements.mjs';
 import { previewKey } from '../looks/previews.mjs';
 import { isSafeMascotFile, mascotMediaRoot } from '../overlay-server/mascots.mjs';
 import { MISSION_EFFECTS } from '../overlay-server/mission.mjs';
+import { findOnPath } from '../assistant/providers.mjs';
 
 const BASE = '/ui/api/look-settings/mission-scenes';
 export const MISSION_LOOK_ROUTES = Object.freeze([BASE, `${BASE}/item`, `${BASE}/choice`, `${BASE}/loop`, `${BASE}/pick`, `${BASE}/preview`, `${BASE}/filter-starts`]);
@@ -38,11 +39,13 @@ export const MASCOT_IMPORT_CATEGORY = 'mascots';
 /** Review LOW 5: the largest imported mascot loop copied (a few seconds of alpha video is far below this). */
 export const MASCOT_LOOP_MAX_BYTES = 64 * 1024 * 1024;
 
-/** ffprobe (FFPROBE or PATH, hidden, async): true only for a webm with a VP8 or VP9 video stream that carries alpha. */
+/** ffprobe (FFPROBE or resolved exe on PATH, hidden, async): true only for a webm with a VP8 or VP9 video stream that carries alpha. */
 export function probeMascotLoop(file) {
+  const bin = process.env.FFPROBE || findOnPath('ffprobe').exe;
+  if (!bin) return Promise.resolve(false);
   const args = ['-v', 'error', '-f', 'matroska', '-show_entries', 'format=format_name:stream=codec_type,codec_name,pix_fmt:stream_tags=alpha_mode', '-of', 'json', file];
   return new Promise((resolve) => {
-    execFile(process.env.FFPROBE || 'ffprobe', args, { windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 }, (e, out) => {
+    execFile(bin, args, { windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 }, (e, out) => {
       if (e) return resolve(false);
       try {
         const j = JSON.parse(out);

@@ -101,6 +101,12 @@ describe('director', () => {
     assert.equal(r.sent[0].name, 'el-mode-title');
     assert.deepEqual(r.p.json('v').plays[0].rect, [0, 0, 1, 1]);
   });
+  test('match_mode live game event plays the matching mode title full screen (D521)', () => {
+    const r = rig([title]);
+    assert.equal(r.p.onGame({ event: 'match_mode', label: 'control' }).ok, true);
+    assert.equal(r.sent[0].name, 'el-mode-title');
+    assert.deepEqual(r.p.json('h').plays[0].rect, [0, 0, 1, 1]);
+  });
   test('face reactions: one per 45 s, their own switch', () => {
     const r = rig([face]);
     assert.equal(r.p.onGame({ event: 'multikill' }).face.ok, true);

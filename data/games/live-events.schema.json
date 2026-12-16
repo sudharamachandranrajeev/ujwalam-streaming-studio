@@ -24,7 +24,7 @@
       "required": ["id", "enabled", "sources"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
         "enabled": { "type": "boolean" },
         "note": { "type": "string" },
         "sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/source" } }
@@ -42,6 +42,7 @@
         "banners": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["round", "match"] }, "description": "Only hits whose banner kind (detectors.json banner.kinds, by word position) is one of these; a hit without a kind never matches." },
         "tierFromLabel": { "type": "boolean" },
         "count": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$", "description": "D510: the field of this detector's per-frame reading that holds the game's own kill counter; one event per rise (services/clip/live_events.py)." },
+        "reading": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$", "description": "D521: the field of this detector's per-frame reading that holds a pack-known text label (e.g. S1 gameMode for match_mode)." },
         "maxJump": { "type": "integer", "minimum": 1, "maximum": 10 },
         "confirmFrames": { "type": "integer", "minimum": 1, "maximum": 10 },
         "deadMaxSec": { "type": "number", "minimum": 10, "maximum": 900 },

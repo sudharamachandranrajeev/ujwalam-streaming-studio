@@ -171,7 +171,7 @@ export function customProblem(b) {
   const server = typeof b?.server === 'string' ? b.server.trim() : '';
   if (!SERVER_RE.test(server)) return 'The server address must start with rtmp:// or rtmps:// (for example rtmps://live.example.com/app).';
   const key = typeof b?.key === 'string' ? b.key : '';
-  if (!key || key.length > 512 || /\s/.test(key)) return 'Paste the stream key (no spaces).';
+  if (!key || key.length > 512 || /[\s\x00-\x1f\x7f]/.test(key)) return 'Paste the stream key (no spaces or control characters).';
   return '';
 }
 export function newCustomId(setup) {

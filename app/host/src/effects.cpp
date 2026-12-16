@@ -1428,7 +1428,8 @@ std::shared_ptr<LutData> lut_parse_png(const std::string &path)
 std::shared_ptr<const LutData> lut_load(const std::string &path)
 {
 	static std::mutex lock;
-	static std::map<std::string, std::shared_ptr<const LutData>> cache;
+	static std::map<std::string, std::pair<uint64_t, std::shared_ptr<const LutData>>> cache;
+	static uint64_t tick = 0;
 	std::error_code ec;
 	const auto fp = std::filesystem::u8path(path);
 	const auto size = std::filesystem::file_size(fp, ec);
@@ -1440,8 +1441,10 @@ std::shared_ptr<const LutData> lut_load(const std::string &path)
 	const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string((long long)mtime);
 	{
 		std::lock_guard<std::mutex> g(lock);
-		if (auto it = cache.find(key); it != cache.end())
-			return it->second;
+		if (auto it = cache.find(key); it != cache.end()) {
+			it->second.first = ++tick;
+			return it->second.second;
+		}
 	}
 	const char *ext = os_get_path_extension(path.c_str());
 	std::shared_ptr<const LutData> d = ext && astrcmpi(ext, ".cube") == 0 ? lut_parse_cube(path) : lut_parse_png(path);
@@ -1456,9 +1459,14 @@ std::shared_ptr<const LutData> lut_load(const std::string &path)
 	if (ec2 || size2 != size || mtime2 != mtime)
 		return d;
 	std::lock_guard<std::mutex> g(lock);
-	if (cache.size() >= 16) // a few MB at most; an edited or replaced file gets a new key
-		cache.clear();
-	cache[key] = d;
+	if (cache.size() >= 16 && cache.find(key) == cache.end()) { // LRU bound: evict only the least recently used entry
+		auto oldest = cache.begin();
+		for (auto it = cache.begin(); it != cache.end(); ++it)
+			if (it->second.first < oldest->second.first)
+				oldest = it;
+		cache.erase(oldest);
+	}
+	cache[key] = {++tick, d};
 	return d;
 }
 

@@ -652,12 +652,12 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		x.clips = true;
 		x.run = [&a](const json::Value &p, rpc::Role) {
 			Params q(p, {"event", "detector", "status", "atMs", "seq", "label", "mode", "tier", "count"});
-			static const std::regex event_re("^[a-z][a-z0-9-]{0,31}$"), det_re("^[A-Z][A-Z0-9]{0,7}$"),
+			static const std::regex event_re("^[a-z][a-z0-9_-]{0,31}$"), det_re("^[A-Z][A-Z0-9]{0,7}$"),
 				label_re("^[A-Za-z0-9 +'.-]{1,40}$");
 			json::Value ev = json::Value::object();
 			std::string event = q.str("event", 32), det = q.str("detector", 8), status = q.str("status", 16);
 			if (!std::regex_match(event, event_re))
-				throw Error(rpc::INVALID_PARAMS, "event must match [a-z][a-z0-9-]{0,31}");
+				throw Error(rpc::INVALID_PARAMS, "event must match [a-z][a-z0-9_-]{0,31}");
 			if (!std::regex_match(det, det_re))
 				throw Error(rpc::INVALID_PARAMS, "detector must match [A-Z][A-Z0-9]{0,7}");
 			if (status != "unverified" && status != "verified")
