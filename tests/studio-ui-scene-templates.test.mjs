@@ -73,7 +73,7 @@ async function setup({ targets = TARGETS } = {}) {
   } };
   const flags = createFlags({ dataDir: dir }); // scene-builder is not switched on here: scenarios need no flag
   const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, assetsDir: dir, projectSync: createProjectSync({ file }), limits: { statusPollMs: 50 } });
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, assetsDir: dir, projectSync: createProjectSync({ file }), limits: { statusPollMs: 60_000 }, voiceSync: false, watchData: false });
   const { port } = await srv.listen();
   const cookie = await new Promise((resolve) => http.get({ host: '127.0.0.1', port, path: `/login?k=${KEY}` }, (res) => { res.resume(); resolve(res.headers['set-cookie'][0].split(';')[0]); }));
   const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).body.csrf;
@@ -125,7 +125,8 @@ test('scenario routes: list, no flag needed, dry run in plain words, live lock, 
     assert.match(r.body.words[0], /^Adds one new scene "Gameplay" \(H and V, \d+ layers\)\. Your other scenes, layers, devices and settings stay as they are\.$/);
     assert.equal(r.body.words.filter((w) => /^(H|V): /.test(w)).length, r.body.diff.adds.layers.length);
     assert.deepEqual(t.disk(), JSON.parse(JSON.stringify(t.doc)), 'a build writes nothing');
-    assert.equal(t.calls.length, 0, 'a build sends nothing to the host');
+    // only scene and layer writes count: the status poll, voice sync and data watcher also call the host (D539 rule 5)
+    assert.equal(t.calls.filter(([m]) => /^(scenes|layers)\./.test(m)).length, 0, 'a build sends nothing to the host');
 
     // apply while live: refused; a host refusal saves nothing and keeps the build
     t.state.live = true;
