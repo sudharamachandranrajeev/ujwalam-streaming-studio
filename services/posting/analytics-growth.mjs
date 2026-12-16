@@ -5,8 +5,9 @@
 // with zero AI models and zero network calls.
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { DB_NAME, PLATFORMS } from './analytics-collector.mjs';
 
+export const DB_NAME = 'analytics-monitor.sqlite';
+export const PLATFORMS = Object.freeze(['youtube', 'instagram', 'facebook', 'twitch', 'kick', 'tiktok']);
 export const ALLOWED_DAYS = Object.freeze([7, 30, 90, 365, 0]);
 export const DEFAULT_DAYS = 30;
 export const TOP_POSTS_MAX = 10;
@@ -29,9 +30,11 @@ const ENGAGEMENT_METRICS = Object.freeze([
 
 /** Clamp a requested window to ALLOWED_DAYS (0 = all time). */
 export function parseDays(raw) {
-  if (raw === undefined || raw === null || raw === '') return DEFAULT_DAYS;
+  if ((typeof raw !== 'number' && typeof raw !== 'string') || raw === '') return DEFAULT_DAYS;
   const n = Number(raw);
-  return Number.isInteger(n) && ALLOWED_DAYS.includes(n) ? n : DEFAULT_DAYS;
+  if (!Number.isInteger(n)) return DEFAULT_DAYS;
+  const match = ALLOWED_DAYS.find((x) => x === n);
+  return match === undefined ? DEFAULT_DAYS : match;
 }
 
 const utcDate = (t) => new Date(t).toISOString().slice(0, 10);
@@ -128,24 +131,23 @@ export function growthView(db, { days = DEFAULT_DAYS, nowMs = Date.now(), titleO
         FROM post_stats ps
         JOIN (SELECT platform, media_id, MAX(date) AS date FROM post_stats WHERE date >= ? GROUP BY platform, media_id) m
         ON ps.platform = m.platform AND ps.media_id = m.media_id AND ps.date = m.date
-        ORDER BY COALESCE(ps.views, -1) DESC, ps.date DESC`).all(since)
+        ORDER BY COALESCE(ps.views, -1) DESC, ps.date DESC, ps.platform ASC, ps.media_id ASC`).all(since)
     : db.prepare(`SELECT ps.platform, ps.media_id, ps.date, ps.post_id, ps.views, ps.likes, ps.comments, ps.shares, ps.watch_minutes
         FROM post_stats ps
         JOIN (SELECT platform, media_id, MAX(date) AS date FROM post_stats GROUP BY platform, media_id) m
         ON ps.platform = m.platform AND ps.media_id = m.media_id AND ps.date = m.date
-        ORDER BY COALESCE(ps.views, -1) DESC, ps.date DESC`).all();
+        ORDER BY COALESCE(ps.views, -1) DESC, ps.date DESC, ps.platform ASC, ps.media_id ASC`).all();
 
   const allPosts = postRows.map((r) => {
     const views = num(r.views);
-    const likes = num(r.likes) ?? 0;
-    const comments = num(r.comments) ?? 0;
-    const shares = num(r.shares) ?? 0;
+    const likes = num(r.likes);
+    const comments = num(r.comments);
+    const shares = num(r.shares);
     const watchMinutes = num(r.watch_minutes);
-    const engagementPct = views !== null && views > 0 ? round1(((likes + comments + shares) / views) * 100) : null;
-    let resolvedTitle = null;
-    if (typeof r.post_id === 'string' && r.post_id) {
-      try { resolvedTitle = titleOf(r.post_id) ?? null; } catch { resolvedTitle = null; }
-    }
+    const hasEng = likes !== null || comments !== null || shares !== null;
+    const engagementPct = views !== null && views > 0 && hasEng
+      ? round1((((likes ?? 0) + (comments ?? 0) + (shares ?? 0)) / views) * 100)
+      : null;
     const url = r.platform === 'youtube' && VIDEO_ID.test(String(r.media_id ?? ''))
       ? `https://www.youtube.com/watch?v=${r.media_id}`
       : null;
@@ -153,18 +155,24 @@ export function growthView(db, { days = DEFAULT_DAYS, nowMs = Date.now(), titleO
       platform: r.platform,
       mediaId: r.media_id,
       postId: r.post_id ?? null,
-      title: resolvedTitle || r.post_id || r.media_id,
+      title: r.post_id || r.media_id,
       date: r.date,
       views,
-      likes: num(r.likes),
-      comments: num(r.comments),
-      shares: num(r.shares),
+      likes,
+      comments,
+      shares,
       watchMinutes,
       engagementPct,
       url,
     };
   });
   const topPosts = allPosts.slice(0, TOP_POSTS_MAX);
+  // Resolve titles lazily only for the capped top posts (avoids reading every post.json on disk)
+  for (const p of topPosts) {
+    if (typeof p.postId === 'string' && p.postId) {
+      try { const t = titleOf(p.postId); if (typeof t === 'string' && t) p.title = t; } catch { /* keep fallback */ }
+    }
+  }
 
   // Latest YouTube 28d views & Instagram reach for summary KPI cards
   const ytViewsPts = bySeries.get('youtube:views28d') ?? [];
@@ -229,19 +237,26 @@ export function buildInsights({ win, platformSummary, allPosts, states }) {
     out.push({ kind: 'ok', text: `Top post in ${winLabel}: "${best.title}" on ${plat} with ${best.views.toLocaleString()} views${eng}.` });
   }
 
-  // 3. Momentum: compare average views of newest half vs older half when >= 4 posts have views
+  // 3. Momentum: only compare across strictly distinct dates (never split ties that share one snapshot date,
+  // which would compare the top half vs bottom half of views DESC on real collector runs)
   if (withViews.length >= 4) {
-    const byDate = [...withViews].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    const mid = Math.floor(byDate.length / 2);
-    const avg = (arr) => arr.reduce((s, x) => s + x.views, 0) / arr.length;
-    const olderAvg = avg(byDate.slice(0, mid));
-    const newerAvg = avg(byDate.slice(mid));
-    if (olderAvg > 0) {
-      const diffPct = Math.round(((newerAvg - olderAvg) / olderAvg) * 100);
-      if (diffPct >= 15) {
-        out.push({ kind: 'ok', text: `Recent posts are averaging ${Math.round(newerAvg).toLocaleString()} views, up ${diffPct}% compared to earlier posts (${Math.round(olderAvg).toLocaleString()}).` });
-      } else if (diffPct <= -15) {
-        out.push({ kind: 'warn', text: `Recent posts are averaging ${Math.round(newerAvg).toLocaleString()} views, down ${Math.abs(diffPct)}% compared to earlier posts (${Math.round(olderAvg).toLocaleString()}).` });
+    const distinctDates = [...new Set(withViews.map((p) => p.date))].sort();
+    if (distinctDates.length >= 2) {
+      const splitDate = distinctDates[Math.floor(distinctDates.length / 2)];
+      const older = withViews.filter((p) => p.date < splitDate);
+      const newer = withViews.filter((p) => p.date >= splitDate);
+      if (older.length >= 2 && newer.length >= 2) {
+        const avg = (arr) => arr.reduce((s, x) => s + x.views, 0) / arr.length;
+        const olderAvg = avg(older);
+        const newerAvg = avg(newer);
+        if (olderAvg > 0) {
+          const diffPct = Math.round(((newerAvg - olderAvg) / olderAvg) * 100);
+          if (diffPct >= 15) {
+            out.push({ kind: 'ok', text: `Recent posts are averaging ${Math.round(newerAvg).toLocaleString()} views, up ${diffPct}% compared to earlier posts (${Math.round(olderAvg).toLocaleString()}).` });
+          } else if (diffPct <= -15) {
+            out.push({ kind: 'warn', text: `Recent posts are averaging ${Math.round(newerAvg).toLocaleString()} views, down ${Math.abs(diffPct)}% compared to earlier posts (${Math.round(olderAvg).toLocaleString()}).` });
+          }
+        }
       }
     }
   }

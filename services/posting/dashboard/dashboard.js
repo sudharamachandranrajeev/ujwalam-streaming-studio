@@ -157,8 +157,10 @@
     { days: 0, label: 'All' },
   ];
   var growthDays = 30;
+  var growthSeq = 0;
   var lastAnalytics = null;
   var lastGrowth = null;
+  var lastAnalyticsSig = null;
 
   function kpiCard(label, valueText, subText, subCls) {
     var k = el('div', 'kpi');
@@ -171,6 +173,9 @@
   function renderAnalytics(a, g) {
     lastAnalytics = a;
     if (g !== undefined) lastGrowth = g;
+    var sig = JSON.stringify([a, lastGrowth, growthDays]);
+    if (sig === lastAnalyticsSig) return;
+    lastAnalyticsSig = sig;
     var v = document.getElementById('view-analytics'); clear(v);
     if (!a) { empty(v, 'Analytics is not running in the posting monitor.'); return; }
 
@@ -185,7 +190,7 @@
       b.type = 'button';
       b.setAttribute('aria-pressed', opt.days === growthDays ? 'true' : 'false');
       b.addEventListener('click', function () {
-        if (growthDays === opt.days) return;
+        if (growthDays === opt.days && lastGrowth !== null) return;
         growthDays = opt.days;
         loadGrowth();
       });
@@ -220,7 +225,8 @@
         var ulIns = el('ul', 'insights');
         insList.forEach(function (it) {
           var li = el('li', 'insight');
-          li.appendChild(el('span', 'insight-dot ' + (it.kind || 'info')));
+          var kind = it.kind === 'ok' || it.kind === 'warn' || it.kind === 'info' ? it.kind : 'info';
+          li.appendChild(el('span', 'insight-dot ' + kind));
           li.appendChild(el('span', null, it.text));
           ulIns.appendChild(li);
         });
@@ -294,9 +300,14 @@
   }
 
   function loadGrowth() {
-    return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(growthDays)), { credentials: 'same-origin', cache: 'no-store' })
+    var reqDays = growthDays;
+    var seq = ++growthSeq;
+    return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(reqDays)), { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (g) { renderAnalytics(lastAnalytics, g); }, function () { renderAnalytics(lastAnalytics, null); });
+      .then(function (g) {
+        if (seq !== growthSeq || reqDays !== growthDays) return;
+        if (g !== null) renderAnalytics(lastAnalytics, g);
+      }, function () { /* keep previous charts on transient error */ });
   }
 
   function render(s) {
@@ -333,9 +344,17 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (a) {
           if (!a) { renderAnalytics(null, null); return null; }
-          return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(growthDays)), { credentials: 'same-origin', cache: 'no-store' })
+          var reqDays = growthDays;
+          var seq = ++growthSeq;
+          return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(reqDays)), { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (g) { renderAnalytics(a, g); }, function () { renderAnalytics(a, null); });
+            .then(function (g) {
+              if (seq !== growthSeq || reqDays !== growthDays) return;
+              renderAnalytics(a, g !== null ? g : undefined);
+            }, function () {
+              if (seq !== growthSeq || reqDays !== growthDays) return;
+              renderAnalytics(a, undefined);
+            });
         }, function () { renderAnalytics(null, null); });
     }).catch(function () {
       document.getElementById('updated').textContent = 'Could not reach the posting monitor; trying again.';

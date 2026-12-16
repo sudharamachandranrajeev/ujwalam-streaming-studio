@@ -43,6 +43,9 @@ describe('D540 M4 growthView & insights', () => {
     assert.equal(parseDays('-7'), DEFAULT_DAYS);
     assert.equal(parseDays('30; DROP TABLE daily'), DEFAULT_DAYS);
     assert.equal(parseDays('NaN'), DEFAULT_DAYS);
+    assert.equal(Object.is(parseDays('-0'), 0), true, '-0 normalizes to +0');
+    assert.equal(parseDays(false), DEFAULT_DAYS);
+    assert.equal(parseDays([]), DEFAULT_DAYS);
   });
 
   test('empty database returns calm defaults and no errors', () => {
@@ -125,6 +128,43 @@ describe('D540 M4 growthView & insights', () => {
       assert.equal(ro.summary.totalAudience, 1610);
     } finally { store.close(); }
   });
+
+  test('review fixes: same-day post_stats never produce false negative momentum; steady/zero/single-day/null-eng edge cases', () => {
+    const d = tmpDir();
+    const store = openAnalyticsDb(path.join(d, 'posting', DB_NAME));
+    const now = Date.parse('2026-12-16T12:00:00Z');
+    try {
+      // Single day of audience -> calm "One day" insight
+      store.save({ platform: 'youtube', date: '2026-12-16', at: '2026-12-16T10:00:00Z', source: 'api', totals: { subscribers: 500 } });
+      // 6 posts all fetched on the SAME snapshot date (real collector behavior) with widely varying views
+      store.save({
+        platform: 'youtube', date: '2026-12-16', at: '2026-12-16T10:00:00Z', source: 'api',
+        posts: [
+          { mediaId: 'sameDay0001', postId: 's1', views: 5000 },
+          { mediaId: 'sameDay0002', postId: 's2', views: 4000 },
+          { mediaId: 'sameDay0003', postId: 's3', views: 3000 },
+          { mediaId: 'sameDay0004', postId: 's4', views: 100 },
+          { mediaId: 'sameDay0005', postId: 's5', views: 50 },
+          { mediaId: 'sameDay0006', postId: 's6', views: 10 },
+        ],
+      });
+      const g1 = growthView(store.db, { days: 7, nowMs: now });
+      const t1 = g1.insights.map((i) => i.text).join('\n');
+      assert.match(t1, /One day of audience numbers/);
+      assert.doesNotMatch(t1, /down \d+%/, 'same-day snapshots must never trigger false negative momentum');
+      assert.equal(g1.topPosts[0].engagementPct, null, 'all-null likes/comments/shares gives null engagementPct');
+
+      // Zero baseline -> deltaPct null; steady -> stayed steady
+      store.save({ platform: 'twitch', date: '2026-12-10', at: '2026-12-10T10:00:00Z', source: 'api', totals: { followers: 0 } });
+      store.save({ platform: 'twitch', date: '2026-12-16', at: '2026-12-16T10:00:00Z', source: 'api', totals: { followers: 25 } });
+      store.save({ platform: 'kick', date: '2026-12-10', at: '2026-12-10T10:00:00Z', source: 'api', totals: { followers: 40 } });
+      store.save({ platform: 'kick', date: '2026-12-16', at: '2026-12-16T10:00:00Z', source: 'api', totals: { followers: 40 } });
+      const g2 = growthView(store.db, { days: 365, nowMs: now });
+      assert.equal(g2.summary.platforms.find((p) => p.platform === 'twitch').deltaPct, null);
+      assert.equal(g2.summary.platforms.find((p) => p.platform === 'kick').delta, 0);
+      assert.match(g2.insights.map((i) => i.text).join('\n'), /Kick stayed steady at 40 followers/);
+    } finally { store.close(); }
+  });
 });
 
 describe('D540 M4 dashboard HTTP route & static safety', () => {
@@ -144,8 +184,11 @@ describe('D540 M4 dashboard HTTP route & static safety', () => {
       const { port } = await dash.start();
       const { port: portOff } = await dashOff.start();
 
-      // Auth required
+      // Auth, Host, and Sec-Fetch-Site gates
       assert.equal((await req(port, '/api/analytics/growth')).status, 401);
+      assert.equal((await req(port, '/charts.js')).status, 401);
+      assert.equal((await req(port, '/api/analytics/growth', { host: 'evil.example:80', [TOKEN_HEADER]: dash.token })).status, 421);
+      assert.equal((await req(port, '/api/analytics/growth', { 'sec-fetch-site': 'cross-site', [TOKEN_HEADER]: dash.token })).status, 403);
       // 404 when off
       assert.equal((await req(portOff, '/api/analytics/growth', { [TOKEN_HEADER]: dashOff.token })).status, 404);
       // 200 with token, clamps invalid days
@@ -162,6 +205,7 @@ describe('D540 M4 dashboard HTTP route & static safety', () => {
       assert.equal(js.status, 200);
       assert.match(String(js.headers['content-type']), /^text\/javascript/);
       assert.equal(js.headers['x-content-type-options'], 'nosniff');
+      assert.match(String(js.headers['content-security-policy']), /script-src 'self'/);
     } finally {
       await dash.stop();
       await dashOff.stop();

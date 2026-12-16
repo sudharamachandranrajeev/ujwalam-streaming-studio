@@ -63,8 +63,9 @@
     instagram_reachDay: '#CC79A7',
   };
   function seriesColor(s, idx) {
-    if (s && s.id && METRIC_PALETTE[s.id]) return METRIC_PALETTE[s.id];
-    return (s && s.platform && PALETTE[s.platform]) || PALETTE['default' + (idx % 6)];
+    if (s && s.id && Object.prototype.hasOwnProperty.call(METRIC_PALETTE, s.id)) return METRIC_PALETTE[s.id];
+    if (s && s.platform && Object.prototype.hasOwnProperty.call(PALETTE, s.platform)) return PALETTE[s.platform];
+    return PALETTE['default' + (idx % 6)];
   }
 
   /**

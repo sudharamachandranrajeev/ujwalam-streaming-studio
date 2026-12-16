@@ -24,10 +24,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { liveBlock } from './auto-post.mjs';
 import { pacificDay } from './quota-budget.mjs';
-import { growthView } from './analytics-growth.mjs';
+import { DB_NAME, PLATFORMS, growthView } from './analytics-growth.mjs';
 
-export const DB_NAME = 'analytics-monitor.sqlite';
-export const PLATFORMS = Object.freeze(['youtube', 'instagram', 'facebook', 'twitch', 'kick', 'tiktok']);
+export { DB_NAME, PLATFORMS };
 export const FIRST_DELAY_MS = 10 * 60 * 1000;
 export const EVERY_MS = 6 * 60 * 60 * 1000;
 export const CHECK_MS = 5 * 60 * 1000;
