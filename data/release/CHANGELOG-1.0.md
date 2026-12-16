@@ -2,6 +2,14 @@
 
 The changes in release 1.0.
 
+## 1.0.26 — 2026-12-16
+
+### Background posting tray, local dashboard, and growth charts
+
+- **Posting keeps running in the tray:** a lightweight background posting monitor (`ujwalam-posting.exe`) keeps scheduled YouTube and Instagram posts going out on time even when Ujwalam Studio is closed, and automatically pauses while you are live.
+- **Local posting dashboard (127.0.0.1):** click the tray icon or Settings > Posting & growth to open a private local web dashboard showing Now, Queue, Posted, Errors (with one-click Retry and Clear), Schedule now, and Retry failed.
+- **Multi-platform analytics & growth charts:** automatically collects audience totals and post stats every 6 hours while off air into a local SQLite database, with date-range SVG growth charts (`7d`, `30d`, `90d`, `1y`, `All`), top posts, and plain-English rule-based insights (no AI needed).
+- **One-click "Connect again":** safely reconnects YouTube statistics permissions while verifying the main channel and protecting added channels.
 ## 1.0.25 — 2026-12-16
 
 ### Automatic mode titles, chat box on stream, faster BeatDrop, and stability fixes
