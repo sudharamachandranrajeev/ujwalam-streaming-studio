@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 81,
+  "current": 82,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -12,6 +12,7 @@
     "note": "The vendored runtime folder is named for 32.1.2 and the host build links against the obs-studio checkout at that tag; the runtime binaries were not rebuilt from source here."
   },
   "builds": [
+    { "n": 82, "date": "2026-12-16", "version": "1.0.25", "changelog": "CHANGELOG-1.0.md", "title": "Automatic game-mode titles, chat box on stream, faster BeatDrop, clearer Looks menus, stability fixes" },
     { "n": 81, "date": "2026-12-14", "version": "1.0.24", "changelog": "CHANGELOG-1.0.md", "title": "Every recording made into clips or reported, tasks show real steps, games-only pacing, lucky draw" },
     { "n": 80, "date": "2026-12-12", "version": "1.0.23", "changelog": "CHANGELOG-1.0.md", "title": "Your own green-screen effects on stream, mode titles, face reactions to chat and game moments" },
     { "n": 79, "date": "2026-12-12", "version": "1.0.22", "changelog": "CHANGELOG-1.0.md", "title": "Go live asks first with a platform choice, Looks for everything, gameplay rotation, Ask AI" },

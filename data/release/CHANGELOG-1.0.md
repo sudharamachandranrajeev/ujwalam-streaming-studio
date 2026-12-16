@@ -2,6 +2,14 @@
 
 The changes in release 1.0.
 
+## 1.0.25 — 2026-12-16
+
+### Automatic mode titles, chat box on stream, faster BeatDrop, and stability fixes
+
+- **Automatic game-mode title:** when a match starts, Ujwalam reads the mode label and plays the matching full-screen mode title on its own.
+- **Chat box on stream & theme packs:** styled on-stream chat overlay with matching themes, chat word slam, and one shared "Only the selected one / Random from the ticked / Random from all" picker on every Looks page.
+- **Faster BeatDrop & smoother character voice:** faster BeatDrop montage pipeline with optional GPU slow-motion (RIFE) and beat model, plus roleplay character voice refinements.
+- **Stability & security fixes:** fixed a child-process stop storm in Ask AI (`runCli`), bounded LUT cache memory in the host, and hardened custom RTMP/OAuth error cleanup.
 ## 1.0.24 — 2026-12-14
 
 ### Every recording turns into clips or is reported, and tasks tell you what they are doing
