@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.24 — 2026-12-14
+
+### Every recording turns into clips or is reported, and tasks tell you what they are doing
+
+- **Recordings are never stuck:** a failed clip job is tried again later (15 min, 1 h, 4 h, 12 h, 24 h). After 3 days the recording is kept and listed in Settings > Storage > "Recordings kept past 3 days" with the reason, its size on disk, and Try again or Delete now.
+- **Tasks show real steps:** the Tasks card names the step it is on (for example "3D title frame 12 of 90"), how long it was held and why, and a time left based on your recent runs.
+- **Only a full-screen game slows clip work:** a full-screen video player or browser no longer pauses it.
+- **Memory alarm fixed:** the studio warns only when its memory keeps climbing for 30 minutes, not on normal ups and downs.
+- **Lucky draw** with free stream points only, a cleaner recordings clean-up, an oldest-first Reels queue and post proof.
 ## 1.0.23 — 2026-12-12
 
 ### Your own effects on stream, and your face reacting to chat and the game

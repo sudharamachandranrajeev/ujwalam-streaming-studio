@@ -1,0 +1,57 @@
+{
+  "$comment": "CODM lucky draw with free stream points (D526, user 2026-12-13: free stream points only). Engine values for services/overlay-server/lucky-draw.mjs; the game's items, rarity weights and kills line live in data/games/<game>/lucky-draw.json. Every number here is an agent default to confirm on real streams (status unverified). Points are free: earned by chatting, never bought, never cashed out, no prize of value. Viewer-facing text must use 'predict', 'draw' and 'points' only (the module refuses the banned words).",
+  "version": 1,
+  "status": "unverified",
+  "source": "agent defaults 2026-12-13 (D526)",
+  "game": "codm",
+  "flags": {
+    "master": "lucky-draw",
+    "platforms": { "youtube": "lucky-draw-youtube", "twitch": "lucky-draw-twitch", "kick": "lucky-draw-kick" }
+  },
+  "effects": { "crate": "lucky-draw-crate", "panel": "lucky-draw-panel", "toast": "lucky-draw-toast" },
+  "commands": { "predict": "!predict", "draw": "!draw", "points": "!points" },
+  "points": {
+    "welcome": 100,
+    "perChat": 5,
+    "chatEveryMs": 60000,
+    "max": 100000,
+    "maxViewers": 5000,
+    "flushMs": 2000
+  },
+  "rate": { "commandGapMs": 3000 },
+  "predict": {
+    "stakeDefault": 50,
+    "stakeMin": 10,
+    "stakeMax": 500,
+    "payoutPct": 100,
+    "maxOpenMs": 180000,
+    "maxRoundMs": 2700000,
+    "reopenMs": 8000,
+    "quietMs": 60000,
+    "panelGapMs": 15000,
+    "killsHistory": 5,
+    "maxEntries": 2000
+  },
+  "draw": { "cost": 100, "perViewerGapMs": 300000, "queueMax": 5 },
+  "toast": { "globalGapMs": 4000, "perViewerGapMs": 60000 },
+  "queue": { "retryMs": 1500, "ttlMs": 30000 },
+  "livePlatforms": { "staleMs": 30000 },
+  "timing": {
+    "crate": { "holdMs": 6200, "enterMs": 520, "exitMs": 360 },
+    "panel": { "holdMs": 5000, "enterMs": 420, "exitMs": 320 },
+    "toast": { "holdMs": 2600, "enterMs": 300, "exitMs": 260 }
+  },
+  "text": {
+    "note": "Free entry · stream points only · no purchase · no prize value",
+    "panelTitle": "PREDICT THE MATCH",
+    "panelHow": "Type !predict win, loss, over or under",
+    "panelLocked": "PREDICTIONS LOCKED",
+    "panelResult": "MATCH RESULT",
+    "panelVoid": "PREDICTION CANCELLED · POINTS RETURNED",
+    "drawTitle": "SUPPLY DROP",
+    "drawHow": "Type !draw to open one",
+    "shoutout": "SHOUT-OUT",
+    "pointsTitle": "POINTS",
+    "anon": "A VIEWER"
+  }
+}

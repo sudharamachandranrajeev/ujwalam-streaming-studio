@@ -1,0 +1,41 @@
+{
+  "id": "word-slam-neon-tube",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Neon Tube",
+  "params": {
+    "style": "neon-tube",
+    "weight": 1,
+    "entrances": [
+      "glitch-in",
+      "drop"
+    ],
+    "particles": [
+      "sparks",
+      "none"
+    ],
+    "tiltMaxDeg": 2,
+    "jitterPct": 5
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Thin neon tube letters that light up with a soft glow, no flicker. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-prism-ribbon",
+    "word-slam-holo-glitch"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "$comment": "D534 (BeatDrop speed plan, user-approved 2026-12-14: 'Yes, test off air'): rife-ncnn-vulkan, the RIFE frame-interpolation program on the graphics card (Vulkan), for smooth slow motion (services/clip/clip_slowmo.py rife_span; Settings > Clips 'Slow motion on graphics card', off by default). Official release 20221029 from the project's GitHub releases page (tag 20221029, published 2022-10-29). bytes = the size GitHub's release API gives for the asset (2026-12-14); sha256 computed on the downloaded zip on 2026-12-14 (GitHub's API gave no digest for this old asset). unpack.bytes = the size of the unpacked folder (the zip unpacked on the development PC 2026-12-14). Found by clip_slowmo.rife_exe: <data root>/models/rife-ncnn-vulkan/<root>/<exe>, else the checkout's .vendor/<root>/<exe>.",
+  "items": [
+    {
+      "id": "rife-slowmo",
+      "name": "Smooth slow motion on the graphics card (RIFE 20221029)",
+      "purpose": "Makes the in-between frames of Slow motion on graphics card, much faster than the processor way. Used only when Settings > Clips 'Slow motion on graphics card' is on.",
+      "neededBy": "Slow motion on graphics card",
+      "licence": "MIT (rife-ncnn-vulkan, nihui; the RIFE models: MIT, hzwer/Practical-RIFE)",
+      "licenceSource": "rife-ncnn-vulkan-20221029-windows/LICENSE inside the zip; https://github.com/nihui/rife-ncnn-vulkan",
+      "source": "https://github.com/nihui/rife-ncnn-vulkan/releases/tag/20221029",
+      "checked": "2026-12-14",
+      "version": "20221029",
+      "dest": "models/rife-ncnn-vulkan",
+      "removable": true,
+      "getLabel": "Get smooth slow motion",
+      "removeLabel": "Remove smooth slow motion",
+      "readyText": "Smooth slow motion on the graphics card is ready (RIFE 20221029).",
+      "missingText": "Not downloaded: BeatDrop slow motion is made on the processor, as before.",
+      "unpack": { "root": "rife-ncnn-vulkan-20221029-windows", "exe": "rife-ncnn-vulkan.exe", "bytes": 469765125 },
+      "files": [
+        {
+          "name": "rife-ncnn-vulkan-20221029-windows.zip",
+          "url": "https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip",
+          "bytes": 431540241,
+          "sha256": "d8e4d772d26cd8006ef0ad0bc82eb191b53c68677d1ae2f42506d74cbbbea606"
+        }
+      ]
+    }
+  ]
+}

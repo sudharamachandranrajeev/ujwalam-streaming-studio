@@ -39,6 +39,7 @@ import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, crea
 import { previewRules } from '../posting/preview.mjs';
 import { CLEANUP_FLAG, cleanupPlan, readKeepList, setKeep } from './recording-cleanup.mjs';
 import { listRecordings, writeMakeRequest } from './clips-again.mjs';
+import { deleteRecordingNow, readRecordingsReport } from './recordings-report.mjs';
 import { moveQueueItem, readAutoPostSettings, readChannelForPreview, readRulesEditor, removeQueueItem, saveAutoPostSettings, saveRulesEdit, scheduleConfigFor, scheduleNextFree, schedulePreview } from '../posting/auto-settings.mjs';
 import { DELETE_FLAG } from '../posting/delete-uploaded.mjs';
 import { applyTextPrefs, readPrefs, savePrefs } from '../posting/post-prefs.mjs';
@@ -49,6 +50,8 @@ import { createInstagramRoutes } from './instagram-routes.mjs';
 import { createChannelRoutes } from './channels-routes.mjs';
 import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME } from '../posting/instagram-queue.mjs';
 import { scheduleManagerView } from '../posting/schedule-manager.mjs';
+import { postingPlan } from '../posting/posting-plan.mjs';
+import { retryMissing } from '../posting/post-proof.mjs';
 import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView } from '../analytics/index.mjs';
 import { MIX_FLAG, step as mixStep, undo as mixUndo, view as mixView, weeklyReport as mixReport } from '../learning/mix.mjs';
 import { AnalyticsError } from '../analytics/youtube.mjs';
@@ -120,6 +123,7 @@ import { createGoLivePlatforms, readDetails as readGlDetails, titleFor as glTitl
 import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
+import { createChatLayerRoutes } from './chat-layer-routes.mjs'; // D535 chat layer
 import { createLooksRoutes } from './looks-routes.mjs';
 import { createAssistantRoutes, localAskVia } from './assistant-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
@@ -132,6 +136,11 @@ import { loadRegistry as loadLooksRegistry, readLooks as readLookStore } from '.
 import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
+import { createAutoTheme } from './auto-theme.mjs';
+import { createOverlayPreviewRoutes } from './overlay-preview-routes.mjs';
+import { createWordSlamRoutes } from './word-slam-routes.mjs';
+import { createLuckyDrawRoutes } from './lucky-draw-routes.mjs';
+import { createLivePlatformsWriter, platformsOf } from '../overlay-server/live-platforms.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -780,6 +789,10 @@ export function createStudioServer(opts) {
   // Live game effects (D493): Settings > Game effects' "Add game effects to this scene" (the element layer flow)
   const liveFxRoutes = createLiveFxRoutes({ projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // Settings > Chat layer (D535): the chat list on stream, its style and options, and its layers on the ticked scenes
+  const chatLayerRoutes = typeof opts.dataDir === 'string' ? createChatLayerRoutes({ dataDir: opts.dataDir, projectSync, loadProject,
+    ports: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers }) : null;
   // Settings > Looks (D517, L0): overrides per look, previews (never on air) and the imported elements library.
   // On air = the host says live, or tools/live-check.mjs does not say off air (unknown counts as on air).
   const looksOnAir = opts.looksOnAir ?? (async () => {
@@ -827,6 +840,15 @@ export function createStudioServer(opts) {
   const chatSpotlightRoutes = createChatSpotlightRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject, now,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers,
     ...(opts.chatSpotlight ?? {}) });
+  // Chat Word Slam (D522, 2026-12-13): H/V layers on the active scene (the switches are feature settings, page chat)
+  const wordSlamRoutes = createWordSlamRoutes({ projectSync, loadProject,
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // CODM lucky draw (D526, 2026-12-13): H/V layers on the active scene (the switches are feature settings, page chat)
+  const luckyDrawRoutes = createLuckyDrawRoutes({ projectSync, loadProject,
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // D526: which platforms stream now, for the overlay server (<dataDir>/live/live-platforms.json): the lucky draw pauses
+  // while a platform whose switch is off streams (Twitch and Kick get the same H picture as YouTube).
+  const livePlatformsWriter = createLivePlatformsWriter({ dataDir: opts.dataDir, now });
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
   // outputs: the status tick's shared outputs.status read (one per tick); without it a fresh one is read.
@@ -1344,6 +1366,44 @@ export function createStudioServer(opts) {
     if (!writeMakeRequest(opts.dataDir, { op: 'recording', name: body.name, atMs: now() })) return json(res, 400, { error: 'bad-params' });
     return json(res, 202, { ok: true, name: body.name });
   }
+  // D531 Settings > Storage "Recordings kept past 3 days": the launcher's <dataDir>/clips/recordings-report.json (file
+  // names and plain reasons, no paths), Try again (a make request, op retry) and Delete now (deleted here, on the click).
+  const reportBody = (body) => body && typeof body === 'object' && Object.keys(body).every((k) => k === 'name') && typeof body.name === 'string' && body.name.length > 0 && body.name.length <= 120 && !/[\\/:*?"<>|\x00-\x1f]/.test(body.name);
+  const reportLine = (name) => (readRecordingsReport(opts.dataDir)?.lines ?? []).find((l) => typeof l?.name === 'string' && l.name.toLowerCase() === name.toLowerCase()) ?? null;
+  function recordingsReport(res) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    const r = readRecordingsReport(opts.dataDir);
+    if (!r) return json(res, 200, { at: null, deadlineDays: 3, olderThan3Days: { count: 0, gb: 0 }, overdue: { count: 0, gb: 0 }, waiting: { count: 0, gb: 0 }, lines: [] });
+    const { $comment: _c, ...body } = r;
+    return json(res, 200, body);
+  }
+  function recordingsRetry(res, body) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    if (!reportBody(body)) return json(res, 400, { error: 'bad-params' });
+    const line = reportLine(body.name);
+    if (!line || !line.buttons?.includes('try-again')) return json(res, 404, { error: 'not-in-report' });
+    if (!writeMakeRequest(opts.dataDir, { op: 'retry', name: line.name, atMs: now() })) return json(res, 500, { error: 'not-saved' });
+    return json(res, 202, { ok: true, name: line.name });
+  }
+  const clipStateNow = () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return { running: null, queued: [], asks: [] }; try { const s = JSON.parse(readFileSync(f, 'utf8')); return { running: s.running ?? null, queued: Array.isArray(s.queued) ? s.queued : [], asks: Array.isArray(s.asks) ? s.asks : [] }; } catch { return null; } };
+  async function recordingsDelete(res, body) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    if (!reportBody(body)) return json(res, 400, { error: 'bad-params' });
+    if (!reportLine(body.name)) return json(res, 404, { error: 'not-in-report' });
+    let status = null; try { status = await host.call('outputs.status', {}); } catch { status = null; }
+    const state = clipStateNow();
+    if (!state) return json(res, 409, { error: 'clip-state-unknown', reason: 'The clip queue could not be read; nothing deleted' });
+    try {
+      const r = await deleteRecordingNow({ dataDir: opts.dataDir, folder: recordingsDir(), name: body.name, status, state, nowMs: now(),
+        recheck: () => ({ status: live === true ? { sinks: [{ kind: 'stream', state: 'active' }] } : status, state: clipStateNow() }) });
+      if (r.refused) {
+        const reason = { 'live-or-recording': 'Not while live or recording', 'state-unknown': 'The studio state is unknown; nothing deleted', 'job-running': 'A clip job is using it now', 'no-recording': 'That recording is gone already', 'no-recordings-folder': 'The recordings folder is not found' }[r.refused] ?? r.refused;
+        return json(res, 409, { error: r.refused, reason });
+      }
+      log(`storage: recording ${body.name} deleted by you (${r.deleted.length} file(s), ${Math.round(r.freedBytes / 1048576)} MB)${r.kept.length ? `; ${r.kept.length} kept (${r.kept.map((k) => k.reason).join(', ')})` : ''}`);
+      return json(res, r.ok ? 200 : 207, { ok: r.ok, deleted: r.deleted.length, kept: r.kept.map((k) => ({ name: path.basename(k.file), reason: k.reason })), freedGb: Math.round(r.freedBytes / 1024 ** 3 * 100) / 100 });
+    } catch { return json(res, 500, { error: 'delete-failed' }); }
+  }
 
   // ---- status snapshot (text-free: counts, flags and numbers only; never chat text) ----
   // outputs: the status tick's shared outputs.status read (idle load, 2026-11-18); without it a fresh one is read.
@@ -1359,6 +1419,7 @@ export function createStudioServer(opts) {
     if (hs) await transitionSync(hs);
     if (hs) await camPop.sync(hs); // D487
     if (hs) void autoScenes.sync(hs); // D511: never holds the snapshot (one sync at a time inside)
+    if (hs) void autoTheme.sync(hs); // D523 theme packs TP4 (one at a time inside)
     const dev = hs ? devicesInfo(hs) : null;
     if (dev) devicesSync(dev);
     // The on-air bar's timers and bitrate (D355 Q2), read only while something runs.
@@ -1366,6 +1427,9 @@ export function createStudioServer(opts) {
     if (hs && (hs.live === true || hs.recording === true)) {
       try { onAir = onAirSummary(await outputs()); } catch { onAir = null; }
     }
+    // D526: live -> the streaming platforms (an unreadable outputs answer writes nothing, so the file goes stale and the
+    // lucky draw pauses); not live -> none; host unreachable -> nothing written
+    if (hs) livePlatformsWriter.observe(hs.live === true ? (onAir ? platformsOf(onAir) : null) : []);
     const pick = (o, ks) => Object.fromEntries(ks.filter((k) => o && Object.hasOwn(o, k)).map((k) => [k, o[k]]));
     const snap = {
       at: now(),
@@ -1383,6 +1447,7 @@ export function createStudioServer(opts) {
       tasks: tasks.list(),
       core: { available: cs !== null, ...(cs ? { liveState: typeof cs.live?.liveState === 'string' ? cs.live.liveState : null, panic: cs.live?.panic === true } : {}) },
       autoScenes: autoScenes.view(), // D511: state, pause and the Ending scene's stop time (ids and numbers only)
+      theme: autoTheme.brief(), // D523: the stream theme now, Keep this theme, automatic on (ids only)
     };
     if (testKitOn()) snap.alerts = liveAlerts(snap, { kit: testKit(), liveSinceMs: feedbackCollect.liveSince(), nowMs: now(), feedback: feedbackCollect.last() });
     return snap;
@@ -2019,6 +2084,14 @@ export function createStudioServer(opts) {
   // user click path), Settings > Show routes, the Ending scene before Stop / End all
   const autoScenes = createAutoScenes({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, activate: (p) => autoActivate(p), log,
     ...(opts.autoScenes ?? {}) });
+  // Theme packs TP4 (D523): the stream theme picker, Keep this theme, Shuffle now and the automatic theme (auto-theme.mjs),
+  // fed on the status tick after automatic scenes; the game is the profile's first game (as profileGameName)
+  const autoTheme = createAutoTheme({ flags, dataDir: opts.dataDir, json, log, autoScenes,
+    gameId: () => { try { const prof = opts.profileFile && existsSync(opts.profileFile) ? JSON.parse(readFileSync(opts.profileFile, 'utf8')) : null; return Object.keys(prof?.games ?? {}).find((k) => /^[a-z0-9-]{1,32}$/.test(k)) ?? null; } catch { return null; } },
+    ...(opts.autoTheme ?? {}) });
+  // Settings previews while the studio runs (D527): overlay page addresses for the browser, from the looks' own pages
+  const overlayPreview = createOverlayPreviewRoutes({ ports: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
+    links: { 'game-effects': fxLooks?.pageLink, 'chat-effects': chatLooks?.pageLink, overlays: chatLooks?.pageLink, mission: missionLooks?.pageLink }, themeIds: autoTheme.themeIds, ...(opts.overlayPreview ?? {}) });
   // D512 amended: Settings > Transitions Move plugin download (plugins-routes.mjs). The root is the host's --plugin-root
   // (launch.mjs passes the same one as --plugin-root to this server), else <dataDir>/obs-plugins. Refused while live.
   const pluginRoutes = createPluginRoutes({ root: pluginRootFor({ configured: opts.pluginRoot, dataDir: opts.dataDir }), dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null,
@@ -2048,9 +2121,10 @@ export function createStudioServer(opts) {
   }
   // D511: the answer of a stop that runs after the Ending scene has no page waiting for it (the click was answered).
   const quietRes = () => ({ setHeader() {}, writeHead() {}, end() {} });
-  // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
+  // D458 Character voice (voice-routes.mjs): the mixer's Character button. No flag; works while live. D536: the voice
+  // follows the roleplay, that is a chosen character while the face tracking (flag face-ai) is on.
   let voiceTimer = null;
-  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
+  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log, mocapOn: () => !!flags && flags.isOn('face-ai') });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
   const musicRoutes = createMusicRoutes({ host, json, projectSync, dataDir: opts.dataDir, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
   // Devices that arrive after the start (2026-11-18 bug report): Connect a placeholder layer, Try again (device-routes.mjs).
@@ -2307,13 +2381,14 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, { recordings: listRecordings({ folder: recordingsDir(), dataDir: opts.dataDir }).map((r) => ({ name: r.name, hasV: !!r.v, at: Math.round(r.at), sizeMb: Math.round(r.size / 1048576) })) }); } catch { return json(res, 500, { error: 'recordings-unreadable' }); }
     }
+    if (req.method === 'GET' && route === '/ui/api/recordings/report') return recordingsReport(res);
     if (req.method === 'GET' && route === '/ui/api/recordings/keep') {
       // D403 Settings > Clips > Recordings: the recordings Ujwalam made clips from, whether each may be deleted now (or
       // why not) and whether it is on the Keep for labelling list. Read only.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try {
         const keepList = readKeepList(opts.dataDir);
-        const sessions = cleanupPlan({ dataDir: opts.dataDir, keepList: { all: false, names: new Set() }, longOn: !!flags && flags.isOn('long-highlights-video') })
+        const sessions = cleanupPlan({ dataDir: opts.dataDir, folder: recordingsDir(), keepList: { all: false, names: new Set() }, longOn: !!flags && flags.isOn('long-highlights-video') })
           .map((s) => ({ name: s.name, hasV: !!s.v, reason: s.reason, keep: keepList.all || keepList.names.has(s.name.toLowerCase()) }));
         return json(res, 200, { sessions, keepUnreadable: keepList.all, flag: !!flags && flags.isOn(CLEANUP_FLAG) });
       } catch { return json(res, 500, { error: 'recordings-unreadable' }); }
@@ -2406,6 +2481,12 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, scheduleManagerView(opts.dataDir, { posts: url.searchParams.get('brief') === '1' || !posting ? [] : posting.list(), nowMs: now(), brief: url.searchParams.get('brief') === '1', channel: /^(main|ch-[a-z0-9]{6,12})$/.test(url.searchParams.get('channel') ?? '') ? url.searchParams.get('channel') : '' })); } catch { return json(res, 500, { error: 'schedule-unavailable' }); }
     }
+    if (req.method === 'GET' && route === '/ui/api/posts/plan') {
+      // D530 posting plan: per platform, what went out today and this week (marked and confirmed), what waits, what failed,
+      // how far ahead it is scheduled and when it runs out at the current pace; plus the status strip line. Files only.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      try { return json(res, 200, postingPlan(opts.dataDir, { nowMs: now() })); } catch { return json(res, 500, { error: 'plan-unavailable' }); }
+    }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.
       const rulesFile = rulesSrc.file();
@@ -2444,9 +2525,12 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
     if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
     if (req.method === 'GET' && await autoScenes.handle('GET', route, null, res)) return undefined; // D511 automatic scenes
+    if (req.method === 'GET' && await autoTheme.handle('GET', route, null, res)) return undefined; // D523 stream theme
+    if (req.method === 'GET' && await overlayPreview.handle('GET', route, url.searchParams, res)) return undefined; // D527 Settings previews
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
+    if (req.method === 'GET' && chatLayerRoutes && await chatLayerRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D535 chat layer
     if (req.method === 'GET' && trLooks && await trLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L1
     if (req.method === 'GET' && fxLooks && await fxLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L2
     if (req.method === 'GET' && chatLooks && await chatLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L3
@@ -2456,6 +2540,8 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && assistantRoutes && await assistantRoutes.handle('GET', route, null, res)) return undefined; // D518 Ask AI
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
+    if (req.method === 'GET' && await wordSlamRoutes.handle('GET', route, null, res)) return undefined; // D522 Chat Word Slam
+    if (req.method === 'GET' && await luckyDrawRoutes.handle('GET', route, null, res)) return undefined; // D526 CODM lucky draw
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
@@ -2473,9 +2559,11 @@ export function createStudioServer(opts) {
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
     if (await camPop.handle('POST', route, body, res)) return undefined; // D487
     if (await autoScenes.handle('POST', route, body, res)) return undefined; // D511
+    if (await autoTheme.handle('POST', route, body, res)) return undefined; // D523 stream theme
     if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await moveLayers.handle('POST', route, body, res)) return undefined; // MV1 Move layers
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
+    if (chatLayerRoutes && await chatLayerRoutes.handle('POST', route, body, res)) return undefined; // D535 chat layer
     if (trLooks && await trLooks.handle('POST', route, body, res)) return undefined; // D517 L1
     if (fxLooks && await fxLooks.handle('POST', route, body, res)) return undefined; // D517 L2
     if (chatLooks && await chatLooks.handle('POST', route, body, res)) return undefined; // D517 L3
@@ -2485,6 +2573,8 @@ export function createStudioServer(opts) {
     if (assistantRoutes && await assistantRoutes.handle('POST', route, body, res)) return undefined; // D518 Ask AI
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
+    if (await wordSlamRoutes.handle('POST', route, body, res)) return undefined; // D522 Chat Word Slam
+    if (await luckyDrawRoutes.handle('POST', route, body, res)) return undefined; // D526 CODM lucky draw
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;
@@ -2589,6 +2679,8 @@ export function createStudioServer(opts) {
     } // BD7b
     if (route === '/ui/api/clips/again') return clipsAgain(res, body);
     if (route === '/ui/api/clips/make') return clipsMake(res, body);
+    if (route === '/ui/api/recordings/report/retry') return recordingsRetry(res, body);
+    if (route === '/ui/api/recordings/report/delete') return recordingsDelete(res, body);
     if (route === '/ui/api/tasks/stop') return stopTasks(res);
     if (route === '/ui/api/tasks/control') return taskControl(res, body); // D442
     if (route === '/ui/api/updates/apply') {
@@ -2943,6 +3035,15 @@ export function createStudioServer(opts) {
       if (cur.state !== 'waiting' && cur.state !== 'failed') return json(res, 409, { error: 'not-removable', state: cur.state });
       q.patch(body.id, { state: 'dropped', reason: 'dropped-by-user', nextAt: null });
       return json(res, 200, { ok: true, state: 'dropped' });
+    }
+    if (route === '/ui/api/posts/proof/retry') {
+      // D530: Retry on a "Not on Instagram" row posts the Reel again; "Check again" on a "Not on YouTube" row asks again at
+      // the next check. Only for a post its platform said is not there; refused while live or unreadable (fail closed).
+      if (typeof body.key !== 'string' || body.key.length > 80 || Object.keys(body).some((k) => k !== 'key') || typeof opts.dataDir !== 'string') return json(res, 400, { error: 'bad-params' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      const r = retryMissing(opts.dataDir, body.key, { nowMs: now(), igQueue: createInstagramQueue(path.join(opts.dataDir, 'posting', IG_QUEUE_NAME)), ytQueue: createUploadQueue(path.join(opts.dataDir, 'posting', QUEUE_NAME)) });
+      return r.ok ? json(res, 200, r) : json(res, r.error === 'bad-params' ? 400 : 409, r);
     }
     if (route === '/ui/api/posts/schedule/instagram-now') {
       // Scheduling manager: "Post now" / "Retry" for a clip already waiting in the Instagram queue (the same call as the posting

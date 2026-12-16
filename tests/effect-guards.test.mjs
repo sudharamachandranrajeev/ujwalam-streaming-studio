@@ -40,12 +40,13 @@ describe('config as data', () => {
     for (const [id, e] of Object.entries(c.effects)) {
       assert.ok(e.durationSource && e.cooldownSource, `${id} has legacy sources`);
       // D493 live game effects and D495 mission effects are new (ported from the approved labs, no legacy twin): their
-      // timing is unverified until a real stream; every other effect copies legacy
-      const isNew = id.startsWith('lfx-') || id.startsWith('mil-') || id.startsWith('el-') || id === 'chat-spotlight' || id === 'chat-spotlight-pin';
+      // timing is unverified until a real stream; every other effect copies legacy. D526 lucky draw cards are new too.
+      const isNew = id.startsWith('lfx-') || id.startsWith('mil-') || id.startsWith('el-') || id.startsWith('lucky-draw-') || id === 'chat-spotlight' || id === 'chat-spotlight-pin';
       assert.equal(e.status.timing, isNew ? 'unverified' : 'legacy', id);
       if (id.startsWith('lfx-')) assert.match(e.durationSource, /^D(493|504|506): /, id);
       if (id.startsWith('mil-')) assert.match(e.durationSource, /^D(495|500) /, id);
       if (id.startsWith('el-')) assert.match(e.durationSource, /^D521: /, id);
+      if (id.startsWith('lucky-draw-')) assert.match(e.durationSource, /^D526 /, id);
       if (id === 'chat-spotlight' || id === 'chat-spotlight-pin') assert.match(e.durationSource, /^D507: /, id);
     }
     assert.equal(c.budget.status, 'unverified');

@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ujwalam-host: device hot-plug watcher and the test capture source. See device_watch.h.
 #include "device_watch.h"
+#include "platform_ids.h"
 #include "log.h"
 
-#include <windows.h>
+#include "compat_win32.h"
 
+#ifdef _WIN32
 #include <cfgmgr32.h>
+#else
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/inotify.h>
+#endif
 
 #include <obs.h>
 #include <util/platform.h>
@@ -18,6 +25,7 @@ namespace devwatch {
 
 namespace {
 
+#ifdef _WIN32
 // Interface classes (ks.h / ksmedia.h / mmdeviceapi.h values, written out so no extra header is needed).
 const GUID kClasses[] = {
 	{0x65E8773D, 0x8F56, 0x11D0, {0xA3, 0xB9, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96}}, // KSCATEGORY_CAPTURE
@@ -51,6 +59,7 @@ DWORD CALLBACK cm_callback(HCMNOTIFICATION, PVOID ctx, CM_NOTIFY_ACTION action, 
 							  : std::string());
 	return ERROR_SUCCESS;
 }
+#endif
 
 uint64_t now_ms()
 {
@@ -63,6 +72,36 @@ Watcher::Watcher(OnChange on_change, uint32_t quiet_ms, uint32_t max_wait_ms)
 	: on_change_(std::move(on_change)), quiet_ms_(quiet_ms), max_wait_ms_(max_wait_ms)
 {
 	th_ = std::thread([this] { run(); });
+#ifndef _WIN32
+	// Linux (D529): /dev/video* nodes appear and disappear with USB capture cards and cameras. Sound devices are
+	// followed by PipeWire itself (the pulse source reconnects on its own).
+	inotify_fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (inotify_fd_ < 0 || pipe2(wake_, O_CLOEXEC) != 0 || inotify_add_watch(inotify_fd_, "/dev", IN_CREATE | IN_DELETE) < 0) {
+		error_ = std::string("inotify on /dev: ") + strerror(errno);
+	} else {
+		ino_th_ = std::thread([this] {
+			SetThreadDescription(GetCurrentThread(), L"ujw: dev inotify");
+			alignas(inotify_event) char buf[4096];
+			pollfd fds[2] = {{inotify_fd_, POLLIN, 0}, {wake_[0], POLLIN, 0}};
+			// Blocks in poll until /dev changes or stop() writes to the wake pipe.
+			while ((poll(fds, 2, -1) >= 0 || errno == EINTR) && !fds[1].revents) {
+				const ssize_t n = fds[0].revents ? read(inotify_fd_, buf, sizeof buf) : 0;
+				for (ssize_t off = 0; n > 0 && off < n;) {
+					auto *ev = reinterpret_cast<inotify_event *>(buf + off);
+					if (ev->len && strncmp(ev->name, "video", 5) == 0) {
+						if (ev->mask & IN_DELETE)
+							poke(std::string("/dev/") + ev->name);
+						else
+							poke();
+					}
+					off += (ssize_t)sizeof(inotify_event) + ev->len;
+				}
+			}
+		});
+	}
+	hlog::info("device watcher: /dev video nodes %s%s%s", ino_th_.joinable() ? "watched" : "not watched",
+		   error_.empty() ? "" : "; ", error_.c_str());
+#else
 	for (const GUID &g : kClasses) {
 		CM_NOTIFY_FILTER f = {};
 		f.cbSize = sizeof f;
@@ -80,6 +119,7 @@ Watcher::Watcher(OnChange on_change, uint32_t quiet_ms, uint32_t max_wait_ms)
 	}
 	hlog::info("device watcher: %zu of %zu interface classes watched%s%s", regs_.size(), std::size(kClasses),
 		   error_.empty() ? "" : "; ", error_.c_str());
+#endif
 }
 
 Watcher::~Watcher()
@@ -90,8 +130,22 @@ Watcher::~Watcher()
 void Watcher::stop()
 {
 	// Unregister first (waits for running callbacks; they only poke), then end the thread.
+#ifdef _WIN32
 	for (void *h : regs_)
 		CM_Unregister_Notification((HCMNOTIFICATION)h);
+#else
+	if (wake_[1] >= 0) {
+		const char c = 1;
+		(void)!write(wake_[1], &c, 1);
+	}
+	if (ino_th_.joinable())
+		ino_th_.join();
+	for (int *fd : {&inotify_fd_, &wake_[0], &wake_[1]})
+		if (*fd >= 0) {
+			close(*fd);
+			*fd = -1;
+		}
+#endif
 	regs_.clear();
 	{
 		std::lock_guard<std::mutex> lk(m_);
@@ -235,7 +289,7 @@ void *cap_create(obs_data_t *s, obs_source_t *src)
 	f->src = src;
 	{
 		std::lock_guard<std::mutex> lk(f->m);
-		activate(f, obs_data_get_string(s, "video_device_id"));
+		activate(f, obs_data_get_string(s, platids::kCameraDeviceKey));
 	}
 	f->th = std::thread([f]() {
 		SetThreadDescription(GetCurrentThread(), L"ujw: test capture");
@@ -284,7 +338,7 @@ void cap_update(void *p, obs_data_t *s)
 {
 	auto *f = static_cast<FakeCapture *>(p);
 	std::lock_guard<std::mutex> lk(f->m);
-	activate(f, obs_data_get_string(s, "video_device_id"));
+	activate(f, obs_data_get_string(s, platids::kCameraDeviceKey));
 }
 
 const char *cap_name(void *)

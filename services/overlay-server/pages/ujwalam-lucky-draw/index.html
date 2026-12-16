@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam CODM lucky draw (D526): free stream points chat games. One full-canvas transparent layer per canvas.
+     The server (services/overlay-server/lucky-draw.mjs) runs the games, claims the guards region and sends its rect
+     for both canvases; this page only draws three cards: the supply drop (a crate lands, opens, light beams rise and an
+     item card comes up in its rarity colour), the prediction panel, and the points toast. Every card carries the
+     free-entry note. Query: canvas=h|v  sbHost=127.0.0.1  sbPort=<feed port>  sbPath=/  clock=manual (tests)
+     preview=<base64url JSON list of up to 4 frames> previewEvery=1000..15000 (headless renders; the feed stays shut).
+     Safe DOM only (textContent, zero innerHTML), CSS theme tokens only, entrances < 600 ms, exits < 400 ms, no
+     flashes. V keeps the top 220 px, bottom 420 px and right 140 px of 1080x1920 free (clamped here as well). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lucky Draw</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="/_ujwalam/overlay-themes.css">
+<script src="/_ujwalam/theme-follow.js"></script>
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  :root {
+    --ld-accent: var(--ember);
+    --ld-font-display: var(--font-display, sans-serif);
+    --ld-font-hud: var(--font-hud, sans-serif);
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  .ld-root { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .ld-area { position: absolute; display: flex; align-items: stretch; justify-content: stretch; }
+  .ld-card {
+    position: relative; flex: 1; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
+    padding: 0.5em 0.65em 0.4em; gap: 0.35em; border-radius: 0.35em;
+    background: linear-gradient(160deg, color-mix(in srgb, var(--soot) 90%, transparent), color-mix(in srgb, var(--ink-shadow) 92%, transparent));
+    border: 0.08em solid color-mix(in srgb, var(--ld-accent) 70%, var(--steel));
+    box-shadow: 0 0.25em 0.8em color-mix(in srgb, var(--ink-shadow) 70%, transparent), inset 0 0 1.2em color-mix(in srgb, var(--ld-accent) 14%, transparent);
+    will-change: transform, opacity;
+  }
+  .ld-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5em; }
+  .ld-title { font-family: var(--ld-font-display); font-weight: 800; font-size: 1.15em; letter-spacing: 0.06em; color: var(--ink); white-space: nowrap; }
+  .ld-tag { font-family: var(--ld-font-hud); font-size: 0.7em; letter-spacing: 0.12em; color: var(--ld-accent); white-space: nowrap; }
+  .ld-body { position: relative; flex: 1; display: flex; gap: 0.6em; min-height: 0; }
+  .ld-note {
+    font-family: var(--ld-font-hud); font-size: 0.58em; letter-spacing: 0.04em; line-height: 1.25; color: var(--dust);
+    border-top: 0.06em solid color-mix(in srgb, var(--steel) 60%, transparent); padding-top: 0.3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* supply drop: crate stage (left) and item card (right) */
+  .ld-stage { position: relative; flex: 0 0 42%; overflow: hidden; border-radius: 0.25em;
+    background: radial-gradient(ellipse at 50% 92%, color-mix(in srgb, var(--ld-accent) 22%, transparent), transparent 70%); }
+  .ld-beam { position: absolute; bottom: 22%; width: 14%; height: 78%; transform-origin: 50% 100%; opacity: 0;
+    background: linear-gradient(0deg, color-mix(in srgb, var(--ld-accent) 85%, transparent), transparent); border-radius: 0.3em 0.3em 0 0; filter: blur(0.06em); }
+  .ld-beam.b1 { left: 43%; width: 14%; }
+  .ld-beam.b2 { left: 27%; width: 9%; height: 60%; }
+  .ld-beam.b3 { left: 64%; width: 9%; height: 66%; }
+  .ld-crate { position: absolute; left: 22%; right: 22%; bottom: 10%; height: 38%; }
+  .ld-crate-box { position: absolute; inset: 22% 0 0 0; border-radius: 0.12em;
+    background: repeating-linear-gradient(90deg, var(--olive) 0 18%, color-mix(in srgb, var(--olive) 70%, var(--soot)) 18% 20%);
+    border: 0.07em solid var(--brass-deep); box-shadow: inset 0 -0.2em 0 color-mix(in srgb, var(--soot) 40%, transparent); }
+  .ld-crate-band { position: absolute; left: 0; right: 0; top: 45%; height: 16%; background: var(--bus-yellow); opacity: 0.85; }
+  .ld-crate-lid { position: absolute; left: -4%; right: -4%; top: 0; height: 26%; border-radius: 0.12em 0.12em 0.04em 0.04em;
+    background: linear-gradient(180deg, var(--brass), var(--brass-deep)); border: 0.06em solid var(--brass-deep); transform-origin: 8% 100%; }
+  .ld-chute { position: absolute; left: 50%; bottom: 100%; width: 0.06em; height: 120%; background: var(--steel); transform: translateX(-50%); opacity: 0.7; }
+  .ld-item { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 0.25em; min-width: 0;
+    padding: 0.35em 0.5em; border-radius: 0.25em; opacity: 0;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--ld-accent) 22%, var(--soot)), color-mix(in srgb, var(--soot) 92%, transparent));
+    border: 0.08em solid var(--ld-accent); }
+  .ld-rarity { font-family: var(--ld-font-hud); font-size: 0.68em; letter-spacing: 0.18em; color: var(--ld-accent); }
+  .ld-item-name { font-family: var(--ld-font-display); font-weight: 800; font-size: 1.12em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ld-points { font-family: var(--ld-font-hud); font-size: 0.85em; color: var(--ink); }
+  .ld-who { font-family: var(--ld-font-hud); font-size: 0.62em; color: var(--dust); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ld-shout { position: absolute; left: 0; right: 0; bottom: 0; padding: 0.18em 0.5em; opacity: 0;
+    font-family: var(--ld-font-display); font-weight: 800; font-size: 0.72em; letter-spacing: 0.08em; color: var(--soot); background: var(--ld-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* prediction panel */
+  .ld-how { font-family: var(--ld-font-hud); font-size: 0.72em; color: var(--dust); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ld-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3em; flex: 1; }
+  .ld-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.4em; padding: 0.2em 0.45em; border-radius: 0.2em;
+    background: color-mix(in srgb, var(--steel) 22%, transparent); border: 0.05em solid color-mix(in srgb, var(--steel) 60%, transparent); }
+  .ld-chip.hit { border-color: var(--ld-accent); background: color-mix(in srgb, var(--ld-accent) 26%, transparent); }
+  .ld-chip-name { font-family: var(--ld-font-display); font-weight: 700; font-size: 0.82em; color: var(--ink); white-space: nowrap; }
+  .ld-chip-n { font-family: var(--ld-font-hud); font-size: 0.82em; color: var(--ld-accent); }
+  .ld-result { font-family: var(--ld-font-display); font-weight: 800; font-size: 0.95em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* points toast: a short strip at the top of the area */
+  .ld-area.toast { align-items: flex-start; }
+  .ld-area.toast .ld-card { flex: 0 1 auto; width: 100%; padding: 0.35em 0.6em; }
+  .ld-toast-line { font-family: var(--ld-font-display); font-weight: 800; font-size: 1em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .v .ld-how, .v .ld-who { display: none; }
+</style>
+</head>
+<body>
+<div class="ld-root" id="ld-root"></div>
+<script src="luckydraw.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 #include "log.h"
 #include "rpc_server.h"
 
-#include <windows.h>
+#include "compat_win32.h"
 
 #include <filesystem>
 #include <fstream>
@@ -19,6 +19,7 @@ const int kDelaysMs[] = {50, 100, 200, 400}; // 4 waits = 5 tries (api/client.mj
 
 enum class Try { Ok, Refused, Reset, Fail };
 
+#ifdef _WIN32
 std::wstring widen(const std::string &s)
 {
 	if (s.empty())
@@ -29,6 +30,8 @@ std::wstring widen(const std::string &s)
 	return w;
 }
 
+#endif
+
 void wipe(std::string &s)
 {
 	if (!s.empty())
@@ -36,10 +39,13 @@ void wipe(std::string &s)
 	s.clear();
 }
 
+#ifdef _WIN32
 bool is_reset(DWORD e)
 {
 	return e == ERROR_BROKEN_PIPE || e == ERROR_NO_DATA || e == ERROR_PIPE_NOT_CONNECTED;
 }
+
+#endif
 
 // Reads event-core's system.json: { pipe, pid, startedAt }. false if absent, unreadable or not the expected shape.
 bool read_system_file(const std::string &file, std::string &pipe, unsigned long &pid, std::string &err)
@@ -67,6 +73,7 @@ bool read_system_file(const std::string &file, std::string &pipe, unsigned long 
 	return true;
 }
 
+#ifdef _WIN32
 // Waits for an overlapped operation on h. Returns false with *e set on failure or timeout (the I/O is cancelled).
 bool wait_io(HANDLE h, OVERLAPPED &ov, BOOL started, DWORD &n, DWORD timeout_ms, DWORD &e)
 {
@@ -199,6 +206,7 @@ Try attempt(const std::string &pipe, unsigned long pid, const std::string &token
 	result = *res;
 	return done(Try::Ok);
 }
+#endif
 
 } // namespace
 
@@ -338,6 +346,17 @@ json::Value Panic::notify_core(const std::string &reason)
 		hlog::warn("panic: event-core not told (no system file or system token in the host config)");
 		return r;
 	}
+#ifndef _WIN32
+	// Linux (D529): event-core opens its system pipe on Windows only, so it is not told. The host's own panic (every
+	// browser layer hidden, effect.fire refused) applies as on Windows.
+	(void)reason;
+	(void)next_id;
+	r.set("ok", false);
+	r.set("reason", "not-on-linux");
+	r.set("attempts", 0);
+	hlog::warn("panic: event-core not told (its system pipe is not available on Linux yet); the host's panic applies");
+	return r;
+#else
 	int attempts = 0;
 	std::string err;
 	for (int i = 0; i < 5; i++) {
@@ -371,4 +390,5 @@ json::Value Panic::notify_core(const std::string &reason)
 	r.set("attempts", attempts);
 	hlog::warn("panic: event-core not reached after %d attempt(s): %s", attempts, err.c_str());
 	return r;
+#endif
 }

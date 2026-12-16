@@ -43,13 +43,20 @@ import statistics
 import sys
 
 import beatdrop_fx as bfx
-from clip_common import CLIP_DATA, ClipError, NotStarted, load_json, on_air  # NotStarted: re-exported (beatdrop.NotStarted)
+from clip_common import CLIP_DATA, ClipError, NotStarted, current_steps, load_json, on_air, step_detail  # NotStarted: re-exported (beatdrop.NotStarted)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(CLIP_DATA, "beatdrop.json")
 GAMES = os.path.normpath(os.path.join(_HERE, "..", "..", "data", "games"))
 PLAN = "beatdrop-plan.json"
 GRAPH = "beatdrop-graph.txt"
+# D532: the BeatDrop job's steps in order, in plain words (clip_common.Steps; the task shows "2 of 10 steps" and the
+# step's words). Before, the job printed one made-up "0 of 1" line and then nothing for up to 35 minutes of planning.
+MAKE_STEPS = (("kills", "Reading your kills and the recordings"), ("music", "Picking the music"),
+              ("beats", "Finding the song's beats"), ("plan", "Planning the cuts"),
+              ("footage", "Checking the footage for flashes"), ("prepare", "Getting the titles and effects ready"),
+              ("h", "Making the H video"), ("v", "Making the V video"), ("check", "Checking the videos for flashes"),
+              ("save", "Checking and saving the montage"))
 
 
 def load_config(path=None):
@@ -943,11 +950,55 @@ def summary(pl):
 
 LUMA_CACHE = "beatdrop-luma.json"
 PROBE_FILE = "beatdrop-probe.rgb"
+SCAN_CACHE = "beatdrop-scan-cache"  # D534: the footage flash scans of this run's recording(s), one .npy per span
 
 
 class OnAir(ClipError):
     """A stream or recording started (or that cannot be told) during a BeatDrop step: the whole job stops."""
 _LIN = [(c / 255 / 12.92) if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in range(256)]
+
+# D534 (speed plan, user 2026-12-14): the brightness probes and footage scans decode on the GPU (NVDEC through CUDA)
+# while off air, as the detector pass does (frame_reader.decode_argv, 2026-11-18 evidence): the frames are downloaded
+# and repacked nv12 -> yuv420p (lossless) before the same area scale, so the values are the CPU path's (checked by
+# tests/py/test_beatdrop_speed.py). A GPU run that fails (no NVIDIA GPU, a 10-bit file, a driver error) is made again
+# on the CPU at once and the rest of the job stays on the CPU. Test runs (UJWALAM_HEADLESS=1), the watchdog's safe
+# retry and on air: CPU only (frame_reader.default_gpu_ok).
+_GPU_STATE = {"broken": None}  # the first GPU failure's reason, or None
+
+
+def luma_decoders():
+    """("cuda", "cpu") while the GPU may decode (off air, not a test run, no GPU failure yet in this process); else
+    ("cpu",)."""
+    import frame_reader as fr  # noqa: PLC0415
+    try:
+        ok = _GPU_STATE["broken"] is None and fr.default_gpu_ok()
+    except Exception:  # noqa: BLE001 - an unknown state decodes on the CPU
+        ok = False
+    return ("cuda", "cpu") if ok else ("cpu",)
+
+
+def _hw_input(decoder):
+    """(input args, filter prefix) of a decoder: CUDA keeps the frames on the GPU until the prefix downloads them
+    (nv12 repacked to yuv420p: bit-identical to the CPU decoder's frames)."""
+    if decoder == "cuda":
+        return ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], "hwdownload,format=nv12,format=yuv420p,"
+    if decoder != "cpu":
+        raise ValueError(f"unknown decoder {decoder}")
+    return [], ""
+
+
+def _run_decoders(make_argv, decoders, run):
+    """Runs make_argv(decoder) with each decoder in turn until one exits 0 (or is stopped for air) -> (result,
+    decoder). A failed GPU run marks the GPU broken for the rest of the process (the next calls go to the CPU)."""
+    from clip_common import STOPPED_RC  # noqa: PLC0415
+    r = None
+    for d in decoders:
+        r = run(make_argv(d))
+        if r.returncode == 0 or r.returncode == STOPPED_RC or d == "cpu":
+            return r, d
+        _GPU_STATE["broken"] = f"GPU decode failed (exit {r.returncode}): " + (r.stderr or "")[-160:]
+        print(f"beatdrop: {_GPU_STATE['broken']}; the brightness checks decode on the CPU", file=sys.stderr)
+    return r, decoders[-1] if decoders else "cpu"
 
 
 class LumaProbe:
@@ -957,9 +1008,11 @@ class LumaProbe:
 
     W, H = 16, 9
 
-    def __init__(self, ffmpeg, recording, cache_dir, fps=10, stop=None):
+    def __init__(self, ffmpeg, recording, cache_dir, fps=10, stop=None, decoders=None):
         import json  # noqa: PLC0415
         self.ffmpeg, self.recording, self.fps, self.stop = ffmpeg, recording, float(fps), stop
+        self.decoders = tuple(decoders) if decoders else None  # None: luma_decoders() at each probe (D534)
+        self.saved = 0  # values in the cache file as last read or written (save() writes only when there are more)
         self.dir = cache_dir
         st = os.stat(recording)
         # "grid": the cache holds each probe's 16x9 luminance grid (R1 phase 6b); a cache of plain means is probed again
@@ -971,6 +1024,7 @@ class LumaProbe:
                 doc = json.load(f)
             if doc.get("key") == self.key:
                 self.values = dict(doc["values"])
+                self.saved = len(self.values)
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -991,10 +1045,15 @@ class LumaProbe:
             return self.values[q]
         n = self.W * self.H * 3
         out = os.path.join(self.dir, PROBE_FILE)
+
+        def argv(decoder):
+            hw, pre = _hw_input(decoder)
+            return [self.ffmpeg, "-v", "error", "-nostdin", "-y"] + hw + [
+                "-ss", f"{int(q) / self.fps:.3f}", "-i", self.recording, "-an", "-sn", "-frames:v", "1",
+                "-vf", f"{pre}scale={self.W}:{self.H}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", out]
         # through run_tool with the job's stop= (D415 review): a stream starting during a probe ends the job
-        r = run_tool([self.ffmpeg, "-v", "error", "-nostdin", "-y", "-ss", f"{int(q) / self.fps:.3f}", "-i",
-                      self.recording, "-an", "-sn", "-frames:v", "1", "-vf", f"scale={self.W}:{self.H}:flags=area",
-                      "-f", "rawvideo", "-pix_fmt", "rgb24", out], timeout=120, stop=self.stop, poll_sec=0.5)
+        r, _ = _run_decoders(argv, self.decoders or luma_decoders(),
+                             lambda a: run_tool(a, timeout=120, stop=self.stop, poll_sec=0.5))
         try:
             with open(out, "rb") as f:
                 fr = f.read()[:n]
@@ -1011,16 +1070,22 @@ class LumaProbe:
         if r.returncode != 0 or len(fr) < n:
             raise ClipError("beatdrop: the brightness probe of the recording failed: " + (r.stderr or "")[-200:])
         self.probes += 1
+        step_detail(f"brightness check {self.probes}")  # D532: each probe is short, so no heartbeat ever fires
         v = [round(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]], 4)
              for j in range(0, n, 3)]
         self.values[q] = v
         return v
 
     def save(self):
+        """Writes the cache when it has new values (D534: called after the plan and again after the footage guard,
+        whose swaps probe too)."""
         import json  # noqa: PLC0415
+        if len(self.values) <= self.saved and os.path.isfile(self.cache):
+            return
         os.makedirs(os.path.dirname(self.cache), exist_ok=True)
         with open(self.cache, "w", encoding="utf-8") as f:
             json.dump({"key": self.key, "values": self.values}, f)
+        self.saved = len(self.values)
 
 
 def grid_windows(grid, w, h):
@@ -1099,9 +1164,10 @@ def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out
 
 
 def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name, wd, spans, res, rec_key,
-                       argv_key, on, poll_sec, **kw):
+                       argv_key, on, poll_sec, note="making the BeatDrop montage", **kw):
     """D476: one BeatDrop cut rendered with its smooth slow-motion spans; a render that fails with them (not stopped
-    for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess."""
+    for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess.
+    note (D532): the step's words beside the seconds made ("Making the V video")."""
     import clip_slowmo as slowmo  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool, warn_line  # noqa: PLC0415
     for sm in ([spans, None] if spans else [None]):
@@ -1110,7 +1176,7 @@ def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, pa
         res[argv_key] = argv
         # D502: seconds of the cut made, as a progress line every 2 s (the task showed nothing for a whole render)
         r = run_tool(argv, cwd=wd, watch=part_name, stall_sec=300, stop=on, poll_sec=poll_sec,
-                     progress={"stage": "montage", "total": float(pl["total"]), "note": "making the BeatDrop montage"})
+                     progress={"stage": "montage", "total": float(pl["total"]), "note": note})
         if r.returncode in (0, STOPPED_RC) or not sm:
             return r
         print("beatdrop: the render with smooth slow motion failed; made again with frames repeated", file=sys.stderr)
@@ -1349,6 +1415,9 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
     cfg = with_kill_fx(with_slow_motion(cfg or load_config(), data_dir), data_dir)
+    from beatdrop_title3d import SHARED_KEY  # noqa: PLC0415
+    if data_dir and SHARED_KEY not in cfg:  # D534: the 3D title and kill fx renders shared by every run
+        cfg = dict(cfg, **{SHARED_KEY: os.path.join(os.path.abspath(data_dir), "clips", "cache")})
     res = {"status": STOPPED_ON_AIR, "reason": "a stream or recording is on (or that cannot be told)", "plan": None,
            "music": None, "returncode": None, "stderr": "", "file": None, "argv": None, "flash": None,
            "summary": None, "v": None}
@@ -1408,7 +1477,9 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                                file=None, v=None)
             finally:  # BD5: the titles' ASS (it holds the profile names), fonts and tracking file go on every path
                 import beatdrop_titles as bt  # noqa: PLC0415
+                import clip_slowmo as slowmo  # noqa: PLC0415
                 bt.cleanup(wd)
+                slowmo.span_cache_clear(wd)  # D534: the smooth spans kept for the flash replan go with the job
             res.pop("part", None)
             res.pop("vpart", None)
             if res["status"] not in (STOPPED_ON_AIR, NOT_STARTED, NO_MUSIC) and write_render is not None:
@@ -1456,21 +1527,34 @@ def _zigzag_ends(series, threshold, darker):
     return out
 
 
-def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=None):
+def footage_luma_argv(ffmpeg, recording, start, dur, sample, out_file, graph=None, decoder="cpu"):
+    """The footage scan's ffmpeg argv (footage_luma). decoder "cuda" (D534): NVDEC, the frames downloaded and repacked
+    to yuv420p before the graph, so the scan reads the CPU decoder's pixels."""
+    w, h = int(sample["width"]), int(sample["height"])
+    hw, pre = _hw_input(decoder)
+    if graph and pre:
+        graph = graph.replace("[0:v]", "[0:v]" + pre, 1)
+    return ([ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", "2"] + hw
+            + ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", recording, "-an", "-sn"]
+            + (["-filter_complex", f"{graph};[vout]fps=60,scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
+               else ["-vf", f"{pre}fps=60,scale={w}:{h}:flags=area"])
+            + ["-f", "rawvideo", "-pix_fmt", "rgb24", out_file])
+
+
+def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=None, decoders=None, name="footage-scan"):
     """The footage's relative luminance in [start, start + dur) of the recording at 60 fps, per checker window (the
     whole frame and the 25 one-third windows of flash-detect.mjs regionWindows, at the checker's `sample` size): a list
     of 26 lists of values, one per frame. One small ffmpeg decode (below normal, no window, the job's stop).
     graph: a clip_render.layout_graph ([0:v] to [vout]) applied first, so the V file's framing is scanned as rendered
-    (the checker scales every file to `sample`, whatever its shape)."""
+    (the checker scales every file to `sample`, whatever its shape). decoders (D534): None = luma_decoders() (the GPU
+    off air, then the CPU); name: the raw file's name in wd (the H and V scans run side by side)."""
     import numpy as np  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
     w, h = int(sample["width"]), int(sample["height"])
-    out_file = os.path.join(wd, "footage-scan.rgb")
-    r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", "2", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
-                  "-i", recording, "-an", "-sn"]
-                 + (["-filter_complex", f"{graph};[vout]fps=60,scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
-                    else ["-vf", f"fps=60,scale={w}:{h}:flags=area"])
-                 + ["-f", "rawvideo", "-pix_fmt", "rgb24", out_file], timeout=300, stop=stop, poll_sec=0.5)
+    out_file = os.path.join(wd, name + ".rgb")
+    r, _ = _run_decoders(lambda d: footage_luma_argv(ffmpeg, recording, start, dur, sample, out_file, graph, d),
+                         tuple(decoders) if decoders else luma_decoders(),
+                         lambda a: run_tool(a, timeout=300, stop=stop, poll_sec=0.5))
     try:
         if r.returncode == STOPPED_RC:
             raise OnAir("a stream or recording started during the footage flash scan")
@@ -1496,18 +1580,19 @@ def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=Non
     return [lum[:, y:y + b, x:x + a].mean(axis=(1, 2)).tolist() for x, y, a, b in wins]
 
 
-def footage_scan(pl, scan, fl):
+def footage_scan(pl, scan, fl, label=""):
     """The montage's own transitions before any effect, counted as the checker counts them: every piece's footage laid
     on the output timeline in order (speed applied: a slowed piece repeats frames), one luminance series per checker
     window, then the checker's zigzag. The cuts are in it as the footage meets them. -> one list of output frames per
     window (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> footage_luma result. A speed ramp
-    is not applied (the render check stays)."""
+    is not applied (the render check stays). label (D532): what this scan is for, before "piece k of n" in the task."""
     fps = int(pl["fps"])
     series = []
-    for p in pl["pieces"]:
+    for k, p in enumerate(pl["pieces"], 1):
         a, b = float(p["src"]["start"]), float(p["src"]["end"])
         sp = float(p.get("speed") or 1.0)
         got = scan(a, max(1.0 / fps, b - a))
+        step_detail(f"{label}piece {k} of {len(pl['pieces'])}")
         while len(series) < len(got):
             series.append([])
         for k, vals in enumerate(got):
@@ -1622,20 +1707,97 @@ def busy_spans(per, fps, budget):
     return [(round(max(0.0, a - 0.1), 4), round(b + 0.1, 4)) for a, b in merged]
 
 
-def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
+class ScanCache:
+    """D534: the footage scans (footage_luma results) of this run kept on disk in wd/beatdrop-scan-cache, one float32
+    .npy (26 x frames: exactly the values footage_luma returns) per span, named by a hash of the file's identity (path,
+    size, mtime), the span, the sample size and the V framing. A flash replan (make() plans again) and a retake read
+    them instead of decoding the footage again. Never raises: an unreadable entry is scanned again."""
+
+    def __init__(self, wd):
+        self.dir = os.path.join(wd, SCAN_CACHE)
+        self.hits = self.misses = 0
+
+    @staticmethod
+    def file_id(path):
+        st = os.stat(path)
+        return [os.path.basename(path), st.st_size, int(st.st_mtime)]
+
+    def _path(self, ident, a, d, sample, graph):
+        import hashlib  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        raw = json.dumps([ident, round(a, 3), round(d, 3), int(sample["width"]), int(sample["height"]), graph or ""],
+                         separators=(",", ":"))
+        return os.path.join(self.dir, hashlib.sha1(raw.encode("utf-8")).hexdigest()[:24] + ".npy")
+
+    def get(self, ident, a, d, sample, graph):
+        import numpy as np  # noqa: PLC0415
+        p = self._path(ident, a, d, sample, graph)
+        try:
+            arr = np.load(p, allow_pickle=False)
+        except (OSError, ValueError):
+            self.misses += 1
+            return None
+        if arr.ndim != 2 or arr.shape[0] != 26:
+            self.misses += 1
+            return None
+        self.hits += 1
+        return [row.tolist() for row in arr]
+
+    def put(self, ident, a, d, sample, graph, out):
+        import numpy as np  # noqa: PLC0415
+        if len(out) != 26 or not out[0]:
+            return
+        p = self._path(ident, a, d, sample, graph)
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with open(p + ".part", "wb") as f:
+                np.save(f, np.asarray(out, dtype=np.float32), allow_pickle=False)
+            os.replace(p + ".part", p)
+        except OSError:
+            _drop(p + ".part")
+
+
+def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None, decoders=None, cache=True):
     """scan(start, dur) for footage_guard: the H file's 26 checker windows, then the V file's 26 (its source and layout
-    framing, as the V render cuts it) when vertical is on."""
+    framing, as the V render cuts it) when vertical is on. D534: the H and V decodes run side by side (two ffmpeg
+    children, below normal), on the GPU off air (luma_decoders), and each span's values are kept in the run's scan
+    cache (ScanCache) for a flash replan or a retake. scan.cache: the ScanCache (hits, misses) or None."""
     vgraph = None
     if vertical:
         from clip_render import layout_graph  # noqa: PLC0415
         fr = vertical["frame"]
         vgraph = layout_graph(vertical["layout"], vertical["iw"], vertical["ih"], int(fr["width"]), int(fr["height"]))
+    sc = ScanCache(wd) if cache else None
+    ids = {}
+
+    def ident(path):
+        if path not in ids:
+            try:
+                ids[path] = ScanCache.file_id(path)
+            except OSError:
+                ids[path] = None
+        return ids[path]
+
+    def one(path, a, d, graph, name):
+        key = ident(path) if sc else None
+        if key is not None:
+            got = sc.get(key, a, d, fl["sample"], graph)
+            if got is not None:
+                return got
+        out = footage_luma(ffmpeg, path, wd, a, d, fl["sample"], stop=stop, graph=graph, decoders=decoders, name=name)
+        if key is not None:
+            sc.put(key, a, d, fl["sample"], graph, out)
+        return out
 
     def scan(a, d):
-        out = footage_luma(ffmpeg, recording, wd, a, d, fl["sample"], stop=stop)
-        if vertical:
-            out = out + footage_luma(ffmpeg, vertical["src"], wd, a, d, fl["sample"], stop=stop, graph=vgraph)
-        return out
+        if not vertical:
+            return one(recording, a, d, None, "footage-scan-h")
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            fh = ex.submit(one, recording, a, d, None, "footage-scan-h")
+            fv = ex.submit(one, vertical["src"], a, d, vgraph, "footage-scan-v")
+            return fh.result() + fv.result()  # an OnAir or ClipError of either is raised here
+    scan.cache = sc
     return scan
 
 
@@ -1685,7 +1847,7 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=24):
             tried.add(i)
             continue
         cand["retakes"], cand["log"] = keep
-        cper = footage_scan(cand, scan_c, fl)
+        cper = footage_scan(cand, scan_c, fl, label=f"swap {tries} of up to {max_tries}, ")  # D532
         csc, cworst, cregion = score(cper)
         if csc < sc:
             pl, per, sc, worst, region = cand, cper, csc, cworst, cregion
@@ -1704,7 +1866,7 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=24):
                            + _split_at(forced, kills, fps))
             cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
                                             for a, b in spans])
-            cper = footage_scan(cand, scan_c, fl)
+            cper = footage_scan(cand, scan_c, fl, label=f"smoothing over {int(n)} frames, ")  # D532
             csc, cworst, cregion = score(cper)
             if csc < sc or (forced and csc <= sc):
                 pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
@@ -1766,6 +1928,7 @@ def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=
                 _drop(tmp)
                 break
             os.replace(tmp, path)
+            step_detail(f"measuring again after smoothing pass {len(spans)}", force=True)  # D532
             m = measure_fn(path)
             passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
                            "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
@@ -1928,10 +2091,12 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     import song_map as smod  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool, write_json_atomic  # noqa: PLC0415
     fl = cfg["flash"]
+    st = current_steps()  # D532: the job's steps (clipper.cmd_beatdrop); a caller without them reports nothing
 
     def check():
         if on():
             raise OnAir("on air")
+    st.go("music")
     if retake:  # BD7: the same song, the saved plan changed only where the retake names
         song, record = retake_song(data_dir, retake.get("music"), wd, max_sec, cfg, seed_parts, live=live)
         res["music"] = record
@@ -1946,22 +2111,36 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     check()
     probe = LumaProbe(ffmpeg, recording, wd, int(fl["lumaFps"]), stop=on)
     if retake:
+        st.go("plan", "changing the saved plan")
         pl = retake_plan(retake["plan"], retake["op"], moments_doc, cfg, piece=retake.get("piece"), luma=probe)
     else:
-        smap = smod.song_map(song["path"], song["root"], live=live)
+        st.go("beats")
+        import beat_this  # noqa: PLC0415 - D534: Settings > Clips 'Beats from the beat model'
+        beats_from, beat_note = beat_this.backend(data_dir)
+        smap = smod.song_map(song["path"], song["root"], live=live, beats_from=beats_from, beat_note=beat_note)
         check()
+        st.go("plan")
         pl = plan(moments_doc, smap, cfg, style=style, max_sec=max_sec, luma=probe)
     probe.save()
     check()
-    pl, _ = footage_guard(pl, footage_scanner(ffmpeg, recording, wd, fl, on, vertical), cfg, moments_doc=moments_doc,
-                          luma=probe)
+    st.go("footage")
+    t_scan = time.monotonic()
+    scanner = footage_scanner(ffmpeg, recording, wd, fl, on, vertical)
+    pl, _ = footage_guard(pl, scanner, cfg, moments_doc=moments_doc, luma=probe)
+    probe.save()  # D534: the guard's swaps probe too; a replan or retake reads them from the cache
+    sc = getattr(scanner, "cache", None)
+    print(f"beatdrop: brightness checks: {probe.probes} probe(s) decoded ({len(probe.values)} cached in all); footage "
+          f"scans: {sc.misses if sc else '?'} decoded, {sc.hits if sc else 0} from the cache "
+          f"({time.monotonic() - t_scan:.1f} s, decode {'+'.join(luma_decoders())})", file=sys.stderr)
     check()
+    st.go("prepare")
     if render_src and (why := clean_misfit(pl, src_offset)):  # final review L-b
         pl.setdefault("log", []).append(why)
         res["cleanDropped"] = why
         render_src, src_offset = None, 0.0
     hlayout = None
     if render_src:  # fix D (user 2026-12-10): crop and scale the clean picture's black bars away (no blur fill)
+        step_detail("measuring the clean picture's edges", force=True)
         hlayout, res["hFill"] = clean_fill(shift_src(pl, src_offset), ffmpeg, render_src, render_size, wd, cfg, frame,
                                            stop=on)
         if res["hFill"]:
@@ -1981,6 +2160,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         if not (retake and any(e.get("fn") == "hero-bw" for e in pl["effects"])):
             brand, player = bt.profile_names(profile or PROFILE_FILE, gid)
             bt.fill(pl, res["music"], brand, player, cfg, game)
+        step_detail("tracking the title onto the shot", force=True)
         bt.pin(shift_src(pl, src_offset) if render_src else pl, render_src or recording, ffmpeg, wd, frame, cfg, stop=on,
                crop=res["hFill"]["crop"] if res.get("hFill") else None)
         check()
@@ -2016,19 +2196,28 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             ref = rstyle.clip_colour(hsrc, render_pieces(hpl))
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
-        titles = bt.prepare(wd, pl, frame, cfg, game, stop=on) if titles_on else None
+        step_detail("the titles", force=True)
+        # D534: the V cut's 3D title lines render in the same Blender run (cache only; the V prepare finds them)
+        titles = bt.prepare(wd, pl, frame, cfg, game, stop=on,
+                            also=bt.title3d_jobs(_v_plan(pl), vertical["frame"], cfg, game) if vertical else ()
+                            ) if titles_on else None
+        step_detail("the kill effects", force=True)
         sprites = kill_fx(wd, pl, frame, cfg, on, "")
+        # D534: the RIFE backend when Settings > Clips 'Slow motion on graphics card' is on (and there)
+        smooth = slowmo.with_rife(slowmo.smooth_settings(), data_dir)
         if not on():
+            st.go("h", "smooth slow motion")
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
             spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, hsrc, render_pieces(hpl), frame, wd,
-                                                                   layout=hlayout, stop=on, tag="h-")
+                                                                   layout=hlayout, stop=on, tag="h-", s=smooth)
             r = _render_smooth_run(hpl, ffmpeg, hsrc, frame, encoder_args, audio_args, wav, name + ".part", wd,
-                                   spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
+                                   spans, res, "smoothSlowMotion", "argv", on, poll_sec, note=st.note() or "making the BeatDrop montage", lut=lut,
                                    audio_tracks=audio_tracks, titles=titles, realism=realism, sprites=sprites,
                                    layout=hlayout)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame
+            st.go("v", "titles and effects")
             vt = None
             if titles_on:
                 bt.cleanup(wd)
@@ -2042,12 +2231,14 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 # frame, over the V canvas design, not on the picture
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
                 vsprites = kill_fx(wd, vpl, vertical["frame"], cfg, on, "V ")
+                step_detail("smooth slow motion", force=True)
                 vspans, res["vSmoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, vertical["src"], render_pieces(vpl),
-                                                                         vertical["frame"], wd, stop=on, tag="v-")
+                                                                         vertical["frame"], wd, stop=on, tag="v-",
+                                                                         s=smooth)
                 # D476: the V canvas recording is already 9:16, no layout
                 rv = _render_smooth_run(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                         vname + ".part", wd, vspans, res, "vSmoothSlowMotion", "vargv", on, poll_sec,
-                                        lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism,
+                                        note=st.note() or "making the BeatDrop montage", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism,
                                         sprites=vsprites)
     finally:
         rreal.cleanup(wd)
@@ -2081,6 +2272,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             res["v"]["reason"] = f"V render: ffmpeg exited {rv.returncode}: " + (rv.stderr or "")[-300:]
     try:
         check()
+        st.go("check", "the H video")
         m = (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(part, on)
         check()
     except (OnAir, NotStarted):
@@ -2109,6 +2301,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     if vertical and res["v"]["reason"] is None:  # BD7: the V file measured on its own; only it is dropped on a fail
         try:
             check()
+            step_detail("the V video", force=True)
             mv = (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(vpart, on)
             check()
         except (OnAir, NotStarted):

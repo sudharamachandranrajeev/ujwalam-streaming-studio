@@ -98,7 +98,8 @@ describe('QML studio: Add scene > From a scenario (headless probe)', { skip }, (
     const r = await probe({ actions: ['scn-from-add-scene', ...WAIT, ...WAIT], sceneBuilderFlag: false });
     assert.equal(done(r.p)['scn-from-add-scene'], true, JSON.stringify(r.p.actions));
     assert.equal(r.sc.open, true);
-    assert.deepEqual(r.sc.cards, ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending', 'mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar', 'brb-highlights']);
+    assert.deepEqual(r.sc.cards, ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending', 'mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar', 'brb-highlights',
+      'gameplay-minimal', 'post-match-debrief', 'just-chatting', 'co-op-dual-cam', 'watch-party']); // theme packs TP2
     assert.ok(r.sc.labels.includes('Lobby / just chatting'));
     assert.equal(r.sc.selected, '');
     assert.equal(r.sc.canAdd, false);

@@ -85,6 +85,14 @@ export function pushLogEvent(events, ev) {
 }
 // Task files keep the structured events (logEvents); the text tail (logTail) is made from them on every read. A plain
 // string tail (older files) is dropped, never shown.
+/** D532: a task's work clock from untrusted input, or null: { atMs, ms (work time at atMs), held, startMs, aliveMs,
+ *  progressMs, stageMs (work times of the run's start, its last sign of life, its last new work, the stage's start),
+ *  typicalMs (the stage's usual work time) }. */
+function cleanWork(w) {
+  if (!w || typeof w !== 'object' || int(w.atMs) === null || int(w.ms) === null) return null;
+  return { atMs: int(w.atMs), ms: int(w.ms), held: w.held === true, startMs: int(w.startMs), aliveMs: int(w.aliveMs),
+    progressMs: int(w.progressMs), stageMs: int(w.stageMs), typicalMs: int(w.typicalMs) };
+}
 const cleanEvents = (evs) => (Array.isArray(evs) ? evs.map(cleanLogEvent).filter(Boolean).slice(-LOG_TAIL_LINES) : []);
 /** A clean task from untrusted input (a file or a caller), or null. */
 export function cleanTask(t, id = t?.id) {
@@ -104,6 +112,10 @@ export function cleanTask(t, id = t?.id) {
     stages: stages.length ? stages : null, stageText: cut(t.stageText, 60), unit: cut(t.unit, 16), activeAt: int(t.activeAt), progressAt: int(t.progressAt),
     measured: t.measured === false ? false : null, // false = this stage reports no progress while it works
     ...(int(t.queuePos) !== null ? { queuePos: int(t.queuePos) } : {}), // D502 Part 2: waiting queue order for "Do this next"
+    // D532: the job's work clock (record-clips.mjs workFields) and, while held, the state words shown instead of "Running"
+    ...(cleanWork(t.work) ? { work: cleanWork(t.work) } : {}),
+    ...(state === 'running' && cut(t.heldText, 60) ? { heldText: cut(t.heldText, 60) } : {}),
+    ...(cut(t.heldFor, 160) ? { heldFor: cut(t.heldFor, 160) } : {}), // "Held 38 min while a full-screen app ran"
     // D502: the process that writes this task (pid + when it started); a reader marks the task ended when it is gone
     ...(Number.isInteger(t.owner?.pid) && t.owner.pid > 0 ? { owner: { pid: t.owner.pid, startMs: int(t.owner.startMs) } } : {}),
     ...controlFields(t) };
@@ -266,14 +278,24 @@ export function createTiming(now = Date.now) {
     const p = progressOf(t);
     const start = Number.isFinite(t.startedAt) ? t.startedAt : null;
     const end = t.state === 'done' || t.state === 'failed' ? (t.updatedAt ?? n) : n;
-    const elapsedMs = start === null ? null : Math.max(0, end - start);
+    // D532: a task with a work clock counts only its work time (no queue wait, no hold, no sleep)
+    const wt = workAt(t, n);
+    const elapsedMs = wt !== null ? wt : start === null ? null : Math.max(0, end - start);
     let etaMs = null;
     if (t.state === 'running' && p !== null) {
-      const stage = t.stage ?? '';
+      // D532: a new unit is a new count (a BeatDrop's steps, then the seconds of its video), measured on the work clock
+      const stage = `${t.stage ?? ''}|${t.unit ?? ''}`;
+      const at = wt ?? n;
       let f = first.get(t.id);
-      if (!f || f.stage !== stage || p < f.p) { f = { stage, at: n, p }; first.set(t.id, f); }
-      etaMs = etaFrom(f, p, n);
+      if (!f || f.stage !== stage || p < f.p) { f = { stage, at, p }; first.set(t.id, f); }
+      // named steps are not equal in size: their count gives no time left (the stage's usual time below does)
+      etaMs = t.unit === 'step' ? null : etaFrom(f, p, at);
     } else first.delete(t.id);
+    // D532: no time left from the count yet (or none it can give): the stage's usual work time, less its time so far
+    if (t.state === 'running' && etaMs === null && wt !== null && Number.isFinite(t.work.typicalMs) && Number.isFinite(t.work.stageMs)) {
+      const left = t.work.typicalMs - (wt - t.work.stageMs);
+      etaMs = left > 0 ? Math.round(left) : null; // past its usual time: no made-up number
+    }
     return { progress: p, elapsedMs, etaMs };
   }
   function keep(ids) { for (const id of [...first.keys()]) if (!ids.has(id)) first.delete(id); }
@@ -315,9 +337,26 @@ export function parseTaskConfig(j) {
   return { stallAfterMs: v };
 }
 
-/** For a running task: { silentMs, stalled } (silence since the last progress line, else since it began); else nulls. */
+/** D532: a task's work time at now (ms), or null when it has no work clock. Held: the clock stands still. */
+export function workAt(t, now) {
+  const w = t?.work;
+  if (!w || !Number.isFinite(w.ms)) return null;
+  const moving = t.state === 'running' && !w.held && Number.isFinite(w.atMs);
+  return Math.max(0, w.ms + (moving ? Math.max(0, now - w.atMs) : 0));
+}
+
+/** For a running task: { silentMs, stalled } (silence since the last progress line, else since it began); else nulls.
+ *  D532: with a work clock, silentMs is work time since the last new work (a heartbeat is not new work) and stalled
+ *  counts from the last sign of life (heartbeats too); a held task has neither. */
 export function stallOf(t, now, stallAfterMs) {
   if (t?.state !== 'running') return { silentMs: null, stalled: false };
+  const wt = workAt(t, now);
+  if (wt !== null) {
+    if (t.work.held) return { silentMs: null, stalled: false };
+    const quiet = t.work.progressMs ?? t.work.startMs ?? 0;
+    const alive = Math.max(quiet, t.work.aliveMs ?? 0);
+    return { silentMs: Math.max(0, wt - quiet), stalled: t.measured !== false && Number.isFinite(stallAfterMs) && wt - alive >= stallAfterMs };
+  }
   const ref = t.progressAt ?? t.activeAt ?? t.startedAt;
   if (!Number.isFinite(ref)) return { silentMs: null, stalled: false };
   const silentMs = Math.max(0, now - ref);

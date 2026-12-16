@@ -63,7 +63,7 @@ Item {
     property int shownRows: 0
     property ListModel rowIds: ListModel {}
     property var rowById: ({})
-    readonly property var emptyRow: ({ key: "", head: false, title: "", targetText: "", stateText: "", reasonText: "", hhmm: "", whenText: "", state: "", btn: ({ move: false, remove: false, now: false, retry: false }), postText: "", text: "", count: 0, day: "" })
+    readonly property var emptyRow: ({ key: "", head: false, title: "", targetText: "", stateText: "", reasonText: "", hhmm: "", whenText: "", state: "", btn: ({ move: false, remove: false, now: false, retry: false }), postText: "", retryText: "", text: "", count: 0, day: "" })
     function rowOf(k) { const r = rowById[k]; return r !== undefined ? r : emptyRow }
 
     readonly property var targetModel: [{ value: "all", text: "All places" }, { value: "youtube-shorts", text: "YouTube Shorts" },
@@ -113,12 +113,39 @@ Item {
                 : "Storage: " + gbText(b.total || 0) + " used, " + gbText(b.removable || 0) + " can be freed in Settings > Storage.";
         });
     }
+    // ---- posting plan (D530): per platform what went out (marked and confirmed), what waits, what failed, how far ahead
+    // it is scheduled and when it runs out; one GET of the files-only plan with each load ----
+    property var plan: null
+    property var planRows: []
+    property string planStrip: ""
+    function planLines(p) {
+        const out = [];
+        out.push("Posted today: " + p.postedToday + " (" + p.confirmedToday + " confirmed) - this week: " + p.postedWeek + " (" + p.confirmedWeek + " confirmed)");
+        out.push(p.waiting + " waiting - " + p.untilText);
+        out.push(p.nextText + " - " + p.runsOutText);
+        return out;
+    }
+    function planProblem(p) {
+        const bits = [];
+        if (p.failed > 0) bits.push(p.failed + " failed" + (p.failedText ? ": " + p.failedText : ""));
+        if (p.missing > 0) bits.push(p.missing + " not on " + (p.platform === "instagram" ? "Instagram" : "YouTube") + " (see the rows marked Not on ...)");
+        return bits.join(". ");
+    }
+    function loadPlan() {
+        Api.get("ui/api/posts/plan", (ok, b) => {
+            if (!ok || !b) { plan = null; planRows = []; planStrip = ""; return }
+            plan = b;
+            planRows = (Array.isArray(b.platforms) ? b.platforms : []).map(p => ({ platform: p.platform, name: p.name, lines: planLines(p), problem: planProblem(p) }));
+            planStrip = String(b.stripText || "");
+        });
+    }
     // ---- reading ----
     function load() {
         if (loading) { again = true; return }
         loading = true;
         reads++;
         loadStorage();
+        loadPlan();
         Api.get("ui/api/posts/schedule/list", (ok, b, err) => {
             loading = false;
             if (!ok) info = "The scheduled posts are not available: " + err;
@@ -288,10 +315,13 @@ Item {
         const r = byKey[k];
         if (retry ? !r.btn.retry : !r.btn.now) return false;
         setBusy(k, true);
-        const route = r.platform === "instagram" ? "ui/api/posts/schedule/instagram-now" : "ui/api/posts/queue/retry";
-        post(route, { id: r.id }, (ok, b, err) => {
+        // D530: a "Not on ..." row (post proof) has its own route: Instagram posts it again, YouTube checks it again
+        const proof = !!r.proofKey;
+        const route = proof ? "ui/api/posts/proof/retry" : r.platform === "instagram" ? "ui/api/posts/schedule/instagram-now" : "ui/api/posts/queue/retry";
+        post(route, proof ? { key: r.proofKey } : { id: r.id }, (ok, b, err) => {
             setBusy(k, false);
-            message = ok ? (retry ? "Trying again: it goes up within half a minute." : r.platform === "instagram" ? "Posting to Instagram within half a minute." : "Uploading now. It still goes public at its time.")
+            message = ok ? (proof ? (r.platform === "instagram" ? "Posting it to Instagram again in its turn." : "It is checked on YouTube again within half an hour.")
+                : retry ? "Trying again: it goes up within half a minute." : r.platform === "instagram" ? "Posting to Instagram within half a minute." : "Uploading now. It still goes public at its time.")
                 : (retry ? "Not retried: " : "Not started: ") + errText(b, err);
             load();
         });
@@ -404,7 +434,7 @@ Item {
     function probe() {
         return {
             available: available, open: open, windowOpen: windowOpen, windowMade: windowMade, watching: watching, loaded: loaded, reads: reads, applyMs: applyMs,
-            socOpen: socOpen, socials: socItem ? socItem.probe() : null,
+            socOpen: socOpen, socials: socItem ? socItem.probe() : null, planRows: planRows, planStrip: planStrip,
             rowsMade: rowsMade, total: all.length, storage: storageText, shownRows: shownRows, shownKeys: shownKeys, groups: groups, counts: counts, info: info, summary: summaryText,
             search: search, fTarget: fTarget, fState: fState, fChannel: fChannel, channels: channels, multiChannel: multiChannel, sortDir: sortDir, message: message, sent: sent, lastPost: lastPost, undoCount: undoList.length,
             moving: moving, moveText: moveText, bulkBusy: bulkBusy, failedRemovable: failedRemovable, modelCount: rowIds.count,

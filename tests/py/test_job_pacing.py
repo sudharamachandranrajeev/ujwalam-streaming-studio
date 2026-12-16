@@ -53,6 +53,18 @@ class PaceGateTests(unittest.TestCase):
         self.assertFalse(g.step(0.0))
         self.assertEqual((g.pace, g.percent), ("gentle", 25.0))
 
+    def test_the_game_is_named_and_a_player_changes_nothing(self):
+        """D532: the gate keeps the game's program for the task's words; a full-screen video player is not a game."""
+        g = cc.PaceGate(pacing(lambda: dict(sig(idle=1, state="busy"), app="game.exe", appKind="game")), t0=0.0, cores=8)
+        self.assertFalse(g.step(0.0))
+        self.assertEqual((g.pace, g.app), ("gentle", "game.exe"))
+        g = cc.PaceGate(pacing(lambda: dict(sig(idle=1, state="busy"), app="player.exe", appKind="app")), t0=0.0, cores=8)
+        self.assertFalse(g.step(0.0))
+        self.assertEqual((g.pace, g.app), ("balanced", None))
+        g = cc.PaceGate(pacing(lambda: dict(sig(idle=1, state="busy"), app="game.exe", appKind="game"), gaming="paused"), t0=0.0)
+        self.assertTrue(g.step(0.0))
+        self.assertEqual((g.pace, g.app), ("hold-fullscreen", "game.exe"))
+
     def test_room_offset_steps_down(self):
         g = cc.PaceGate(pacing(lambda: sig(idle=1, battery=False)), t0=0.0, cores=8)
         g.offset = -1
@@ -119,6 +131,17 @@ class RunToolPacingTests(unittest.TestCase):
         self.assertIsNone(cc.pace_line("bogus"))
         self.assertIsNotNone(cc.pace_line("balanced", 50, None, STAGES))
         self.assertIsNotNone(cc.pace_line("balanced", 50, "Balanced: about 35 min", STAGES))
+
+    def test_pace_line_has_its_time_and_the_game(self):
+        """D532: each pace line carries when it changed (the log shows how long a hold lasted) and the game that set
+        it; the time is not part of the once-per-change check."""
+        cc._LAST_PACE = None
+        line = cc.pace_line("gentle", 25, None, STAGES, "game.exe")
+        body = json.loads(line[len(cc.PACE_PREFIX):])
+        self.assertEqual((body["pace"], body["game"]), ("gentle", "game.exe"))
+        self.assertRegex(body["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertIsNone(cc.pace_line("gentle", 25, None, STAGES, "game.exe"), "same pace a second later: no line")
+        self.assertIsNotNone(cc.pace_line("gentle", 25, None, STAGES, "other.exe"), "another game: a line")
 
 
 if __name__ == "__main__":

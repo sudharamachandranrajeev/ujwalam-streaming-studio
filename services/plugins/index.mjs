@@ -269,7 +269,9 @@ function place(spec, root, ready) {
  * Downloads, checks and installs one plugin. opts: { root, workDir, fetchImpl?, tarExe?, timeoutMs? }.
  * -> { placed: 'now' | 'next-start', state, pending }. Throws PluginError (code) and leaves <root>/<id> as it was.
  */
-export async function installPlugin(spec, { root, workDir, fetchImpl, tarExe, timeoutMs } = {}) {
+export async function installPlugin(spec, { root, workDir, fetchImpl, tarExe, timeoutMs, platform = process.platform } = {}) {
+  // The bundled plugin list (D512) names Windows builds (.dll). Linux (D529): plain message, nothing is downloaded.
+  if (platform !== 'win32') throw new PluginError('not-on-this-system', 'Plugin installs here are Windows builds. On Linux, install the plugin from your package manager (for Arch: pacman or the AUR) and restart Ujwalam.');
   const problem = specProblem(spec);
   if (problem) throw new PluginError('bad-spec', problem);
   if (typeof root !== 'string' || !root || typeof workDir !== 'string' || !workDir) throw new PluginError('no-folder', 'no plugin folder');

@@ -1,0 +1,22 @@
+{
+  "id": "lucky-draw-supply-drop",
+  "version": "0.1.0",
+  "function": "lucky-draw",
+  "functionVersion": "^0.1.0",
+  "name": "Supply drop",
+  "params": { "card": "crate", "holdMs": 6200, "enterMs": 520, "exitMs": 360 },
+  "themeOverrides": {},
+  "family": "chat-games",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "New chat game (D526); no legacy counterpart.",
+  "similar": ["lfx-chat-predict", "lfx-bounty"]
+}

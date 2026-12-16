@@ -46,6 +46,14 @@ QtObject {
             say(paused ? "Automatic scenes resumed." : "Automatic scenes paused until you resume them or the stream ends.");
         });
     }
+    // D523: Just Chatting, a manual scene the on-air bar offers only while live in the lobby (one click, pauses auto scenes)
+    function justChatting() {
+        Api.post("ui/api/auto-scenes/just-chatting", {}, (ok, b, err) => {
+            if (!ok) return say("Just Chatting not switched: " + err);
+            if (b && b.view) autoScenes = b.view;
+            say("Just Chatting is on air. Automatic scenes wait after your click.");
+        });
+    }
     property var tasks: []
     property real statusAt: 0        // the status snapshot's own clock ("at"): task times and toasts use it
     property var alerts: []          // status "alerts" (flag live-test-kit): the alert strip
@@ -113,6 +121,7 @@ QtObject {
     signal audioToolsReady(var info, string audio, string name) // AU2: a strip's Tools window (ranges, presets, saved tools)
     signal sceneMusicReady(var info, string scene, string mood) // MU2: a scene's Music window (moods, its music, what plays)
     signal settingsWanted(string page) // open Settings, on this page ("" = Clips)
+    signal helpWanted(string id)       // open the help on this topic (the mixer's Character popup, D536)
     signal scheduleWanted()            // open the scheduling manager (the Settings > Posting button; SM1)
     signal goLiveWanted(var options)   // Go live: the Go live window always opens first (D389, D520); options = golive/options or { failed, reason }
     signal platformsChanged()          // D520: a platform was switched on or off (panel, window or Settings): every view reads again
@@ -141,6 +150,9 @@ QtObject {
     property var pSelLast: ({})        // the host's last previewSelection {H, V, seqs, dragging}
     property bool pMeterBusy: false
     property int pFlagReads: 0
+    property int pPlanReads: 0
+    // D530: the posting plan in one line for the status bar ("Posts planned until Fri 19 Dec · 2 failed"); files only
+    property string planText: ""
     property var pAsked: ({})          // question ids already put to the user
     property bool pFirstRunAsked: false
 
@@ -964,6 +976,10 @@ QtObject {
             const nextOnAir = h.onAir || {};
             if (JSON.stringify(nextOnAir) !== JSON.stringify(onAir)) onAir = nextOnAir;
             const nextAuto = s.autoScenes || null; // D511: automatic scenes state and pause (top bar button)
+            // D523: five minutes in the lobby with a Just Chatting scene: one note, the on-air bar button lights up
+            if (nextAuto && nextAuto.suggestJustChatting && !(autoScenes && autoScenes.suggestJustChatting)
+                && (!activeSceneObj || activeSceneObj.id !== nextAuto.justChatting))
+                say("Five minutes in the lobby: Just chatting is one click away on the top bar.");
             if (JSON.stringify(nextAuto) !== JSON.stringify(autoScenes)) autoScenes = nextAuto;
             statusAt =typeof s.at === "number" ? s.at : Date.now();
             const nextAlerts = Array.isArray(s.alerts) ? s.alerts : [];
@@ -1127,6 +1143,8 @@ QtObject {
         Api.get("ui/api/flags", (ok, b) => {
             if (ok && Array.isArray(b.flags)) takeFlags(b.flags);
             flagsRead(); // the Outputs panel reads on each flag read, the Bots box on every 5th (the widget's rule)
+            // D530: the posting plan line, on every 20th flag read (the server reads two queue files; no network)
+            if (pPlanReads++ % 20 === 0) Api.get("ui/api/posts/plan", (ok3, p) => { planText = ok3 && p && typeof p.stripText === "string" ? p.stripText.slice(0, 120) : "" });
             // LL3 (D340): the Review reads queue, read every 5th flag read (the widget's rule) while its flag is on
             if (flags["learning-review"] !== true) { reviewCount = 0; return; }
             if (pFlagReads++ % 5 !== 0) return;

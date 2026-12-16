@@ -98,6 +98,41 @@ test('createTiming: elapsed for running and finished tasks; ETA per stage; waiti
   assert.equal(timing({ ...base, stage: 'render', done: 3, total: 4 }).etaMs, null, 'forgotten: measured again');
 });
 
+// ---- D532 work clock (2026-12-14: Elapsed 1:34:10 and "Estimating time left..." for a job that was mostly held) ----
+test('D532 createTiming: Elapsed is work time; the rate is measured on the work clock; named steps take the stage\'s usual time', () => {
+  let t = 1_000_000;
+  const { timing } = createTiming(() => t);
+  const work = (o) => ({ atMs: t, held: false, startMs: 0, aliveMs: 0, progressMs: null, stageMs: 0, typicalMs: null, ...o });
+  const base = { id: 'bd', state: 'running', stage: 'montage', startedAt: t - 3_600_000 };
+  assert.equal(timing({ ...base, total: null, done: null, work: work({ ms: 90_000 }) }).elapsedMs, 90_000, 'an hour on the wall clock, 90 s of work');
+  t += 10_000;
+  assert.equal(timing({ ...base, total: null, done: null, work: work({ ms: 90_000, atMs: t - 10_000 }) }).elapsedMs, 100_000, 'the clock runs on between writes');
+  assert.equal(timing({ ...base, total: null, done: null, work: work({ ms: 90_000, atMs: t - 10_000, held: true }) }).elapsedMs, 90_000, 'held: it stands still');
+  // seconds of a video: the rate counts work time only (a hold between two samples is left out)
+  assert.equal(timing({ ...base, unit: 'second', done: 10, total: 60, work: work({ ms: 100_000 }) }).etaMs, null, 'first sample');
+  t += 600_000; // 10 min on the wall clock, of which 9 min 50 s held
+  assert.equal(timing({ ...base, unit: 'second', done: 20, total: 60, work: work({ ms: 110_000 }) }).etaMs, 40_000, '10 s of video per 10 s of work, 40 s left');
+  // named steps: no rate (steps differ in size); the stage's usual work time less its time so far
+  assert.equal(timing({ ...base, unit: 'step', done: 3, total: 10, work: work({ ms: 400_000, stageMs: 100_000 }) }).etaMs, null, 'no history yet: no made-up number');
+  assert.equal(timing({ ...base, unit: 'step', done: 3, total: 10, work: work({ ms: 400_000, stageMs: 100_000, typicalMs: 1_500_000 }) }).etaMs, 1_200_000);
+  assert.equal(timing({ ...base, unit: 'step', done: 9, total: 10, work: work({ ms: 2_000_000, stageMs: 100_000, typicalMs: 1_500_000 }) }).etaMs, null, 'past its usual time: none');
+  assert.equal(timing({ ...base, total: null, done: null, work: work({ ms: 400_000, stageMs: 100_000, typicalMs: 1_500_000 }) }).etaMs, 1_200_000, 'no count yet: the usual time too');
+  assert.equal(timing({ id: 'f', state: 'done', startedAt: 0, updatedAt: t, work: { atMs: t - 5000, ms: 70_000, held: false } }).elapsedMs, 70_000, 'Took: the work time');
+});
+
+test('D532 stallOf: work-time silence; a heartbeat keeps it from being stuck but is not "Last progress"; held: neither', () => {
+  const N = 180_000;
+  const w = (o) => ({ state: 'running', startedAt: 0, progressAt: 1, work: { atMs: 1_000_000, held: false, startMs: 0, ...o } });
+  assert.deepEqual(stallOf(w({ ms: 300_000, progressMs: 100_000, aliveMs: 250_000 }), 1_000_000, N), { silentMs: 200_000, stalled: false }, 'a heartbeat 50 s ago');
+  assert.deepEqual(stallOf(w({ ms: 300_000, progressMs: 100_000, aliveMs: 100_000 }), 1_000_000, N), { silentMs: 200_000, stalled: true });
+  assert.deepEqual(stallOf(w({ ms: 300_000, progressMs: 100_000, aliveMs: 100_000, held: true }), 9_000_000, N), { silentMs: null, stalled: false }, 'held: the card says why, nothing is counted');
+  assert.deepEqual(stallOf(w({ ms: 200_000, progressMs: null, aliveMs: 0 }), 1_000_000, N), { silentMs: 200_000, stalled: true }, 'no line at all since the run began');
+  const c = cleanTask({ id: 'a', title: 'x', state: 'running', heldText: 'Waiting: a game is full screen', work: { atMs: 5, ms: 7, held: true, typicalMs: -1, extra: 1 } });
+  assert.deepEqual([c.heldText, c.work], ['Waiting: a game is full screen', { atMs: 5, ms: 7, held: true, startMs: null, aliveMs: null, progressMs: null, stageMs: null, typicalMs: null }]);
+  assert.equal(cleanTask({ id: 'a', title: 'x', state: 'done', heldText: 'Waiting' }).heldText, undefined, 'only a running task is held');
+  assert.equal(cleanTask({ id: 'a', title: 'x', state: 'running', work: { ms: 7 } }).work, undefined, 'no time stamp: no clock');
+});
+
 test('createTasks list(): every task carries progress, elapsedMs and etaMs (files and the server own tasks)', () => {
   const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-tasks-eta-'));
   try {

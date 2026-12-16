@@ -7,7 +7,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AUTO_HOOKS, DEFAULT_AUTO_SCENES_FILE, POOL_EXCLUDED_TRANSITIONS, poolSafeTransitions, createAutoMachine, guessRole, loadAutoScenesConfig, parseAutoScenesConfig, resolveRoles, sceneForRole } from '../services/event-core/auto-scenes.mjs';
+import { AUTO_HOOKS, DEFAULT_AUTO_SCENES_FILE, POOL_EXCLUDED_TRANSITIONS, poolSafeTransitions, createAutoMachine, guessRole, loadAutoScenesConfig, parseAutoScenesConfig, resolveRoles, rotationTag, sceneForRole } from '../services/event-core/auto-scenes.mjs';
 
 const CFG = loadAutoScenesConfig();
 const RAW = JSON.parse(readFileSync(DEFAULT_AUTO_SCENES_FILE, 'utf8'));
@@ -51,6 +51,22 @@ describe('role guess', () => {
     assert.deepEqual(guessRole({ id: 'sc-starting-soon-abcdef0123', name: 'Neon' }, CFG), { role: 'starting', from: 'template' });
     assert.deepEqual(guessRole({ id: 'sc-mission-board-abcdef0123', name: 'Mission lobby' }, CFG), { role: 'lobby', from: 'template' });
     assert.deepEqual(guessRole({ id: 'sc-mission-drone-abcdef0123', name: 'x' }, CFG), { role: 'ending', from: 'template' });
+  });
+  test('theme packs TP2 templates: Gameplay Minimal plays gameplay, Post-Match Debrief post-match; Just Chatting, Co-op and Watch Party are manual only', () => {
+    const g = (t, name) => guessRole({ id: 'x', name, origin: { importer: 'scene-package', id: `sc-${t}-0123456789` } }, CFG);
+    assert.deepEqual(g('gameplay-minimal', 'Gameplay Minimal'), { role: 'gameplay', from: 'template' });
+    assert.deepEqual(g('post-match-debrief', 'Post-Match Debrief'), { role: 'post-match', from: 'template' });
+    for (const [t, n] of [['just-chatting', 'Just Chatting'], ['co-op-dual-cam', 'Co-op Dual Cam'], ['watch-party', 'Watch Party']]) {
+      assert.deepEqual(g(t, n), { role: null, from: null }, `${t}: never switched to automatically (not even by its name)`);
+    }
+    assert.equal(guessRole({ id: 's', name: 'Match debrief' }, CFG).role, 'post-match', 'a scene named debrief');
+  });
+  test('Gameplay Minimal joins the gameplay rotation by its template (tag minimal); other scene template scenes do not', () => {
+    const sc = (t) => ({ id: 'x', name: 'x', origin: { importer: 'scene-package', id: `sc-${t}-0123456789` } });
+    assert.equal(rotationTag(sc('gameplay-minimal'), CFG), 'minimal');
+    assert.equal(rotationTag(sc('gameplay'), CFG), null);
+    assert.equal(rotationTag({ id: 'x', origin: { importer: 'scene-package', id: 'sc-gameplay-minimal-NOTHEX' } }, CFG), null);
+    assert.equal(rotationTag({ id: 'x', origin: { importer: 'scene-pack', id: 'gameplay-rotation/rot-pip' } }, CFG), 'pip', 'pack scenes as before');
   });
   test('names: whole words, canvas tags dropped, unclear names get no role', () => {
     const g = (name) => guessRole({ id: 's', name }, CFG).role;
@@ -106,9 +122,25 @@ describe('state machine', () => {
     adv(CFG.holds.matchEndHoldSec);
     es = m.tick(ctx());
     assert.equal(m.view().state, 'post-match');
-    assert.ok(es.some((e) => e.kind === 'skip' && /already on/.test(e.why)), 'post-match keeps the gameplay scene (the result shows)');
+    assert.ok(es.some((e) => e.kind === 'skip' && /no scene has the role post-match/.test(e.why)), 'no post-match scene: the gameplay scene stays (the result shows)');
     adv(CFG.holds.postMatchToLobbySec);
     assert.deepEqual(switches(m.tick(ctx())), ['lobby']);
+  });
+  test('theme packs TP2: with a Post-Match Debrief scene, post-match puts it on; the lobby follows after the result time', () => {
+    const { m, adv } = rig();
+    const c = () => ctx({ roles: ['starting', 'lobby', 'gameplay', 'post-match', 'brb', 'ending'] });
+    m.live(true, c());
+    adv(CFG.holds.startingSec); m.tick(c());
+    adv(CFG.holds.minDwellSec);
+    m.game({ event: 'death', status: 'unverified', atMs: 1, seq: 1 }, c());
+    adv(CFG.holds.matchStartHoldSec); m.tick(c());
+    assert.equal(m.view().state, 'match');
+    adv(60);
+    m.game({ event: 'loss', status: 'unverified', atMs: 2, seq: 2 }, c());
+    adv(CFG.holds.matchEndHoldSec);
+    assert.deepEqual(switches(m.tick(c())), ['post-match']);
+    adv(CFG.holds.postMatchToLobbySec);
+    assert.deepEqual(switches(m.tick(c())), ['lobby']);
   });
   test('a match signal during Starting soon goes to match when the Starting soon time ends', () => {
     const { m, adv } = rig();

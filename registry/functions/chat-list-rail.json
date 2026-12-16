@@ -1,24 +1,77 @@
 {
   "id": "chat-list-rail",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "category": "layers-graphics",
   "family": "chat-display",
   "name": "Chat list rail",
-  "description": "Lines, height, platform badges. Planned; behaviour not yet specified.",
+  "description": "The on-stream chat layer (D535): a box-sized browser layer (pages/ujwalam-chat-list) that lists live chat from the overlay server's display feed: platform badge as text (YT, TW, KICK), name and message, newest at the bottom. Options: style (the animated theme), lines (most messages shown, fewer when the box is full), holdSec (how long a message stays, 0 = until pushed out), sizePx, widthPct, align, showPlatform, highlightRoles (mods, VIPs and members get an accent and a text tag), hideCommands (messages starting with !), hideBots (names to hide, comma list). Chat text is untrusted: textContent only, name 24 and message 180 characters at most, control and direction characters removed, no links or remote images. Entrances under 600 ms, exits under 400 ms; the only flicker (neon-flicker) is at most 2 flashes a second.",
+  "format": "html",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "properties": {
+        "style": {
+          "type": "string",
+          "title": "Style",
+          "enum": ["classic-rail", "neon-flicker", "glass-drift", "terminal-type", "comic-pop", "tactical-hud", "card-stack", "holo-scan"]
+        },
+        "lines": { "type": "integer", "title": "Most messages shown", "minimum": 1, "maximum": 12 },
+        "holdSec": { "type": "integer", "title": "Seconds a message stays (0 = until pushed out)", "minimum": 0, "maximum": 300 },
+        "sizePx": { "type": "integer", "title": "Text size (px)", "minimum": 14, "maximum": 40 },
+        "widthPct": { "type": "integer", "title": "Line width (% of the layer)", "minimum": 40, "maximum": 100 },
+        "align": { "type": "string", "title": "Line up on the", "enum": ["left", "right"] },
+        "showPlatform": { "type": "boolean", "title": "Show the platform (YT, TW, KICK)" },
+        "highlightRoles": { "type": "boolean", "title": "Highlight mods, VIPs and members" },
+        "hideCommands": { "type": "boolean", "title": "Hide ! commands" },
+        "hideBots": { "type": "string", "title": "Hide these names (comma list, for bots)", "maxLength": 300, "pattern": "^[A-Za-z0-9_., -]*$" }
+      }
+    },
+    "defaults": {
+      "style": "classic-rail",
+      "lines": 6,
+      "holdSec": 0,
+      "sizePx": 22,
+      "widthPct": 100,
+      "align": "left",
+      "showPlatform": true,
+      "highlightRoles": true,
+      "hideCommands": true,
+      "hideBots": "nightbot, streamelements, streamlabs, moobot, fossabot"
+    },
+    "safeRanges": {
+      "lines": { "min": 1, "max": 12 },
+      "holdSec": { "min": 0, "max": 300 },
+      "sizePx": { "min": 14, "max": 40 },
+      "widthPct": { "min": 40, "max": 100 }
+    }
   },
   "canvases": [
     "H",
     "V"
   ],
-  "themeTokens": [],
+  "themeTokens": [
+    "--ink",
+    "--ink-shadow",
+    "--soot",
+    "--glass",
+    "--dust",
+    "--steel",
+    "--plate-bone",
+    "--ember",
+    "--flare",
+    "--hud-cyan",
+    "--hud-glow",
+    "--brass",
+    "--chat-name",
+    "--text-outline",
+    "--platform-twitch",
+    "--platform-youtube",
+    "--platform-kick"
+  ],
   "durationMs": 0,
-  "maxConcurrent": 0,
-  "flashesPerSec": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 2,
   "budgetCost": 0,
-  "status": "planned",
+  "status": "in-progress",
   "planSection": "4.1"
 }

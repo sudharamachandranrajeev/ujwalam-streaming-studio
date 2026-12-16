@@ -1,0 +1,88 @@
+{
+  "id": "watch-party",
+  "version": "0.1.0",
+  "status": "unverified",
+  "label": "Watch party",
+  "description": "A shared video or app big, your camera and chat beside it. For watching something together with viewers.",
+  "sceneName": "Watch party",
+  "order": 18,
+  "needsScreen": true,
+  "slots": {
+    "h": [
+      {
+        "role": "screen",
+        "box": {
+          "x": 0.02,
+          "y": 0.04,
+          "w": 0.7,
+          "h": 0.74
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.74,
+          "y": 0.04,
+          "w": 0.24,
+          "h": 0.3
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.74,
+          "y": 0.36,
+          "w": 0.24,
+          "h": 0.56
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.02,
+          "y": 0.8,
+          "w": 0.7,
+          "h": 0.1
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "screen",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.26
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0556,
+          "y": 0.355,
+          "w": 0.4,
+          "h": 0.14
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.4756,
+          "y": 0.355,
+          "w": 0.3947,
+          "h": 0.07
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.0556,
+          "y": 0.505,
+          "w": 0.8147,
+          "h": 0.285
+        }
+      }
+    ]
+  }
+}

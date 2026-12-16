@@ -1,0 +1,181 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam chat layer (D535, user request 2026-12-14): the live chat list on stream, in one of 8 animated styles.
+     Browser layer the size of the chat box (Settings > Chat layer adds "Chat H" and "Chat V" at their default places;
+     move and resize it like any layer). Chat comes from the overlay server's display feed (sbPort, sbPath=/display).
+     Options: Settings > Chat layer, read from /_ujwalam/looks.json?page=chat every few seconds (a change shows at once,
+     also while live). A query value wins over the saved one (previews): style= lines= holdSec= sizePx= widthPct= align=
+     showPlatform= highlightRoles= hideCommands= hideBots= demo=1 (placeholder messages, no feed) canvas=h|v.
+     ?theme= stays the overlay theme pack (theme-follow.js), so the chat style is style=.
+     Safe DOM only (createElement + textContent, chat.js), no links, no remote images, colours from the theme tokens,
+     entrances under 600 ms, exits under 400 ms, the neon flicker at most 2 flashes a second, no CDN. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat layer</title>
+<link rel="stylesheet" href="../../brand/fonts.css">
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="/_ujwalam/overlay-themes.css">
+<script src="/_ujwalam/theme-follow.js"></script>
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  /* ---------- shared: the box is the layer; newest line at the bottom ---------- */
+  .chat {
+    position: absolute; inset: 0; margin: 0; padding: calc(var(--sz, 22px) * .3); box-sizing: border-box; list-style: none;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: calc(var(--sz, 22px) * .32);
+    overflow: hidden; font-family: var(--font-body); font-size: var(--sz, 22px); line-height: 1.32; color: var(--ink);
+  }
+  .chat.is-off { visibility: hidden; }
+  .chat.align-right { align-items: flex-end; }
+  .msg {
+    /* flex: none: a line never squashes when the list is full (the oldest is pushed out over the top instead) */
+    position: relative; flex: none; box-sizing: border-box; max-width: var(--w, 100%); display: flex; align-items: flex-start; gap: .4em;
+    overflow-wrap: anywhere; animation-duration: var(--in, 300ms); animation-fill-mode: backwards;
+  }
+  .msg.is-leaving { animation-duration: var(--out, 300ms); animation-fill-mode: forwards; animation-timing-function: ease-in; }
+  .msg__plat {
+    flex: none; margin-top: .3em; padding: .3em .38em; border-radius: var(--radius-sm, 4px); background: var(--plat);
+    color: var(--plat-ink, var(--ink)); font-family: var(--font-hud); font-weight: 700; font-size: .58em; line-height: 1; letter-spacing: .05em;
+  }
+  .msg--youtube { --plat: var(--platform-youtube); }
+  .msg--twitch { --plat: var(--platform-twitch); }
+  .msg--kick { --plat: var(--platform-kick); --plat-ink: var(--ink-shadow); }
+  .no-plat .msg__plat { display: none; }
+  .msg__body { min-width: 0; }
+  .msg__role {
+    display: none; margin-right: .4em; padding: .14em .36em; border-radius: var(--radius-sm, 4px); vertical-align: .14em;
+    background: var(--accent, var(--brass)); color: var(--ink-shadow); font-family: var(--font-hud); font-weight: 700; font-size: .56em; letter-spacing: .06em;
+  }
+  .hl .msg__role { display: inline-block; }
+  .msg__name { margin-right: .35em; font-weight: 700; color: var(--chat-name); }
+  .hl .msg.is-mod { --accent: var(--hud-cyan); }
+  .hl .msg.is-vip { --accent: var(--bus-yellow); }
+  .hl .msg.is-member { --accent: var(--flare); }
+  .hl .msg.is-mod .msg__name, .hl .msg.is-vip .msg__name, .hl .msg.is-member .msg__name { color: var(--accent); }
+
+  /* ---------- classic-rail: the legacy chat list (no plate, outlined text, slide in from the left) ---------- */
+  .s-classic-rail .msg { text-shadow: var(--text-outline); animation-name: cr-in; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+  .s-classic-rail .msg.is-leaving { animation-name: cr-out; }
+  @keyframes cr-in { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+  @keyframes cr-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-8px); } }
+
+  /* ---------- neon-flicker: a neon tube outline that flickers on like a sign ---------- */
+  .s-neon-flicker .msg {
+    padding: .28em .62em; border: 2px solid var(--accent, var(--hud-cyan)); border-radius: var(--radius-md, 10px);
+    background: var(--glass); box-shadow: var(--hud-glow), inset var(--hud-glow);
+  }
+  .s-neon-flicker .msg__name { color: var(--accent, var(--hud-cyan)); text-shadow: var(--hud-glow); }
+  .s-neon-flicker .msg.fx-flicker { animation-name: nf-flicker; animation-timing-function: linear; }
+  .s-neon-flicker .msg.fx-soft { animation-name: nf-soft; animation-duration: 300ms; animation-timing-function: ease-out; }
+  .s-neon-flicker .msg.is-leaving { animation-name: nf-out; }
+  /* two dips only (two flashes), and the page lets a flicker start at most once a second: at most 2 flashes a second */
+  @keyframes nf-flicker { 0% { opacity: 0; } 12% { opacity: .95; } 22% { opacity: .35; } 38% { opacity: 1; } 50% { opacity: .55; } 64%, 100% { opacity: 1; } }
+  @keyframes nf-soft { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+  @keyframes nf-out { to { opacity: 0; filter: blur(3px); } }
+
+  /* ---------- glass-drift: frosted pills rise in and come into focus ---------- */
+  .s-glass-drift .msg {
+    padding: .32em .85em; border: 1px solid var(--steel); border-radius: 1.2em; background: var(--glass);
+    backdrop-filter: blur(10px) saturate(1.3); box-shadow: 0 .25em .9em var(--ink-shadow);
+    animation-name: gd-in; animation-timing-function: cubic-bezier(.16, 1, .3, 1);
+  }
+  .s-glass-drift .msg.is-leaving { animation-name: gd-out; }
+  @keyframes gd-in { from { opacity: 0; transform: translateY(.9em) scale(.96); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes gd-out { to { opacity: 0; transform: translateY(-.6em); filter: blur(4px); } }
+
+  /* ---------- terminal-type: a console line that types itself out after a > prompt ---------- */
+  .s-terminal-type .chat, .s-terminal-type.chat { font-family: var(--font-hud); }
+  .s-terminal-type .msg {
+    padding: .22em .6em .22em .5em; border-left: 3px solid var(--accent, var(--hud-cyan)); background: var(--glass);
+    animation-name: tt-line; animation-duration: 120ms; animation-timing-function: linear;
+  }
+  .s-terminal-type .msg__plat { background: transparent; border: 1px solid var(--plat); color: var(--plat); }
+  .s-terminal-type .msg__name { color: var(--accent, var(--hud-cyan)); }
+  .s-terminal-type .msg__name::before { content: '> '; color: var(--hud-cyan); }
+  .s-terminal-type .msg__body { animation: tt-type var(--in, 560ms) steps(22, end) backwards; }
+  .s-terminal-type .msg__text::after { content: '\258C'; margin-left: .1em; color: var(--hud-cyan); opacity: 0; animation: tt-caret var(--in, 560ms) linear backwards; }
+  .s-terminal-type .msg.is-leaving { animation-name: tt-out; animation-timing-function: steps(4, end); }
+  @keyframes tt-line { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes tt-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes tt-caret { from, 70% { opacity: 1; } to { opacity: 0; } }
+  @keyframes tt-out { to { opacity: 0; transform: translateX(-.4em); } }
+
+  /* ---------- comic-pop: speech bubbles with a tail and halftone dots, popping in with a bounce ---------- */
+  .s-comic-pop .chat, .s-comic-pop.chat { gap: calc(var(--sz, 22px) * .62); padding-bottom: calc(var(--sz, 22px) * .7); }
+  .s-comic-pop .msg {
+    padding: .34em .75em; border: 3px solid var(--ink-shadow); border-radius: 1em; color: var(--ink-shadow);
+    /* halftone dots only toward the bubble's end, so the words stay on a clean plate */
+    background: linear-gradient(90deg, var(--plate-bone) 62%, transparent 92%), radial-gradient(var(--plate-bone-deep) 1px, transparent 1.6px) 0 0 / 7px 7px, var(--plate-bone);
+    box-shadow: 4px 4px 0 var(--ink-shadow); transform-origin: 0 100%;
+    animation-name: cp-in; animation-timing-function: cubic-bezier(.2, .9, .25, 1);
+  }
+  .s-comic-pop .msg::after {
+    content: ''; position: absolute; left: 1.1em; bottom: -.5em; width: .8em; height: .8em; background: var(--plate-bone);
+    border-right: 3px solid var(--ink-shadow); border-bottom: 3px solid var(--ink-shadow); transform: skewX(-25deg) rotate(45deg);
+  }
+  .s-comic-pop .msg__name { color: var(--ember-deep); text-transform: uppercase; letter-spacing: .02em; }
+  .hl.s-comic-pop .msg.is-mod .msg__name, .hl.s-comic-pop .msg.is-vip .msg__name, .hl.s-comic-pop .msg.is-member .msg__name { color: var(--ink-shadow); }
+  .s-comic-pop .msg.is-leaving { animation-name: cp-out; }
+  @keyframes cp-in { 0% { opacity: 0; transform: scale(.4) rotate(-6deg); } 60% { opacity: 1; transform: scale(1.08) rotate(2deg); } 80% { transform: scale(.97) rotate(0); } 100% { opacity: 1; transform: none; } }
+  @keyframes cp-out { to { opacity: 0; transform: scale(.6); } }
+
+  /* ---------- tactical-hud: corner brackets snap in, then the message wipes across ---------- */
+  .s-tactical-hud .msg {
+    padding: .3em .8em; background: linear-gradient(90deg, var(--glass) 60%, transparent);
+    animation-name: th-in; animation-duration: 120ms; animation-timing-function: linear;
+  }
+  .s-tactical-hud .msg::before, .s-tactical-hud .msg::after {
+    content: ''; position: absolute; width: .6em; height: .6em; border: 2px solid var(--accent, var(--hud-cyan));
+    animation: th-bracket 260ms cubic-bezier(.2, .9, .25, 1) backwards;
+  }
+  .s-tactical-hud .msg::before { left: 0; top: 0; border-right: 0; border-bottom: 0; }
+  .s-tactical-hud .msg::after { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+  .s-tactical-hud .msg__name { font-family: var(--font-hud); text-transform: uppercase; letter-spacing: .06em; color: var(--accent, var(--bus-yellow)); }
+  .s-tactical-hud .msg__body, .s-tactical-hud .msg__plat { animation: th-wipe 320ms cubic-bezier(.4, 0, .2, 1) 180ms backwards; }
+  .s-tactical-hud .msg.is-leaving { animation-name: th-out; animation-duration: var(--out, 320ms); }
+  @keyframes th-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes th-bracket { from { opacity: 0; transform: scale(2.2); } to { opacity: 1; transform: none; } }
+  @keyframes th-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes th-out { to { opacity: 0; clip-path: inset(0 0 0 100%); } }
+
+  /* ---------- card-stack: each card flips down onto a deck; older cards tuck in smaller ---------- */
+  .s-card-stack .chat, .s-card-stack.chat { gap: 0; }
+  .s-card-stack .msg {
+    margin-top: -.3em; padding: .42em .8em; border: 1px solid var(--steel); border-top: 3px solid var(--accent, var(--ember));
+    border-radius: var(--radius-md, 10px); background: var(--soot); box-shadow: 0 .3em .8em var(--ink-shadow);
+    transform-origin: 50% 0; transition: transform 300ms ease-out, opacity 300ms ease-out;
+    animation-name: cs-in; animation-timing-function: cubic-bezier(.2, .9, .25, 1.1);
+  }
+  .s-card-stack .msg:first-child { margin-top: 0; }
+  .s-card-stack .msg:not(:nth-last-child(-n+2)) { transform: scale(.95); opacity: .8; }
+  .s-card-stack .msg:not(:nth-last-child(-n+4)) { transform: scale(.9); opacity: .6; }
+  .s-card-stack .msg.is-leaving { animation-name: cs-out; }
+  @keyframes cs-in { 0% { opacity: 0; transform: perspective(700px) translateY(-.8em) rotateX(-75deg); } 70% { opacity: 1; transform: perspective(700px) rotateX(8deg); } 100% { opacity: 1; transform: none; } }
+  @keyframes cs-out { to { opacity: 0; transform: translateX(-1.2em) rotate(-4deg) scale(.9); } }
+
+  /* ---------- holo-scan: a cyan hologram; one scan line sweeps down as it materialises ---------- */
+  .s-holo-scan .msg {
+    padding: .3em .7em; overflow: hidden; border: 1px solid var(--accent, var(--hud-cyan)); border-radius: var(--radius-sm, 4px);
+    background: var(--glass); box-shadow: var(--hud-glow); transform-origin: 50% 50%;
+    animation-name: hs-in; animation-timing-function: cubic-bezier(.2, .8, .2, 1);
+  }
+  .s-holo-scan .msg::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .14;
+    background: repeating-linear-gradient(0deg, var(--hud-cyan) 0 1px, transparent 1px 4px);
+  }
+  .s-holo-scan .msg::after {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--hud-cyan); box-shadow: var(--hud-glow);
+    opacity: 0; animation: hs-scan var(--in, 560ms) linear backwards;
+  }
+  .s-holo-scan .msg__name { color: var(--accent, var(--hud-cyan)); text-shadow: var(--hud-glow); }
+  .s-holo-scan .msg.is-leaving { animation-name: hs-out; }
+  @keyframes hs-in { 0% { opacity: .2; transform: scaleY(.06); } 40% { opacity: .75; transform: scaleY(1); } 100% { opacity: 1; transform: none; } }
+  @keyframes hs-scan { 0% { top: 0; opacity: 1; } 90% { top: calc(100% - 2px); opacity: 1; } 100% { top: calc(100% - 2px); opacity: 0; } }
+  @keyframes hs-out { 60% { opacity: .8; transform: scaleY(.06); } 100% { opacity: 0; transform: scaleY(.06); } }
+</style>
+</head>
+<body>
+<ol class="chat s-classic-rail" id="chat" aria-live="polite"></ol>
+<script src="chat.js"></script>
+</body>
+</html>

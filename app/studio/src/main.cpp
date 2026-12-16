@@ -52,6 +52,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
+#ifdef Q_OS_LINUX
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static QString takeEnv(const char *name)
 {
@@ -106,6 +110,32 @@ static bool startControlReader(QApplication *app, std::function<void(const QStri
 		if (onEnd)
 			QMetaObject::invokeMethod(app, [onEnd]() { onEnd(); }, Qt::QueuedConnection);
 	}).detach(); // end of input (the launcher gone) ends only this thread (and runs onEnd when given)
+	return true;
+}
+#elif defined(Q_OS_LINUX)
+// Linux (D529): the same control reader on fd 0 (a pipe from the launcher).
+static bool startControlReader(QApplication *app, std::function<void(const QString &)> onLine, std::function<void()> onEnd = {})
+{
+	struct stat st = {};
+	if (fstat(0, &st) != 0 || !S_ISFIFO(st.st_mode))
+		return false;
+	std::thread([app, onLine, onEnd]() {
+		std::string line;
+		char buf[256];
+		ssize_t got = 0;
+		while ((got = read(0, buf, sizeof(buf))) > 0) {
+			for (ssize_t i = 0; i < got; i++) {
+				if (buf[i] == '\n') {
+					const QString l = QString::fromLatin1(line.data(), (int)line.size()).trimmed();
+					line.clear();
+					QMetaObject::invokeMethod(app, [onLine, l]() { onLine(l); }, Qt::QueuedConnection);
+				} else if (line.size() < 200)
+					line.push_back(buf[i]);
+			}
+		}
+		if (onEnd)
+			QMetaObject::invokeMethod(app, [onEnd]() { onEnd(); }, Qt::QueuedConnection);
+	}).detach();
 	return true;
 }
 #endif
@@ -193,7 +223,7 @@ static int runQml(QApplication &app, ApiClient &api, const QString &key, bool he
 		afterReveal(app, studio, mode, probeMs);
 	};
 	bool waiting = early;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 	const bool control = qEnvironmentVariable("UJWALAM_STUDIO_CONTROL") == QStringLiteral("1");
 	if (control || early) {
 		const bool piped = startControlReader(&app, [&](const QString &cmd) {
@@ -230,7 +260,7 @@ static int runQml(QApplication &app, ApiClient &api, const QString &key, bool he
 	}
 #else
 	if (early) {
-		std::fprintf(stderr, "studio: UJWALAM_STUDIO_EARLY is Windows only\n");
+		std::fprintf(stderr, "studio: UJWALAM_STUDIO_EARLY is not available on this system\n");
 		return 64;
 	}
 #endif
@@ -367,6 +397,12 @@ int main(int argc, char **argv)
 	// The probe "shows" its window so bindings and layouts run: always on the offscreen platform, never on a screen.
 	if (probe)
 		qputenv("QT_QPA_PLATFORM", "offscreen");
+#ifdef Q_OS_LINUX
+	// Linux (D529): the host's preview windows are X11 children of the studio's preview slot, so the studio runs on
+	// Qt's xcb platform (XWayland on Wayland desktops such as Hyprland) unless a platform was chosen explicitly.
+	if (!probe && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+		qputenv("QT_QPA_PLATFORM", "xcb");
+#endif
 	lagmon::TimedApplication<QApplication> app(argc, argv); // D432: times the outermost events (lag_monitor.h)
 	startupclock::mark("app");
 	if (logs.crash && !studiolog::reassert())

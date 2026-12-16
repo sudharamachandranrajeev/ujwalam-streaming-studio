@@ -42,6 +42,9 @@ bool start(const Options &o, std::string &err);
 void shutdown(uint32_t guard_ms = 0);
 constexpr int kShutdownGuardExit = 9;
 bool rtwq_held(); // the RtwqStartup reference above is held
+#ifndef _WIN32
+void *x_display(); // Linux (D529): the X11 Display libobs draws with (preview_linux.cpp); null before start
+#endif
 
 // Resets the main (H) canvas. Fails while outputs are active.
 bool reset_main_video(uint32_t w, uint32_t h, uint32_t fps, std::string &err);

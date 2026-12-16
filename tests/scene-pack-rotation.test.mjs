@@ -105,8 +105,9 @@ describe('Gameplay scenes pack (data)', () => {
   });
 
   test('every template has a rotation tag and the gameplay role in data/live/auto-scenes.json', () => {
-    assert.deepEqual(Object.keys(CFG.rotation.templates).sort(), [...IDS].sort());
-    for (const id of IDS) assert.equal(CFG.templateRoles[id], 'gameplay');
+    // D523: the standalone Gameplay minimal template rotates too (tag minimal), next to the pack's five
+    assert.deepEqual(Object.keys(CFG.rotation.templates).sort(), [...IDS, 'gameplay-minimal'].sort());
+    for (const id of [...IDS, 'gameplay-minimal']) assert.equal(CFG.templateRoles[id], 'gameplay');
     const tags = Object.values(CFG.rotation.templates);
     for (const a of CFG.rotation.actions) assert.ok(tags.includes(a.tag), `${a.id} -> ${a.tag}`);
     assert.ok(tags.includes(CFG.rotation.motion.tag));

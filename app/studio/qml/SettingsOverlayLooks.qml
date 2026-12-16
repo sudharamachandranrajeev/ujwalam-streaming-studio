@@ -2,7 +2,7 @@
 // Settings > Overlay and alert looks (D517, L3): each element type (lower third, start/BRB/end cards, ticker, badges,
 // frames ...) with its styles, the viewer alerts, and the banners and graphics imported into the elements library
 // (services/looks/overlays.mjs through ui/api/look-settings/chat?page=overlays). Which style an element type gets: as set
-// on each element, "Always this one", or "Random from the ticked". An imported graphic picked for a type is drawn with the
+// on each element, "Only the selected one", "Random from the ticked" or "Random from all". An imported graphic picked for a type is drawn with the
 // element's live words (a viewer name) under or beside it; words inside the picture stay. A change saves at once (D332):
 // the elements page shows it from its next poll, the alert page from its next alert, also on air. L3b: an imported graphic per
 // alert kind (follow, sub, raid) with the viewer name under or beside it (the alert box port reads it per alert).
@@ -42,6 +42,33 @@ Column {
     function typeOf(k) { for (const t of types) if (t.kind === k) return t; return null }
     function modeOf(k) { if (want[k]) return "random"; const t = typeOf(k); return t && t.choice ? t.choice.mode : "switches" }
     function tickedOf(k) { const t = typeOf(k); return t && t.choice ? t.choice.ticked : [] }
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "ovlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens the alerts playing with your values in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: ol.openBrowser(br.itemId, "h") }
+        UButton { objectName: "ovlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens the alerts playing with your values in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ol.openBrowser(br.itemId, "v") }
+    }
+    // the elements' styles show on the element page itself (the Elements panel's preview: every element on that canvas)
+    function openElements(cv) {
+        Api.get("ui/api/elements", (ok, b, err) => {
+            const u = ok && b && b.previewUrls ? b.previewUrls[cv] : null;
+            if (!u) { lastBrowser = "no-overlay"; info = ok ? "The preview needs the studio engine running (it starts the overlay pages)." : errText(b, err); return }
+            lastBrowser = Api.openElementsPreview(u);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "The element page " + cv + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+
     function errText(b, err) {
         if (b && b.problems && b.problems.length) return b.problems.join("; ");
         return b && b.text ? b.text : (b && b.error ? b.error : err);
@@ -92,12 +119,16 @@ Column {
             load();
         });
     }
+    function styleName(id) { for (const t of styles) if (t.id === id) return t.name; return "" }
+    function tickAll(k) { const t = typeOf(k); if (t && t.styles.length) choose(k, { mode: "random", ticked: t.styles.map(i => i.id) }, "Saved. Every style is ticked.") }
+    function untickAll(k) { const t = tickedOf(k); if (t.length > 1) choose(k, { mode: "random", ticked: [t[0]] }, "Saved. One style stays ticked: random needs at least one.") }
     function setMode(k, m) {
+        if (m === "all") { tickAll(k); return }
         if (m === "switches") { choose(k, { mode: "switches" }, "Saved. Each element keeps the style set on it."); return }
         const t = tickedOf(k);
         if (m === "fixed") {
             if (t.length) { choose(k, { mode: "fixed", ticked: [t[0]] }, "Saved. It shows from the next update."); return }
-            info = "Click Use this one on the style you want."; return
+            info = "Click Select on the style you want."; return
         }
         if (t.length) { choose(k, { mode: "random", ticked: t }, "Saved. Each element of this type gets one of the ticked styles."); return }
         const w = Object.assign({}, want); w[k] = true; want = w;
@@ -191,12 +222,31 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
+            PlayModePicker {
+                objectName: "ovlookPicker"
+                idPrefix: "ovlookMode:"
+                textName: "ovlookModeText"
+                loaded: ol.loaded && !!ol.cur
+                mode: ol.cur ? ol.modeOf(ol.cur.kind) : "switches"
+                wantRandom: !!ol.cur && !!ol.want[ol.cur.kind]
+                hasSwitches: true
+                switchesLabel: "As set on each element"
+                switchesSentence: "Each element keeps the style set on the element itself."
+                selectedName: ol.cur && ol.modeOf(ol.cur.kind) === "fixed" && ol.tickedOf(ol.cur.kind).length ? ol.styleName(ol.tickedOf(ol.cur.kind)[0]) : ""
+                tickedCount: ol.cur ? ol.tickedOf(ol.cur.kind).length : 0
+                totalCount: ol.styles.length
+                where: ol.cur ? "Every " + String(ol.cur.name).toLowerCase() : "Every element"
+                verb: "uses"
+                noun: "style"
+                onPick: m => ol.setMode(ol.cur.kind, m)
+                onTickAll: ol.tickAll(ol.cur.kind)
+                onUntickAll: ol.untickAll(ol.cur.kind)
+            }
             Flow {
                 width: parent.width
                 spacing: Theme.sp.s
-                UToggle { objectName: "ovlookMode:switches"; text: "As set on each element"; enabled: ol.loaded && !!ol.cur; checked: !!ol.cur && ol.modeOf(ol.cur.kind) === "switches"; onClicked: { ol.setMode(ol.cur.kind, "switches"); checked = Qt.binding(() => !!ol.cur && ol.modeOf(ol.cur.kind) === "switches") } }
-                UToggle { objectName: "ovlookMode:fixed"; text: "Always this one"; enabled: ol.loaded && !!ol.cur; checked: !!ol.cur && ol.modeOf(ol.cur.kind) === "fixed"; onClicked: { ol.setMode(ol.cur.kind, "fixed"); checked = Qt.binding(() => !!ol.cur && ol.modeOf(ol.cur.kind) === "fixed") } }
-                UToggle { objectName: "ovlookMode:random"; text: "Random from the ticked"; enabled: ol.loaded && !!ol.cur; checked: !!ol.cur && ol.modeOf(ol.cur.kind) === "random"; onClicked: { ol.setMode(ol.cur.kind, "random"); checked = Qt.binding(() => !!ol.cur && ol.modeOf(ol.cur.kind) === "random") } }
+                UButton { objectName: "ovlookElementsH"; text: "Preview H"; tip: "Opens the element page in your browser, horizontal: your elements with the styles saved now. Works while the studio runs; nothing goes on air."; onClicked: ol.openElements("H") }
+                UButton { objectName: "ovlookElementsV"; text: "Preview V"; tip: "Opens the element page in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ol.openElements("V") }
             }
             Flow {
                 objectName: "ovlookStyles"
@@ -212,11 +262,11 @@ Column {
                         name: modelData.name
                         preview: ol.previews[modelData.id] || null
                         selected: ol.sel === modelData.id || inUse
-                        Quiet { text: sc.inUse ? "In use" : (sc.modelData.changed ? "Changed" : "As shipped") }
+                        Quiet { text: sc.inUse ? "Selected" : (sc.modelData.changed ? "Changed" : "As shipped") }
                         UButton {
                             objectName: "ovlookUse:" + sc.modelData.id
                             visible: ol.modeOf(sc.k) !== "random"
-                            text: sc.inUse ? "In use" : "Use this one"
+                            text: sc.inUse ? "Selected" : "Select"
                             enabled: !sc.inUse
                             onClicked: ol.use(sc.k, sc.modelData.id)
                         }
@@ -247,7 +297,7 @@ Column {
             spacing: Theme.sp.s
             Quiet {
                 objectName: "ovlookPicked"
-                text: !ol.cur ? "" : ol.cur.picked ? "In use: " + ol.cur.picked.name + ", live words " + (ol.cur.picked.place === "beside" ? "beside it." : "under it.")
+                text: !ol.cur ? "" : ol.cur.picked ? "Selected: " + ol.cur.picked.name + ", live words " + (ol.cur.picked.place === "beside" ? "beside it." : "under it.")
                     : (ol.imported.length ? "No graphic. Pick one of your imported banners or graphics below; the live words (a viewer name) go under or beside it." : "Nothing imported yet. Import banners and graphics on Settings > Looks first.")
             }
             UButton { objectName: "ovlookGraphicNone"; visible: !!ol.cur && !!ol.cur.picked; text: "No graphic"; onClicked: ol.pickGraphic(ol.cur.kind, null, "") }
@@ -258,22 +308,22 @@ Column {
                 Repeater {
                     model: ol.imported
                     delegate: LookPreviewCard {
-                        id: gc
+                        id: gcard
                         required property var modelData
                         readonly property bool inUse: !!ol.cur && !!ol.cur.picked && ol.cur.picked.item === modelData.id
                         name: modelData.name
                         preview: ol.previews[modelData.id] || null
                         selected: inUse
-                        Quiet { text: gc.inUse ? "In use" : "Imported" }
+                        Quiet { text: gcard.inUse ? "Selected" : "Imported" }
                         UButton {
-                            objectName: "ovlookShow:" + gc.modelData.id
-                            visible: !ol.hasFrames(gc.modelData.id)
+                            objectName: "ovlookShow:" + gcard.modelData.id
+                            visible: !ol.hasFrames(gcard.modelData.id)
                             text: "Show preview"
-                            enabled: !ol.previews[gc.modelData.id] || ol.waitingStates.indexOf(ol.previews[gc.modelData.id].state) < 0
-                            onClicked: ol.askPreview(gc.modelData.id)
+                            enabled: !ol.previews[gcard.modelData.id] || ol.waitingStates.indexOf(ol.previews[gcard.modelData.id].state) < 0
+                            onClicked: ol.askPreview(gcard.modelData.id)
                         }
-                        UButton { objectName: "ovlookUnder:" + gc.modelData.id; text: "Use, words under"; onClicked: ol.pickGraphic(ol.cur.kind, gc.modelData.id, "under") }
-                        UButton { objectName: "ovlookBeside:" + gc.modelData.id; text: "Use, words beside"; onClicked: ol.pickGraphic(ol.cur.kind, gc.modelData.id, "beside") }
+                        UButton { objectName: "ovlookUnder:" + gcard.modelData.id; text: "Select, words under"; onClicked: ol.pickGraphic(ol.cur.kind, gcard.modelData.id, "under") }
+                        UButton { objectName: "ovlookBeside:" + gcard.modelData.id; text: "Select, words beside"; onClicked: ol.pickGraphic(ol.cur.kind, gcard.modelData.id, "beside") }
                     }
                 }
             }
@@ -307,6 +357,7 @@ Column {
                             onClicked: ol.askPreview(ac.modelData.id)
                         }
                         UButton { objectName: "ovlookEdit:" + ac.modelData.id; text: ol.sel === ac.modelData.id ? "Changing below" : "Change"; onClicked: ol.open(ac.modelData.id) }
+                        BrowserRow { itemId: ac.modelData.id }
                     }
                 }
             }
@@ -338,7 +389,7 @@ Column {
             }
             Quiet {
                 objectName: "ovlookAlertPicked"
-                text: !ol.alertCur ? "" : ol.alertCur.picked ? "In use: " + ol.alertCur.picked.name + ", viewer name " + (ol.alertCur.picked.place === "beside" ? "beside it." : "under it.")
+                text: !ol.alertCur ? "" : ol.alertCur.picked ? "Selected: " + ol.alertCur.picked.name + ", viewer name " + (ol.alertCur.picked.place === "beside" ? "beside it." : "under it.")
                     : (ol.imported.length ? "No graphic: the alert shows as text. Pick one of your imports below." : "Nothing imported yet. Import banners and graphics on Settings > Looks first.")
             }
             UButton { objectName: "ovlookAlertGraphicNone"; visible: !!ol.alertCur && !!ol.alertCur.picked; text: "No graphic"; onClicked: ol.pickGraphic(ol.alertCur.kind, null, "") }
@@ -355,9 +406,9 @@ Column {
                         name: modelData.name
                         preview: ol.previews[modelData.id] || null
                         selected: inUse
-                        Quiet { text: agc.inUse ? "In use" : "Imported" }
-                        UButton { objectName: "ovlookAlertUnder:" + agc.modelData.id; text: "Use, name under"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "under") }
-                        UButton { objectName: "ovlookAlertBeside:" + agc.modelData.id; text: "Use, name beside"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "beside") }
+                        Quiet { text: agc.inUse ? "Selected" : "Imported" }
+                        UButton { objectName: "ovlookAlertUnder:" + agc.modelData.id; text: "Select, name under"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "under") }
+                        UButton { objectName: "ovlookAlertBeside:" + agc.modelData.id; text: "Select, name beside"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "beside") }
                     }
                 }
             }
@@ -388,14 +439,14 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info, kind: cur ? cur.kind : "", types: types.map(t => t.kind), mode: cur ? modeOf(cur.kind) : "", ticked: cur ? tickedOf(cur.kind) : [],
+        return { loaded: loaded, info: info, browser: lastBrowser, kind: cur ? cur.kind : "", types: types.map(t => t.kind), mode: cur ? modeOf(cur.kind) : "", ticked: cur ? tickedOf(cur.kind) : [],
             styles: styles.map(s => s.id), picked: cur && cur.picked ? cur.picked : null, imported: imported.map(x => x.id), alerts: alerts.map(a => a.id),
             alertKind: alertCur ? alertCur.kind : "", alertGraphics: alertGraphics.map(g => ({ kind: g.kind, picked: g.picked || null })),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-ovlook-type:<kind> | -mode:<switches|fixed|random> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -show:<id>
     // | -graphic:<item|none>:<under|beside> | -set:<key>:<json> | -reset   (mode/use/tick/graphic act on the type shown)
-    // | -alertgraphic:<alert-follow|alert-sub|alert-raid>:<item|none>:<under|beside>
+    // | -alertgraphic:<alert-follow|alert-sub|alert-raid>:<item|none>:<under|beside> | -browser:<id>:<h|v> | -elements:<H|V>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -403,7 +454,7 @@ Column {
         const k = cur ? cur.kind : "";
         switch (verb) {
         case "settings-ovlook-type": if (!typeOf(arg)) return false; showType(arg); return true;
-        case "settings-ovlook-mode": if (!k || ["switches", "fixed", "random"].indexOf(arg) < 0) return false; setMode(k, arg); return true;
+        case "settings-ovlook-mode": if (!k || ["switches", "fixed", "random", "all"].indexOf(arg) < 0) return false; setMode(k, arg); return true;
         case "settings-ovlook-use": if (!k) return false; use(k, arg); return true;
         case "settings-ovlook-tick": if (!k) return false; tick(k, parts[0], parts[1] === "on"); return true;
         case "settings-ovlook-edit": open(arg); return true;
@@ -416,6 +467,8 @@ Column {
         }
         case "settings-ovlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-ovlook-reset": save({ op: "reset" }); return true;
+        case "settings-ovlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
+        case "settings-ovlook-elements": if (arg !== "H" && arg !== "V") return false; openElements(arg); return true;
         }
         return false;
     }

@@ -29,7 +29,7 @@
 // (assumed: { sources: [{ id, name, state }] }) when host.status has no audioHealth; no answer from either = fail.
 
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statfsSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statfsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { systemTool } from '../event-core/config.mjs';
@@ -118,8 +118,24 @@ export async function credentialFacts(store, { scheme = false, query = false } =
 
 // ---- default system probes (each replaced by a fake in tests) ----
 
-/** Image names of the running processes, lower case (tasklist, no console window). */
-export function listProcessNames() {
+/** Linux (D529): the program name of each process in procDir, lower case: the last part of argv[0] (a Windows app
+ *  under Wine keeps its "name.exe"), else comm. Processes that end while being read are skipped. */
+export function linuxProcessNames(procDir = '/proc') {
+  const out = [];
+  let pids = [];
+  try { pids = readdirSync(procDir).filter((n) => /^\d+$/.test(n)); } catch { return out; }
+  for (const pid of pids) {
+    let name = '';
+    try { name = readFileSync(path.join(procDir, pid, 'cmdline'), 'latin1').split('\0')[0].split(/[\\/]/).pop() ?? ''; } catch { /* gone */ }
+    if (!name) { try { name = readFileSync(path.join(procDir, pid, 'comm'), 'latin1').trim(); } catch { /* gone */ } }
+    if (name) out.push(name.toLowerCase());
+  }
+  return out;
+}
+
+/** Image names of the running processes, lower case (tasklist, no console window; Linux: /proc). */
+export function listProcessNames({ platform = process.platform, procDir = '/proc' } = {}) {
+  if (platform === 'linux') return Promise.resolve(linuxProcessNames(procDir));
   return new Promise((resolve, reject) => {
     let exe;
     try { exe = systemTool('tasklist.exe'); } catch (e) { reject(e); return; }

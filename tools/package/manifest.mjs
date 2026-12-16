@@ -33,6 +33,7 @@ export const REPO_DIRS = Object.freeze([
   'services/scene-builder', // studio-ui's scene builder routes import read.mjs and build.mjs (flag scene-builder)
   'services/supervisor', // launch.mjs imports the LU3 swap fronts and slots (D337)
   'services/elements', // overlay-server, the host overlay child and studio-ui's Elements routes import it (D463)
+  'services/themes', // D523: studio-ui's automatic stream theme imports theme-engine.mjs (pick rules)
   'services/looks', // studio-ui's Looks settings routes import it (D517 L0 overrides, elements, previews; L1 transitions and the preview worker)
   'services/voice', // studio-ui's voice routes import voices.mjs
   'services/local-model', // posting's AI text, cover and rewrite run the local model through runner.mjs (D443 T1-T4)
@@ -120,7 +121,7 @@ export const REPO_FILES = Object.freeze([
   'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json',
   'data/actions/catalogue.json', 'data/actions/catalogue.schema.json',
   'data/effects/fx-test.json', // the host render settings of the Looks game effect previews (services/looks/host-render.mjs, D517)
-  'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', 'data/effects/chat-spotlight.json', // D493 live FX + D507 Chat Spotlight
+  'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', 'data/effects/chat-spotlight.json', 'data/effects/word-slam.json', 'data/effects/lucky-draw.json', // D493 live FX + D507 Chat Spotlight + D522 Chat Word Slam + D526 Lucky draw
   'data/mascots/packs.json', 'data/mascots/mascot-pack.schema.json', // Mascots product feature (services/overlay-server/mascots.mjs)
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
   'data/overlays/feed-scopes.json', 'data/overlays/mission-theme.json', 'data/overlays/mission-sitrep.json', // D495/D500 mission theme + SITREP
@@ -166,6 +167,7 @@ export const REPO_FILES = Object.freeze([
   'data/live/clean-gameplay.json', // clean gameplay recording bitrate and disk use (D413; services/studio-ui/clean-gameplay.mjs)
   'data/live/auto-scenes.json', // automatic scenes: states, holds, signals, role guesses (D511; services/event-core/auto-scenes.mjs)
   'data/live/picture-still.json', // BRB picture-still meter values (D511; services/clip/picture_still.py in the live clipper)
+  'data/live/auto-theme.json', // D523 automatic stream theme: brand themes, gap, no-repeat (services/overlay-server/overlay-themes.mjs)
   'data/live/brb-reel.json', // BRB highlights page: clip kinds, pool, text, fades (D511; services/overlay-server/brb-reel.mjs)
   'data/plugins/move.json', // D512 amended: the Move download spec (URL + pinned SHA-256s) for the in-app download; never the plugin itself
   // local AI model runner (D443 T1): services/local-model/runner.mjs imports the live-check rule and reads its config
@@ -182,7 +184,9 @@ export const REPO_FILES = Object.freeze([
 // every data/clip/*.json, the committed game packs (data/games/<id>/*.json and the pack schemas; never local/), the
 // face-model list and the download manager's list (data/downloads).
 export const REPO_GLOB_DIRS = Object.freeze([['data/platforms', /\.json$/], ['data/outputs/presets', /\.json$/], ['data/luts', /\.cube$/], ['data/looks', /^[a-z0-9-]+\.json$/], ['data/look-settings', /^[a-z0-9-]+\.json$/], ['data/transitions', /\.(json|webm)$/],
-  ['data/scene-templates', /^(packs\/[a-z0-9-]+\/)?[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
+  ['data/scene-templates', /^(packs\/[a-z0-9-]+\/)?[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/],
+  // D523: the overlay theme packs and the studio colour themes the overlays can take (services/overlay-server/overlay-themes.mjs)
+  ['data/overlay-themes', /^[a-z0-9-]+\.json$/], ['data/themes', /^[a-z0-9-]+\.json$/]]);
 // Python sources of the clip maker and the face worker (run by runtime/python): .py only, no tests.
 // D492: the Blender scripts of the 3D kill snaps (run by a Blender the user has; none ships) live in services/posting/snap3d.
 export const PY_DIRS = Object.freeze(['services/clip', 'services/face', 'services/posting/snap3d']);

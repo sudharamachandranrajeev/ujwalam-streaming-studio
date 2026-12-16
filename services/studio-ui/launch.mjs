@@ -83,7 +83,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { HostClient } from '../../app/host/lib/client.mjs';
-import { overlayRootProblem, resolveConfig as resolveHostConfig } from '../../app/host/lib/config.mjs';
+import { hostExeName, overlayRootProblem, resolveConfig as resolveHostConfig } from '../../app/host/lib/config.mjs';
 import { applyPending, listSpecs as listPluginSpecs, pluginRootFor } from '../plugins/index.mjs'; // D512 amended
 import { loadFileIntoHost } from '../../app/host/lib/project.mjs';
 import { SYSTEM_FILE, writeSecretFileAtomic } from '../event-core/api/discovery.mjs';
@@ -379,8 +379,9 @@ export function faceControlLine({ key, hostPid }) {
 
 /** Face AI worker child (D295 proposed): services/face/face_worker.py on .venv-gpu (onnxruntime-directml), or null
  *  with the reason. It idles while the face-ai flag is off. */
-export function faceSpec({ dataDir, repo = REPO, exists = existsSync }) {
+export function faceSpec({ dataDir, repo = REPO, exists = existsSync, platform = process.platform }) {
   // .venv-gpu in a checkout, else the build's bundled Python (runtime\python, onnxruntime-directml; 2026-11-19).
+  if (platform !== 'win32') return { spec: null, reason: 'face tracking (GPU AI) is not available on Linux yet' }; // D529
   const py = [path.join(repo, '.venv-gpu', 'Scripts', 'python.exe'), path.join(repo, 'runtime', 'python', 'python.exe')].find((p) => exists(p));
   if (!py) return { spec: null, reason: 'no Python with onnxruntime-directml (.venv-gpu or runtime\\python)' };
   return { spec: { exe: py, argv: ['-I', path.join(repo, 'services', 'face', 'face_worker.py'), '--data-dir', dataDir] } };
@@ -460,12 +461,14 @@ export function coreServeArgs({ dataDir, mock = false, sbWs = {}, remote = null 
 
 /** The cmd.exe line that opens url in the default browser, or null if url is not a plain loopback http URL.
  *  Only [A-Za-z0-9:/.?=_-] are allowed, so nothing in it is special to cmd (no & | ^ % " < >). */
+/** The studio exe's file name in a package (D529: no .exe on Linux). */
+export const STUDIO_EXE_NAME = process.platform === 'win32' ? 'ujwalam-studio.exe' : 'ujwalam-studio';
 /** Where the Qt shell exe and its Qt DLLs are (pure; tested). Development: the built exe in out/studio/build and the
  *  Qt kit's bin. Installed package: <root>/studio/ujwalam-studio.exe, self-contained (its Qt DLLs beside it and
  *  platforms/ below it, found by Qt itself; D277). null when neither exe exists. */
 export function studioShellPaths({ root = REPO, devExe = STUDIO_EXE, devQtDir = null, exists = existsSync } = {}) {
   if (devExe && exists(devExe)) return { exe: devExe, qtBin: devQtDir ? path.join(devQtDir, 'bin') : null, qtPlugins: null };
-  const exe = path.join(root, 'studio', 'ujwalam-studio.exe');
+  const exe = path.join(root, 'studio', STUDIO_EXE_NAME);
   return exists(exe) ? { exe, qtBin: null, qtPlugins: null } : null;
 }
 
@@ -506,7 +509,7 @@ export const earlyStudioOn = ({ shellPaths, swapOn, platform = process.platform,
  *  else for this checkout the development build (studioShellPaths). The Qt kit's bin stays on PATH for a staged copy
  *  of a development build; a packaged studio finds its own DLLs beside it first. null when there is none. */
 export function studioRootPaths(root, { repo = REPO, devExe = STUDIO_EXE, devQtDir = null, exists = existsSync } = {}) {
-  const exe = path.join(root, 'studio', 'ujwalam-studio.exe');
+  const exe = path.join(root, 'studio', STUDIO_EXE_NAME);
   if (exists(exe)) return { exe, qtBin: devQtDir ? path.join(devQtDir, 'bin') : null, qtPlugins: null };
   if (path.resolve(root).toLowerCase() === path.resolve(repo).toLowerCase()) return studioShellPaths({ root, devExe, devQtDir, exists });
   return null;
@@ -1559,7 +1562,7 @@ export async function main(argv = process.argv.slice(2)) {
   // The day-2 host build lives in out/host/build-c while another host may hold out/host/build: use the newer exe
   // unless the user chose one (--host-exe, UJWALAM_HOST_EXE or UJWALAM_HOST_BUILD).
   if (hostCfg && typeof args['host-exe'] !== 'string' && !process.env.UJWALAM_HOST_EXE && !process.env.UJWALAM_HOST_BUILD) {
-    const alt = path.join(REPO, 'out', 'host', 'build-c', 'ujwalam-host.exe');
+    const alt = path.join(REPO, 'out', 'host', 'build-c', hostExeName());
     try { if (existsSync(alt) && (!existsSync(hostCfg.exe) || statSync(alt).mtimeMs > statSync(hostCfg.exe).mtimeMs)) hostCfg.exe = alt; } catch { /* keep the default */ }
   }
   // Recordings and replays folders from Settings (D284), used from this start on; defaults stay <host data>/recordings(/replay).

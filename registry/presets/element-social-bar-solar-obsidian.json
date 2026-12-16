@@ -1,0 +1,58 @@
+{
+  "id": "element-social-bar-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: Solar Obsidian",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 700,
+      "sizePx": 26,
+      "shape": "box",
+      "background": "glass",
+      "iconStyle": "brand",
+      "padX": 14,
+      "padY": 6,
+      "radiusPx": 6,
+      "gapPx": 12,
+      "font": "display",
+      "upper": true,
+      "outlinePx": 1,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "enter": "slide",
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260,
+      "loop": "none"
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-brand-chips",
+    "element-social-bar-geiger-bunker"
+  ]
+}

@@ -149,7 +149,7 @@ Item {
         const eta = String(r.l.eta || "").split(" · ");
         const f = [["State", stateText(r)], ["Category", catText(r.category)], ["Stage", r.l.stage], ["Progress", r.l.count],
                    ["Time spent", eta[0] || ""], ["Time left", eta.length > 1 ? eta[1] : ""], ["Last progress", r.l.last],
-                   ["Note", r.note], ["Waiting for", r.question], ["Next start", nextText(r.nextStart)], ["Warning", r.l.warn]];
+                   ["Note", r.note], ["Held", r.heldFor], ["Waiting for", r.question], ["Next start", nextText(r.nextStart)], ["Warning", r.l.warn]];
         return f.filter(x => x[1] !== undefined && x[1] !== "").map(x => ({ k: x[0], v: String(x[1]) }));
     }
     function nextText(n) { return n === "run" ? "Run by itself" : n === "ask" ? "Ask me" : n === "notify" ? "Just notify me" : "" }

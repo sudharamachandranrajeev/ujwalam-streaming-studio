@@ -123,8 +123,56 @@ class ChooseStageTests(unittest.TestCase):
         self.assertEqual(c(sig(idle=400, battery=False)), "full")
         self.assertEqual(c(sig(idle=400, state="fullscreen")), "gentle")
         self.assertEqual(c(sig(state="presentation")), "hold-presentation")
-        self.assertEqual(c(sig(state="busy")), "hold-busy")
         self.assertEqual(c(sig(idle=400, battery=True, pct=80)), "hold-battery")
+
+    def test_games_only(self):
+        """D532 (user 2026-12-14, "Games only"): Windows said busy (QUNS 2) for a TV episode full screen in a video
+        player and every clip child was held. Only a game slows clip work now; a player or browser changes nothing."""
+        c = lambda s: ss.choose_stage(s, CFG, "balanced", "gentle")  # noqa: E731
+        self.assertNotIn("busy", CFG["holdOn"])
+        self.assertEqual(c(dict(sig(idle=1, state="busy"), app="player.exe", appKind="app")), "balanced", "a video player: no change")
+        self.assertEqual(c(dict(sig(idle=400, state="busy"), app="player.exe", appKind="app")), "full", "away still goes Full")
+        self.assertEqual(c(dict(sig(idle=1, state="busy"), app="game.exe", appKind="game")), "gentle", "a game: the gaming speed")
+        self.assertEqual(c(dict(sig(idle=1, state="fullscreen"), app="game.exe", appKind="game")), "gentle")
+        self.assertEqual(c(dict(sig(idle=1, state="fullscreen"), app="player.exe", appKind="app")), "balanced", "a known player in D3D full screen")
+        self.assertEqual(c(sig(state="busy")), "gentle", "not known which program: the careful side (slower, never held)")
+        self.assertEqual(ss.choose_stage(dict(sig(state="busy"), appKind="game"), CFG, "balanced", "paused"), "hold-fullscreen")
+        old = copy.deepcopy(CFG)
+        old["holdOn"] = ["presentation", "busy"]
+        self.assertEqual(ss.choose_stage(dict(sig(state="busy"), appKind="app"), old, "balanced", "gentle"), "hold-busy",
+                         "holdOn may still list busy")
+
+    def test_classify_app(self):
+        apps = {"games": {"emu.exe"}, "notGames": {"player.exe"}, "gpu3dPercent": 15.0}
+        self.assertEqual(ss.classify_app("Player.EXE", 90.0, apps), "app", "a listed player never counts, whatever its GPU use")
+        self.assertEqual(ss.classify_app("emu.exe", 0.0, apps), "game")
+        self.assertEqual(ss.classify_app("other.exe", 40.0, apps), "game", "3D engine use over the line")
+        self.assertEqual(ss.classify_app("other.exe", 3.0, apps), "app")
+        self.assertEqual(ss.classify_app("other.exe", None, apps), "game", "cannot read the GPU: the careful side")
+        self.assertIsNone(ss.classify_app("other.exe", None, apps, known_only=True))
+        real = ss.load_fullscreen_apps()
+        self.assertIn("vlc.exe", real["notGames"])
+        self.assertTrue(real["games"] and real["games"].isdisjoint(real["notGames"]))
+        self.assertTrue(all(x == x.lower() for x in real["games"] | real["notGames"]))
+        missing = ss.load_fullscreen_apps(os.path.join(tempfile.gettempdir(), "no-such-apps.json"))
+        self.assertEqual((missing["games"], missing["notGames"], missing["gpu3dPercent"]), (set(), set(), 15.0))
+
+    def test_fullscreen_kind_reads_once_per_program(self):
+        cc._FS_CACHE.update(pid=None, at=0.0, app=None, kind=None)
+        apps = {"games": set(), "notGames": {"player.exe"}, "gpu3dPercent": 15.0}
+        calls = []
+
+        def gpu(pid):
+            calls.append(pid)
+            return 60.0
+        self.assertEqual(cc.fullscreen_kind(0.0, find=lambda: (7, "player.exe"), gpu=gpu, apps=apps), ("player.exe", "app"))
+        self.assertEqual(calls, [], "a listed program needs no GPU sample")
+        self.assertEqual(cc.fullscreen_kind(1.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(cc.fullscreen_kind(5.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(calls, [8], "kept for FS_RECHECK_SEC")
+        self.assertEqual(cc.fullscreen_kind(40.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(calls, [8, 8])
+        self.assertEqual(cc.fullscreen_kind(41.0, find=lambda: (None, None), gpu=gpu, apps=apps), (None, None))
 
     def test_paused_choices(self):
         self.assertEqual(ss.choose_stage(sig(idle=400), CFG, "paused", "gentle"), "hold-paused")
@@ -225,14 +273,38 @@ class LeakTests(unittest.TestCase):
         noisy = [(i * 30, v) for i, v in enumerate([1000, 1200, 900, 1300, 1000, 1400])]
         self.assertFalse(ss.looks_like_leak(noisy, CFG))
 
-    def test_app_memory_watch_flags_growth(self):
+    def _watch(self, vals, every=30):
         cc._APP_MEM.clear()
-        vals = iter([500 + i * 40 for i in range(6)])
-        got = []
-        for i in range(6):
-            v = next(vals)
-            got = cc.watch_app_memory(i * 30, CFG, pids=[4242], read=lambda pid, v=v: v)
-        self.assertEqual(got, [4242])
+        cc._APP_MEM_SAID.clear()
+        flagged = []
+        for i, v in enumerate(vals):
+            if cc.watch_app_memory(i * every, CFG, pids=[4242], read=lambda pid, v=v: v):
+                flagged.append(i)
+        return flagged
+
+    def test_app_memory_watch_flags_a_rising_floor(self):
+        """D533: the floor rises 10 MB/min for 40 min (with the normal swings on top): said once, not every sample."""
+        vals = [3000 + i * 5 + (150 if i % 3 else 0) for i in range(80)]  # 30 s samples, +10 MB/min floor
+        got = self._watch(vals)
+        self.assertTrue(got, "a rising floor is a leak")
+        self.assertGreaterEqual(got[0] * 30, 30 * 60, "never before minSpanMin")
+        self.assertLessEqual(len(got), 2, "at most once per repeatMin")
+
+    def test_app_memory_buffering_swings_are_not_a_leak(self):
+        """D533: 2026-12-14 host samples (3037-3291 MB, up and down) and a 3-minute rise that levels off: not a leak.
+        The old check said 'likely a leak' on these every few minutes."""
+        real = [3126, 3150, 3201, 3291, 3180, 3037, 3100, 3222, 3260, 3120, 3080, 3231]
+        self.assertEqual(self._watch(real * 8), [])
+        burst = [3000 + min(i, 6) * 50 for i in range(100)]  # +300 MB in 3 min, then flat for 47 min
+        self.assertEqual(self._watch(burst), [])
+        self.assertEqual(self._watch([500 + i * 40 for i in range(6)]), [], "3 minutes is too short to tell")
+
+    def test_app_floor_rise_window(self):
+        self.assertIsNone(ss.app_floor_rise([(0, 1)], CFG))
+        steady = [(t * 60, 1000 + t * 10) for t in range(31)]
+        self.assertAlmostEqual(ss.app_floor_rise(steady, CFG), 10.0, delta=1.0)
+        slow = [(t * 60, 1000 + t * 2) for t in range(31)]
+        self.assertIsNone(ss.app_floor_rise(slow, CFG), "under floorMBPerMin")
 
     def test_memory_limit_value(self):
         gb = 1024 ** 3

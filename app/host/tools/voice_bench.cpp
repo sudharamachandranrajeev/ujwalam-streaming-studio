@@ -6,6 +6,7 @@
 // Built and run by tests/voice-dsp.test.mjs (cl from VS Build Tools); never part of the host.
 #include "../src/voice_dsp.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -172,6 +173,94 @@ int main(int argc, char **argv)
 		per.push(std::move(r));
 	}
 	out.set("characters", std::move(per));
+
+	// Hiss artefacts (D536, user 2026-12-14: "kiss kiss hussy hssy" while a voice was on). Synthetic sounds only, inside
+	// every voice's pass band: a steady hush (noise 800-2400 Hz, 10 s: an "sh", an "h", a breath), clicks (a 3 ms burst
+	// of that noise every 74.6 ms: a "k" or "t") and phrases (a vowel 400 ms on, 800 ms off).
+	// - pumpDb: the hush's power folded over the pitch shifter's cycle (grain / |1 - ratio|), 24 bins, loudest bin over
+	//   quietest. A shifter that crosses two unrelated copies of a noise drops its power by up to 3 dB at each crossing:
+	//   a "hss hss" beat. No pitch: folded over 100 ms, which shows only what is left of the noise (about 0.3 dB).
+	// - clickEchoDb: per click, the loudest 1 ms frame 4-25 ms after its peak against the peak, mean over all clicks;
+	//   a click heard twice shows here. The comb stage is set to 0 for this one: its 3-8 ms ring is part of the sound.
+	// - gapDb: energy 50-750 ms after each phrase ends against the phrase (a squelch or any tail of noise shows here).
+	{
+		const int nn = (int)(10 * SR), fr = (int)(0.001 * SR), step = (int)(0.0746 * SR), len = (int)(0.003 * SR);
+		std::vector<float> hush(nn), clicks(nn, 0.f), phr((int)(7.2 * SR), 0.f);
+		Biquad h1, h2, l1, l2;
+		h1.set(SR, 1, 800, 0.707), h2.set(SR, 1, 800, 0.707), l1.set(SR, 0, 2400, 0.707), l2.set(SR, 0, 2400, 0.707);
+		Noise nz;
+		nz.s = 777;
+		for (int i = 0; i < nn; i++)
+			hush[i] = 0.1f * l2.run(l1.run(h2.run(h1.run(nz.next()))));
+		for (int st = (int)(0.05 * SR); st + len < nn; st += step)
+			for (int k = 0; k < len; k++)
+				clicks[st + k] = 5.0f * (float)std::sin(kPi * k / len) * hush[st + k];
+		for (size_t i = 0; i < phr.size(); i++) {
+			const double t = std::fmod(i / SR, 1.2);
+			phr[i] = t < 0.4 ? 0.25f * (float)std::sin(2 * kPi * 150 * i / SR) * (float)(0.6 + 0.4 * std::sin(2 * kPi * 900 * i / SR)) : 0.f;
+		}
+		json::Value art = json::Value::array();
+		for (auto &[id, p] : chars) {
+			const double r = std::pow(2.0, p.pitch_semitones / 12.0);
+			const double cyc = std::fabs(1 - r) > 1e-6 ? p.grain_ms / 1000 * SR / std::fabs(1 - r) : 0.1 * SR;
+			Chain a(p, SR);
+			double bin[24] = {0};
+			int cnt[24] = {0};
+			for (int i = 0; i < nn; i++) {
+				const float v = a.run(hush[i]);
+				if (i < (int)SR)
+					continue;
+				const int b = (int)(std::fmod(i, cyc) / cyc * 24) % 24;
+				bin[b] += v * v, cnt[b]++;
+			}
+			double lo = 1e30, hi = 0;
+			for (int b = 0; b < 24; b++)
+				lo = std::min(lo, bin[b] / std::max(1, cnt[b])), hi = std::max(hi, bin[b] / std::max(1, cnt[b]));
+			Params q = p;
+			q.comb_mix = 0;
+			Chain c(q, SR);
+			std::vector<float> y(nn);
+			for (int i = 0; i < nn; i++)
+				y[i] = c.run(clicks[i]);
+			double sum = 0;
+			int nc = 0;
+			for (int st = (int)(0.05 * SR); st + 60 * fr < nn; st += step) {
+				if (st < (int)SR)
+					continue; // the first second settles the chain
+				double E[60];
+				for (int f = 0; f < 60; f++) {
+					E[f] = 1e-30;
+					for (int i = 0; i < fr; i++)
+						E[f] += y[st + f * fr + i] * y[st + f * fr + i];
+				}
+				const int pk = (int)(std::max_element(E, E + 26) - E); // the shifter delays by up to one grain
+				double after = 1e-30;
+				for (int f = pk + 4; f < std::min(60, pk + 26); f++)
+					after = std::max(after, E[f]);
+				sum += 10 * std::log10(after / E[pk]), nc++;
+			}
+			Chain g(p, SR);
+			double on = 0, off = 0;
+			int non = 0, noff = 0;
+			for (size_t i = 0; i < phr.size(); i++) {
+				const float v = g.run(phr[i]);
+				const double t = std::fmod(i / SR, 1.2);
+				if (i < (size_t)(1.2 * SR))
+					continue;
+				if (t > 0.1 && t < 0.35)
+					on += v * v, non++;
+				if (t > 0.45 && t < 1.15)
+					off += v * v, noff++;
+			}
+			json::Value r2 = json::Value::object();
+			r2.set("id", id);
+			r2.set("pumpDb", std::round(100 * 10 * std::log10(hi / lo)) / 100);
+			r2.set("clickEchoDb", std::round(10 * sum / nc) / 10);
+			r2.set("gapDb", std::round(10 * (10 * std::log10(off / noff + 1e-30) - 10 * std::log10(on / non))) / 10);
+			art.push(std::move(r2));
+		}
+		out.set("artefacts", std::move(art));
+	}
 
 	// Pitch accuracy: harmonic 150 Hz tone (5 harmonics), shift by -12..+12, f0 of the output vs expected.
 	json::Value pitch = json::Value::array();

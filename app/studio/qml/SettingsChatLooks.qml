@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings > Chat effect looks (D517, L3): the 6 Chat Spotlight styles, the 8 chat storms and Chat Charge
 // (services/looks/chat.mjs through ui/api/look-settings/chat?page=chat-effects). Which one plays: the on/off switches on
-// Settings > Chat, "Always this one", or "Random from the ticked". Each item has only the controls its data allows; a flash
+// Settings > Chat, "Only the selected one", "Random from the ticked" or "Random from all". Each item has only the controls its data allows; a flash
 // or strength only goes calmer (3 flashes a second rule). A change saves at once (D332): the spotlight plays it from the next
 // card, the storm and charge pages when they next load, also on air. Previews are drawn by the engine off air, on a click.
 import QtQuick
@@ -54,6 +54,24 @@ Column {
     function setPreview(id, p) { const m = Object.assign({}, previews); m[id] = p; previews = m }
     function askPreview(id) { Api.post(api + "/preview", { page: pageId, id: id }, (ok, b) => { if (ok) setPreview(id, b) }) }
     readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
+
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "chatlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens this look playing with your values in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: cl.openBrowser(br.itemId, "h") }
+        UButton { objectName: "chatlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens this look playing with your values in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: cl.openBrowser(br.itemId, "v") }
+    }
     function hasFrames(id) { const p = previews[id]; return !!p && Array.isArray(p.frames) && p.frames.length > 0 }
     function seedPreviews() {
         for (const it of allCards) {
@@ -85,11 +103,12 @@ Column {
         });
     }
     function setMode(group, m) {
+        if (m === "all") { tickAll(group); return }
         if (m === "switches") { choose(group, { mode: "switches" }, "Saved. The on/off switches on Settings > Chat decide again."); return }
         const t = tickedOf(group);
         if (m === "fixed") {
             if (t.length) { choose(group, { mode: "fixed", ticked: [t[0]] }, "Saved. It plays from the next one."); return }
-            info = "Click Use this one on the one you want."; return
+            info = "Click Select on the one you want."; return
         }
         if (t.length) { choose(group, { mode: "random", ticked: t }, "Saved. Each time one of the ticked plays."); return }
         const w = Object.assign({}, want); w[group] = true; want = w;
@@ -131,14 +150,37 @@ Column {
         font.family: Theme.family
         font.pixelSize: Theme.ty.small
     }
-    component ModeRow: Flow {
+    // the ids that can be in the random mix of a group
+    function groupIds(group) {
+        const l = group === "spotlight" ? spotlight : group === "storm" ? storms.filter(i => !i.shared) : group === "charge" ? variants : [];
+        return l.map(i => i.id);
+    }
+    function nameOf(group, id) {
+        const l = group === "spotlight" ? spotlight : group === "storm" ? storms : group === "charge" ? variants : [];
+        for (const i of l) if (i.id === id) return i.name;
+        return "";
+    }
+    function tickAll(group) { const t = groupIds(group); if (t.length) choose(group, { mode: "random", ticked: t }, "Saved. Everything is ticked.") }
+    function untickAll(group) { const t = tickedOf(group); if (t.length > 1) choose(group, { mode: "random", ticked: [t[0]] }, "Saved. One stays ticked: random needs at least one.") }
+    component ModeRow: PlayModePicker {
         id: mr
         required property string group
-        width: parent ? parent.width : 0
-        spacing: Theme.sp.s
-        UToggle { objectName: "chatlookMode:" + mr.group + ":switches"; text: "Use the on/off switches"; enabled: cl.loaded; checked: cl.modeOf(mr.group) === "switches"; onClicked: { cl.setMode(mr.group, "switches"); checked = Qt.binding(() => cl.modeOf(mr.group) === "switches") } }
-        UToggle { objectName: "chatlookMode:" + mr.group + ":fixed"; text: "Always this one"; enabled: cl.loaded; checked: cl.modeOf(mr.group) === "fixed"; onClicked: { cl.setMode(mr.group, "fixed"); checked = Qt.binding(() => cl.modeOf(mr.group) === "fixed") } }
-        UToggle { objectName: "chatlookMode:" + mr.group + ":random"; text: "Random from the ticked"; enabled: cl.loaded; checked: cl.modeOf(mr.group) === "random"; onClicked: { cl.setMode(mr.group, "random"); checked = Qt.binding(() => cl.modeOf(mr.group) === "random") } }
+        idPrefix: "chatlookMode:" + group + ":"
+        textName: "chatlookModeText:" + group
+        loaded: cl.loaded
+        mode: cl.modeOf(group)
+        wantRandom: !!cl.want[group]
+        hasSwitches: true
+        switchesSentence: "The on/off switches on Settings > Chat decide which play, as before."
+        selectedName: cl.modeOf(group) === "fixed" && cl.tickedOf(group).length ? cl.nameOf(group, cl.tickedOf(group)[0]) : ""
+        tickedCount: cl.tickedOf(group).length
+        totalCount: cl.groupIds(group).length
+        where: group === "spotlight" ? "Every chat card" : group === "storm" ? "Every chat storm" : "The chat charge"
+        verb: group === "charge" ? "uses" : "plays"
+        noun: group === "charge" ? "part" : group === "storm" ? "storm" : "style"
+        onPick: m => cl.setMode(group, m)
+        onTickAll: cl.tickAll(group)
+        onUntickAll: cl.untickAll(group)
     }
     // one item card: preview, Use / tick (when the group has a choice), Show preview, Change
     component ItemCard: LookPreviewCard {
@@ -150,11 +192,11 @@ Column {
         name: modelData.name
         preview: cl.previews[modelData.id] || null
         selected: cl.sel === modelData.id || inUse
-        Quiet { text: ic.inUse ? "In use" : (ic.modelData.shared ? "Shared by all storms" : (ic.modelData.changed ? "Changed" : "As shipped")) }
+        Quiet { text: ic.inUse ? "Selected" : (ic.modelData.shared ? "Shared by all storms" : (ic.modelData.changed ? "Changed" : "As shipped")) }
         UButton {
             objectName: "chatlookUse:" + ic.modelData.id
             visible: ic.pickable && cl.modeOf(ic.group) !== "random"
-            text: ic.inUse ? "In use" : "Use this one"
+            text: ic.inUse ? "Selected" : "Select"
             enabled: !ic.inUse
             onClicked: cl.use(ic.group, ic.modelData.id)
         }
@@ -177,6 +219,7 @@ Column {
             text: cl.sel === ic.modelData.id ? "Changing below" : "Change"
             onClicked: cl.open(ic.modelData.id)
         }
+        BrowserRow { itemId: ic.modelData.id }
     }
 
     UCard {
@@ -244,7 +287,7 @@ Column {
                             objectName: "chatlookChargeUse:" + vrow.modelData.id
                             visible: cl.modeOf("charge") !== "random"
                             readonly property bool inUse: cl.modeOf("charge") === "fixed" && cl.tickedOf("charge").indexOf(vrow.modelData.id) >= 0
-                            text: inUse ? vrow.modelData.name + ": in use" : vrow.modelData.name + ": use this one"
+                            text: inUse ? vrow.modelData.name + ": selected" : "Select " + vrow.modelData.name
                             enabled: !inUse
                             onClicked: cl.use("charge", vrow.modelData.id)
                         }
@@ -290,28 +333,29 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info,
+        return { loaded: loaded, info: info, browser: lastBrowser,
             modes: { spotlight: modeOf("spotlight"), storm: modeOf("storm"), charge: modeOf("charge") },
             ticked: { spotlight: tickedOf("spotlight"), storm: tickedOf("storm"), charge: tickedOf("charge") },
             spotlight: spotlight.map(e => ({ id: e.id, changed: e.changed, preview: previews[e.id] ? previews[e.id].state : null })),
             storms: storms.map(e => e.id), charge: charge.map(e => e.id), variants: variants.map(v => v.id),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
-    // settings-chatlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
-    // | -show:<id> | -set:<key>:<json> | -reset
+    // settings-chatlook-mode:<group>:<switches|fixed|random|all> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
+    // | -show:<id> | -set:<key>:<json> | -reset | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
         const parts = arg.split(":");
         const groupOk = g => g === "spotlight" || g === "storm" || g === "charge";
         switch (verb) {
-        case "settings-chatlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
+        case "settings-chatlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random", "all"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
         case "settings-chatlook-use": if (!groupOk(parts[0])) return false; use(parts[0], parts[1]); return true;
         case "settings-chatlook-tick": if (!groupOk(parts[0])) return false; tick(parts[0], parts[1], parts[2] === "on"); return true;
         case "settings-chatlook-edit": open(arg); return true;
         case "settings-chatlook-show": askPreview(arg); return true;
         case "settings-chatlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-chatlook-reset": save({ op: "reset" }); return true;
+        case "settings-chatlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
         }
         return false;
     }

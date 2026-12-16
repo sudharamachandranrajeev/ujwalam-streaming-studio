@@ -380,6 +380,43 @@ def video_facts(ffprobe, path, run=None):
 ATTEMPT_PREFIX = "attempt-"
 
 
+def only_pixel_format(issues):
+    """D531: the check failed only for the pixel format ("pixel format yuv444p (want yuv420p)", clip_validate)."""
+    return bool(issues) and all(str(i).startswith("pixel format ") for i in issues)
+
+
+def pixel_format_argv(ffmpeg, src, out_name, threads=1, enc_args=None):
+    """D531: the picture encoded once more as 4:2:0 on the CPU, every sound track copied as it is. The encoder is the
+    clip maker's own CPU encoder (clip_render libopenh264, the one every Ujwalam ffmpeg has; libx264 is not in it)."""
+    if enc_args is None:
+        import clip_render  # noqa: PLC0415 - only on this fallback path
+        enc_args = clip_render.quality_args("libopenh264", "high")
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", src, "-map", "0", *enc_args, "-pix_fmt", "yuv420p",
+            "-threads", str(max(1, int(threads))), "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", out_name]
+
+
+def fix_pixel_format(ffmpeg, path, threads=1, run=None, timeout=3600):
+    """D531 (2026-11-24: the long video was thrown away after a full render for "pixel format yuv444p"): converts the
+    finished file to 4:2:0 in place. The work file has this process's id and a random part in its name (never shared
+    with another run); it replaces the file only when ffmpeg ended well. -> (ok, None) or (False, plain reason)."""
+    import secrets  # noqa: PLC0415
+    from clip_common import run_tool as _run  # noqa: PLC0415
+    tmp = f"{path}.yuv420p-{os.getpid()}-{secrets.token_hex(4)}.part"
+    try:
+        r = (run or _run)(pixel_format_argv(ffmpeg, path, tmp, threads), timeout=timeout)
+        if r.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) <= 0:
+            return False, (getattr(r, "stderr", "") or f"exit {r.returncode}").strip()[-160:] or f"exit {r.returncode}"
+        os.replace(tmp, path)
+        return True, None
+    except Exception as e:  # noqa: BLE001 - the caller reports the check failure with this reason
+        return False, f"{type(e).__name__}: {str(e)[-120:]}"
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def clear_attempts(wd):
     """Removes the work folders of earlier attempts (a kill at stream start, a crash) so no part file is left behind."""
     try:
@@ -527,7 +564,10 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
             with open(os.path.join(adir, "parts.txt"), "w", encoding="utf-8") as f:
                 f.write("".join(f"file '{p}'\n" for p in seq))
             r = run_tool(concat_argv(ffmpeg, "parts.txt", FILE + ".part", audio), cwd=adir, timeout=1800)
-        else:
+            # D531: a copy join the muxer refuses ("Non-monotonic DTS", a stream header it cannot join) is not the end:
+            # the picture is encoded again below, as when the parts differ
+            copy = r.returncode == 0
+        if not copy:
             r, encoder = render_plain(lambda enc: concat_encode_argv(ffmpeg, seq, FILE + ".part", encoders[enc], audio,
                                                                      audio_tracks),
                                       encoder, adir, FILE + ".part", "long video join (picture encoded again)")

@@ -1,0 +1,41 @@
+{
+  "id": "word-slam-prism-ribbon",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Prism Ribbon",
+  "params": {
+    "style": "prism-ribbon",
+    "weight": 1,
+    "entrances": [
+      "unfold",
+      "drop"
+    ],
+    "particles": [
+      "sparks",
+      "none"
+    ],
+    "tiltMaxDeg": 3,
+    "jitterPct": 6
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Slanted ribbon with a prism sheen sweeping once across the word. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-obsidian-glass",
+    "word-slam-neon-tube"
+  ]
+}

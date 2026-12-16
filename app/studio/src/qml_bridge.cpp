@@ -20,6 +20,7 @@
 #include <QPainter>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,24 @@ QString QmlApi::openElementsPreview(const QString &url) const
 	if (!u.isValid() || u.scheme() != QStringLiteral("http") || u.host() != QStringLiteral("127.0.0.1") || u.port() < 1 ||
 	    u.path() != QStringLiteral("/overlays/ujwalam-elements/index.html") || !u.userInfo().isEmpty() || u.hasFragment() ||
 	    (q != QStringLiteral("canvas=h&preview=1") && q != QStringLiteral("canvas=v&preview=1")))
+		return QStringLiteral("refused");
+	if (qEnvironmentVariable("UJWALAM_HEADLESS") == QStringLiteral("1")) // tests: no browser ever opens
+		return QStringLiteral("headless");
+	return QDesktopServices::openUrl(u) ? QStringLiteral("opened") : QStringLiteral("failed");
+}
+
+QString QmlApi::openOverlayPreview(const QString &url) const
+{
+	// Settings previews while the studio runs (2026-12-13): one Ujwalam overlay page with a preview query, on loopback only.
+	// The query is built by the studio server (ui/api/overlay-preview): letters, digits and _ = & . , - only, and %XX
+	// escapes (a look's comma lists come encoded as %2C).
+	static const QRegularExpression pathRe(QStringLiteral("^/overlays/ujwalam-[a-z0-9-]{1,40}/index\\.html$"));
+	static const QRegularExpression queryRe(QStringLiteral("^(?:[A-Za-z0-9_=&.,-]|%[0-9A-Fa-f]{2})*$"));
+	const QUrl u(url, QUrl::StrictMode);
+	const QString q = u.query(QUrl::FullyEncoded);
+	if (!u.isValid() || u.scheme() != QStringLiteral("http") || u.host() != QStringLiteral("127.0.0.1") || u.port() < 1 ||
+	    !u.userInfo().isEmpty() || u.hasFragment() || !pathRe.match(u.path(QUrl::FullyEncoded)).hasMatch() ||
+	    q.size() > 8192 || !queryRe.match(q).hasMatch())
 		return QStringLiteral("refused");
 	if (qEnvironmentVariable("UJWALAM_HEADLESS") == QStringLiteral("1")) // tests: no browser ever opens
 		return QStringLiteral("headless");

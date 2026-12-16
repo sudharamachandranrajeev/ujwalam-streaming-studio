@@ -1,0 +1,72 @@
+{
+  "id": "element-counter-row-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: Solar Obsidian",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 700,
+      "italic": true,
+      "sizePx": 34,
+      "outlinePx": 1,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "separator": "dot",
+      "gapPx": 28,
+      "font": "display",
+      "upper": true,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shape": "box",
+      "background": "glass",
+      "radiusPx": 6,
+      "enter": "slide",
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260,
+      "loop": "none"
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "hide"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-bold-outline",
+    "element-counter-row-geiger-bunker"
+  ]
+}

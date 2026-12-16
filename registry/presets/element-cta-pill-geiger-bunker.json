@@ -1,0 +1,59 @@
+{
+  "id": "element-cta-pill-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: Geiger Bunker",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "sizePx": 30,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 20,
+      "padY": 8,
+      "enter": "wipe",
+      "loop": "none",
+      "loopMs": 2000,
+      "font": "display",
+      "upper": true,
+      "outlinePx": 3,
+      "glowPx": 4,
+      "shadowX": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "radiusPx": 0,
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-bounce-bell",
+    "element-cta-pill-solar-obsidian"
+  ]
+}

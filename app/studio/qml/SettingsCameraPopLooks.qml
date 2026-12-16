@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings > Camera pop looks (D517, L2): the camera pop effects and the frame (services/looks/effects.mjs through
-// ui/api/look-settings/effects?page=camera-pops). Which pop plays: the switches on Settings > Camera, "Always this one",
-// or "Random from the ticked". The spotlight, takeover and freeze come with big moments and are never picked here. Each
+// ui/api/look-settings/effects?page=camera-pops). Which pop plays: the switches on Settings > Camera, "Only the selected one",
+// "Random from the ticked" or "Random from all". The spotlight, takeover and freeze come with big moments and are never picked here. Each
 // pop has its own speed and strength controls inside safe ranges (entrances under 600 ms, exits under 400 ms). A change
 // saves at once (D332) and the next pop uses it, also on air. Previews are drawn by the engine off air.
 import QtQuick
@@ -78,11 +78,16 @@ Column {
             info = done;
         });
     }
+    function mixIds() { return items.filter(i => i.pickable).map(i => i.id) }
+    readonly property string selectedName: { if (mode !== "fixed" || !ticked.length) return ""; for (const i of items) if (i.id === ticked[0]) return i.name; return "" }
+    function tickAll() { const t = mixIds(); if (t.length) choose({ mode: "random", ticked: t }, "Saved. Every pop is ticked.") }
+    function untickAll() { if (ticked.length > 1) choose({ mode: "random", ticked: [ticked[0]] }, "Saved. One pop stays ticked: random needs at least one.") }
     function setMode(m) {
+        if (m === "all") { tickAll(); return }
         if (m === "switches") { wantRandom = false; choose({ mode: "switches" }, "Saved. The switches on Settings > Camera decide again."); return }
         if (m === "fixed") {
             if (ticked.length) { choose({ mode: "fixed", ticked: [ticked[0]] }, "Saved. The next pop uses it."); return }
-            wantRandom = false; info = "Click Use this one on the pop you want."; return
+            wantRandom = false; info = "Click Select on the pop you want."; return
         }
         if (ticked.length) { choose({ mode: "random", ticked: ticked }, "Saved. Each pop is one of the ticked, never the same one twice in a row."); return }
         wantRandom = true;
@@ -131,18 +136,25 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Flow {
-                width: parent.width
-                spacing: Theme.sp.s
-                UToggle { objectName: "poplookMode:switches"; text: "Use the on/off switches"; enabled: cl.loaded; checked: cl.mode === "switches"; onClicked: { cl.setMode("switches"); checked = Qt.binding(() => cl.mode === "switches") } }
-                UToggle { objectName: "poplookMode:fixed"; text: "Always this one"; enabled: cl.loaded; checked: cl.mode === "fixed"; onClicked: { cl.setMode("fixed"); checked = Qt.binding(() => cl.mode === "fixed") } }
-                UToggle { objectName: "poplookMode:random"; text: "Random from the ticked"; enabled: cl.loaded; checked: cl.mode === "random"; onClicked: { cl.setMode("random"); checked = Qt.binding(() => cl.mode === "random") } }
-            }
-            Quiet {
-                objectName: "poplookModeText"
-                text: !cl.loaded ? "" : cl.mode === "switches" ? "The pop effect switches on Settings > Camera decide, as before."
-                    : cl.mode === "fixed" ? "Every pop is the one marked In use. Big moments still add the spotlight, takeover or freeze."
-                    : "Each pop is one of the ticked, never the same one twice in a row. Big moments still add the spotlight, takeover or freeze."
+            PlayModePicker {
+                objectName: "poplookPicker"
+                idPrefix: "poplookMode:"
+                textName: "poplookModeText"
+                loaded: cl.loaded
+                mode: cl.mode
+                hasSwitches: true
+                switchesSentence: "The pop effect switches on Settings > Camera decide which pops play, as before."
+                wantRandom: cl.wantRandom
+                selectedName: cl.selectedName
+                tickedCount: cl.ticked.length
+                totalCount: cl.mixIds().length
+                where: "Every camera pop"
+                verb: "is"
+                noun: "pop"
+                extra: "Big moments still add the spotlight, takeover or freeze."
+                onPick: m => cl.setMode(m)
+                onTickAll: cl.tickAll()
+                onUntickAll: cl.untickAll()
             }
             Text {
                 objectName: "poplookInfo"
@@ -177,11 +189,11 @@ Column {
                         name: modelData.name
                         preview: cl.previews[modelData.id] || null
                         selected: inUse || (cl.mode === "random" && cl.ticked.indexOf(modelData.id) >= 0)
-                        Quiet { text: card.inUse ? "In use" : (card.modelData.help || ""); color: card.inUse ? Theme.c.text : Theme.c.muted }
+                        Quiet { text: card.inUse ? "Selected" : (card.modelData.help || ""); color: card.inUse ? Theme.c.text : Theme.c.muted }
                         UButton {
                             objectName: "poplookUse:" + card.modelData.id
                             visible: card.modelData.pickable && cl.mode !== "random"
-                            text: card.inUse ? "In use" : "Use this one"
+                            text: card.inUse ? "Selected" : "Select"
                             enabled: !card.inUse
                             onClicked: cl.use(card.modelData.id)
                         }
@@ -238,12 +250,12 @@ Column {
             items: items.map(i => ({ id: i.id, pickable: i.pickable, changed: i.changed, preview: previews[i.id] ? previews[i.id].state : null })),
             edit: detail ? { id: detail.id, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden } : null };
     }
-    // settings-poplook-mode:<switches|fixed|random> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -set:<key>:<json> | -reset
+    // settings-poplook-mode:<switches|fixed|random|all> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -set:<key>:<json> | -reset
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
         switch (verb) {
-        case "settings-poplook-mode": if (["switches", "fixed", "random"].indexOf(arg) < 0) return false; setMode(arg); return true;
+        case "settings-poplook-mode": if (["switches", "fixed", "random", "all"].indexOf(arg) < 0) return false; setMode(arg); return true;
         case "settings-poplook-use": use(arg); return true;
         case "settings-poplook-tick": { const j = arg.lastIndexOf(":"); tick(arg.slice(0, j), arg.slice(j + 1) === "on"); return true }
         case "settings-poplook-edit": open(arg); return true;

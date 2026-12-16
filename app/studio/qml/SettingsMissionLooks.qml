@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings > Mission and mascot looks (D517, L4): the Mission tone and palette, the SITREP lines per game moment and the
 // mascot packs (services/looks/mission.mjs through ui/api/look-settings/mission-scenes?page=mission). Which tone, palette or
-// mascot: the on/off switches (Settings > Mission, the Mascots page), "Always this one", or "Random from the ticked". A
+// mascot: the on/off switches (Settings > Mission, the Mascots page), "Only the selected one", "Random from the ticked" or "Random from all". A
 // SITREP line keeps to plain letters and . , ! ? ' - (shown as plain text). Mascot colours are theme colours only. An
 // imported loop (Settings > Imported elements, category Mascots) can stand in for a mascot's own loops. A change saves at
 // once (D332) and shows from the next update or game moment, also on air.
@@ -37,6 +37,24 @@ Column {
     function choiceOf(group) { return view && view.choices ? view.choices[group] : null }
     function modeOf(group) { if (want[group]) return "random"; const c = choiceOf(group); return c ? c.mode : "switches" }
     function tickedOf(group) { const c = choiceOf(group); return c ? c.ticked : [] }
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "missionlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens the Mission page (or the mascot) with what is saved now in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: ml.openBrowser(br.itemId, "h") }
+        UButton { objectName: "missionlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens the Mission page (or the mascot) with what is saved now in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ml.openBrowser(br.itemId, "v") }
+    }
+
     function errText(b, err) {
         if (b && b.problems && b.problems.length) return b.problems.join("; ");
         return b && b.text ? b.text : (b && b.error ? b.error : err);
@@ -74,11 +92,12 @@ Column {
         });
     }
     function setMode(group, m) {
+        if (m === "all") { tickAll(group); return }
         if (m === "switches") { choose(group, { mode: "switches" }, group === "mascot" ? "Saved. The Mascots page picks the mascot again." : "Saved. The on/off switches on Settings > Mission decide again."); return }
         const t = tickedOf(group);
         if (m === "fixed") {
             if (t.length) { choose(group, { mode: "fixed", ticked: [t[0]] }, "Saved. It shows from the next update."); return }
-            info = "Click Use this one on the one you want."; return
+            info = "Click Select on the one you want."; return
         }
         if (t.length) { choose(group, { mode: "random", ticked: t }, "Saved. One of the ticked is used."); return }
         const w = Object.assign({}, want); w[group] = true; want = w;
@@ -126,15 +145,35 @@ Column {
         font.family: Theme.family
         font.pixelSize: Theme.ty.small
     }
-    component ModeRow: Flow {
+    // the ids that can be in the random mix of a group
+    function groupIds(group) { return (group === "tone" ? tones : group === "palette" ? palettes : mascots).map(i => i.id) }
+    function nameOf(group, id) {
+        for (const i of (group === "tone" ? tones : group === "palette" ? palettes : mascots)) if (i.id === id) return i.name;
+        return "";
+    }
+    function tickAll(group) { const t = groupIds(group); if (t.length) choose(group, { mode: "random", ticked: t }, "Saved. Everything is ticked.") }
+    function untickAll(group) { const t = tickedOf(group); if (t.length > 1) choose(group, { mode: "random", ticked: [t[0]] }, "Saved. One stays ticked: random needs at least one.") }
+    component ModeRow: PlayModePicker {
         id: mr
         required property string group
-        property string switchesText: "Use the on/off switches"
-        width: parent ? parent.width : 0
-        spacing: Theme.sp.s
-        UToggle { objectName: "missionlookMode:" + mr.group + ":switches"; text: mr.switchesText; enabled: ml.loaded; checked: ml.modeOf(mr.group) === "switches"; onClicked: { ml.setMode(mr.group, "switches"); checked = Qt.binding(() => ml.modeOf(mr.group) === "switches") } }
-        UToggle { objectName: "missionlookMode:" + mr.group + ":fixed"; text: "Always this one"; enabled: ml.loaded; checked: ml.modeOf(mr.group) === "fixed"; onClicked: { ml.setMode(mr.group, "fixed"); checked = Qt.binding(() => ml.modeOf(mr.group) === "fixed") } }
-        UToggle { objectName: "missionlookMode:" + mr.group + ":random"; text: "Random from the ticked"; enabled: ml.loaded; checked: ml.modeOf(mr.group) === "random"; onClicked: { ml.setMode(mr.group, "random"); checked = Qt.binding(() => ml.modeOf(mr.group) === "random") } }
+        property string switchesText: "Follow the on/off switches"
+        idPrefix: "missionlookMode:" + group + ":"
+        textName: "missionlookModeText:" + group
+        loaded: ml.loaded
+        mode: ml.modeOf(group)
+        wantRandom: !!ml.want[group]
+        hasSwitches: true
+        switchesLabel: switchesText
+        switchesSentence: group === "mascot" ? "The Mascots page picks the mascot, as before." : "The on/off switches on Settings > Mission decide, as before."
+        selectedName: ml.modeOf(group) === "fixed" && ml.tickedOf(group).length ? ml.nameOf(group, ml.tickedOf(group)[0]) : ""
+        tickedCount: ml.tickedOf(group).length
+        totalCount: ml.groupIds(group).length
+        where: group === "tone" ? "The Mission page" : group === "palette" ? "The Mission page" : "After each match the mascot"
+        verb: group === "mascot" ? "is" : "uses"
+        noun: group === "tone" ? "tone" : group === "palette" ? "palette" : "mascot"
+        onPick: m => ml.setMode(group, m)
+        onTickAll: ml.tickAll(group)
+        onUntickAll: ml.untickAll(group)
     }
     component ItemCard: LookPreviewCard {
         id: ic
@@ -146,12 +185,13 @@ Column {
         name: modelData.name
         preview: ml.previews[modelData.id] || { state: "none", text: modelData.help || "" }
         selected: ml.sel === modelData.id || inUse
-        Quiet { text: ic.inUse ? "In use" : (ic.modelData.changed ? "Changed" : "As shipped") }
+        Quiet { text: ic.inUse ? "Selected" : (ic.modelData.changed ? "Changed" : "As shipped") }
         Quiet { visible: !!ic.modelData.loop; text: ic.modelData.loop ? "Imported loop: " + ic.modelData.loop.name : "" }
+        BrowserRow { itemId: ic.modelData.id }
         UButton {
             objectName: "missionlookUse:" + ic.modelData.id
             visible: ic.pickable && ml.modeOf(ic.group) !== "random"
-            text: ic.inUse ? "In use" : "Use this one"
+            text: ic.inUse ? "Selected" : "Select"
             enabled: !ic.inUse
             onClicked: ml.use(ic.group, ic.modelData.id)
         }
@@ -220,8 +260,8 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            ModeRow { group: "mascot"; switchesText: "Use the Mascots page" }
-            Quiet { text: "Which mascot shows and its colours. \"Always this one\" stops the mascot from changing after a match." }
+            ModeRow { group: "mascot"; switchesText: "Follow the Mascots page" }
+            Quiet { text: "Which mascot shows and its colours. \"Only the selected one\" stops the mascot from changing after a match." }
             Flow { objectName: "missionlookMascots"; width: parent.width; spacing: Theme.sp.m; Repeater { model: ml.mascots; delegate: ItemCard { group: "mascot"; editable: true } } }
             Quiet { text: ml.imported.length ? "Imported loops (category Mascots): click Change on a mascot, then pick a loop for it." : "No imported mascot loops yet. Put a green-screen or alpha video in Settings > Imported elements and set its category to Mascots." }
         }
@@ -269,27 +309,28 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info,
+        return { loaded: loaded, info: info, browser: lastBrowser,
             modes: { tone: modeOf("tone"), palette: modeOf("palette"), mascot: modeOf("mascot") },
             ticked: { tone: tickedOf("tone"), palette: tickedOf("palette"), mascot: tickedOf("mascot") },
             tones: tones.map(e => e.id), palettes: palettes.map(e => e.id), sitrep: sitrep.map(e => ({ id: e.id, changed: e.changed })),
             mascots: mascots.map(e => ({ id: e.id, changed: e.changed, loop: e.loop ? e.loop.item : null })), imported: imported.map(e => e.id),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
-    // settings-missionlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
-    // | -set:<key>:<json> | -reset | -loop:<pack>:<item|none>
+    // settings-missionlook-mode:<group>:<switches|fixed|random|all> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
+    // | -set:<key>:<json> | -reset | -loop:<pack>:<item|none> | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
         const parts = arg.split(":");
         const groupOk = g => g === "tone" || g === "palette" || g === "mascot";
         switch (verb) {
-        case "settings-missionlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
+        case "settings-missionlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random", "all"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
         case "settings-missionlook-use": if (!groupOk(parts[0])) return false; use(parts[0], parts[1]); return true;
         case "settings-missionlook-tick": if (!groupOk(parts[0])) return false; tick(parts[0], parts[1], parts[2] === "on"); return true;
         case "settings-missionlook-edit": open(arg); return true;
         case "settings-missionlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-missionlook-reset": save({ op: "reset" }); return true;
+        case "settings-missionlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
         case "settings-missionlook-loop": setLoop(parts[0], parts[1] === "none" ? null : parts[1]); return true;
         }
         return false;

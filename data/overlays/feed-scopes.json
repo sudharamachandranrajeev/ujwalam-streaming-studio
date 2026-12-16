@@ -1,9 +1,10 @@
 {
   "version": 3,
   "source": "D72, docs/plan/2026-10-29-v1-decisions.md (feed scopes); effectPages D204",
-  "checked": "2026-11-03",
+  "checked": "2026-12-14",
   "note": "Overlay folders (first segment of the overlay rel) whose pages draw chat or alerts and so get the /display feed scope. Every other overlay gets the effects scope (masked chat text). Widen only with the user's yes.",
-  "display": ["chat-list", "alert-box", "ujwalam-alert-box"],
+  "display": ["chat-list", "alert-box", "ujwalam-alert-box", "ujwalam-chat-list"],
+  "displayNote": "ujwalam-chat-list: the chat layer (D535); widened on the user's request of 2026-12-14 to show chat on stream as a layer.",
   "effectPagesNote": "Effects-scope folders whose page fires one named effect itself on chat (legacy/overlays/chat-charge, chat-storm). They connect at /effects/<name>, so every chat-fired play passes the effect guards (budget, cooldown, region, flash; data/effects/guards.json) and the chat-effects flag. Names must exist in data/effects/guards.json effects.",
   "effectPages": { "chat-charge": "charge", "chat-storm": "storm", "ujwalam-chat-charge": "charge", "ujwalam-chat-storm": "storm" },
   "portedNote": "D517 L3b: legacy page folders whose repo port (services/overlay-server/pages/ujwalam-*) replaces them. A layer that still names the legacy folder (an older saved scene) is given the port address; the overlay server also redirects the old address.",

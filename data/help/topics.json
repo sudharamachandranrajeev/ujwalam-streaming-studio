@@ -121,21 +121,55 @@
     },
     {
       "id": "character-voices",
-      "title": "Character voices",
+      "title": "Character voices (roleplay)",
       "keywords": [
         "voice",
         "character",
+        "character voice",
         "voice effect",
-        "mic",
-        "auto",
-        "voice changer"
+        "voice changer",
+        "roleplay",
+        "role play",
+        "face ai",
+        "mocap",
+        "templar",
+        "manta ray",
+        "urban tracker",
+        "hear myself",
+        "mic"
       ],
-      "body": "A character voice changes your microphone to sound like a game character. It is made from your own voice on this PC.\nPick it in the Mixer: Character voice: Off, a character, or Auto.\nAuto reads the game screen. Until that step is finished, Auto keeps your voice plain.\nThe change works while you are live and fades in with no click.",
+      "body": "Character voices are for roleplay. While you play a character on camera, your mic can sound like that character. It is your own voice, changed on this PC; nothing is sent anywhere.\nThe voices: Templar is deep and armoured, with a metal ring. Manta Ray sounds like you talk through a dive mask. Urban Tracker is a gritty radio voice, like a walkie-talkie.\nTurn it on:\n1. In the Audio mixer heading, click Character.\n2. Under Character, pick who you play, for example \"Character: Templar\".\n3. Face AI on the camera must be on (Settings > Editing). If it is off, the window says so and shows an \"Open Face AI setting\" button.\n4. The mixer button turns into a coloured \"Voice: Templar\" chip. While you see that chip, viewers and the recording hear the character voice.\nTurn it off: pick \"Character: None\" (at once) or switch Face AI off (within 5 seconds). Your plain voice comes back.\nVoice (override): \"Voice: follows the character\" is the normal choice. \"Voice: always plain\" keeps your voice plain even while you play. \"Voice: always Templar\" (or another name) uses that voice even with no character and Face AI off.\nTest it privately before you go live: put on headphones, click Character, then \"Hear myself (CUE)\" and talk. You hear your own mic with the voice. Click it again to stop. Until you click Go live, viewers hear nothing.\nEvery change works while you are live and fades over 20 ms, so it never clicks. Templar delays your voice by about 10 ms (at most 20 ms); Manta Ray and Urban Tracker add no delay.\n\"Character: From the game\" (reading the character from the game screen) is not finished yet; until it is, it keeps your voice plain.",
       "related": [
+        "troubleshoot-character-voice",
         "mixer-game-sound"
       ],
       "verified": true,
-      "evidence": "Traced 2026-11-30: MixerPanel UCombo \"Character voice\" with choices \"Character voice: Off\", one per character, \"Character voice: Auto (from the game)\"; Auto stays plain until the game-screen step (code comment)."
+      "evidence": "Traced 2026-12-14 (D536): MixerPanel button \"Character\" / chip \"Voice: (name)\", popup \"Character and voice\" with UCombo \"Character\" (\"Character: None\", one per character, \"Character: From the game\" only when already chosen), UCombo \"Voice\" (\"Voice: follows the character\", \"Voice: always plain\", \"Voice: always (name)\"), UToggle \"Hear myself (CUE)\" (mic strip CUE), UButton \"Open Face AI setting\" (Settings > Editing, FeatureSwitch \"Face AI on the camera\"); services/voice/voices.mjs resolve() (follow = character AND flag face-ai); sync every 5 s (server.mjs voiceTimer); crossfade 20 ms and latency from voice_dsp.h / voice_bench.",
+      "open": "settings:Editing"
+    },
+    {
+      "id": "troubleshoot-character-voice",
+      "title": "Troubleshooting: character voice sounds wrong",
+      "keywords": [
+        "hiss",
+        "hissing",
+        "kiss",
+        "sss",
+        "sibilant",
+        "robot",
+        "echo",
+        "character voice",
+        "voice wrong",
+        "voice stuck",
+        "voice on"
+      ],
+      "body": "1. A voice is on and you did not want it: look at the Audio mixer heading. A coloured chip such as \"Voice: Templar\" means a voice is on. Click it and pick \"Character: None\", or \"Voice: always plain\".\n2. Hiss, or \"kiss\" and \"ss\" sounds on your words: update Ujwalam. Since 2026-12-14 no voice adds noise of its own, no voice makes your \"sh\" and breath sounds pulse, and your \"s\" sounds are kept out of the voice change. If you still hear it, pick \"Voice: always plain\" and press Ctrl+Alt+F to mark the moment.\n3. You hear yourself twice or with an echo: \"Hear myself (CUE)\" plays your mic in your headphones. Click it again to stop, or switch off CUE on the mic strip. Viewers do not hear the CUE.\n4. Nothing changes when you pick a character: Face AI on the camera is off (the window says so), or there is no mic in the mixer (click Add audio and add your mic).\n5. Too loud or too quiet: move the mic strip's volume. The voice never goes above its own ceiling.",
+      "related": [
+        "character-voices",
+        "mixer-game-sound"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-12-14 (D536): MixerPanel chip \"Voice: (name)\", choices \"Character: None\" and \"Voice: always plain\", UToggle \"Hear myself (CUE)\", Add audio; voices.json 1.2.0 has no noise stage and the DSP keeps the sibilant band out of the pitch shifter (voice_dsp.h, evidence 2026-12-14-d536-character-voice.md); feedback hotkey Ctrl+Alt+F (AGENTS.md D136)."
     },
     {
       "id": "spoken-chat",

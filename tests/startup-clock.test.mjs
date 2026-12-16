@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStartupClock, parseStartupLine } from '../services/studio-ui/startup-clock.mjs';
+import { windowsSource } from './helpers/win-source.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => readFileSync(path.join(ROOT, p), 'utf8');
@@ -30,7 +31,7 @@ test('the host and studio lines parse with the same reader', () => {
 
 test('the marks sit in start order in the code', () => {
   assert.deepEqual(order(src('services/studio-ui/launch.mjs'), /clock\.mark\('([a-z-]+)'\)/g), ['main', 'studio-early', 'core', 'plan', 'host-ready', 'project', 'status', 'workers', 'ui', 'shell']);
-  assert.deepEqual(order(src('app/host/src/obs_runtime.cpp'), /startupclock::mark\("([a-z-]+)"\)/g), ['obs-startup', 'video', 'audio', 'modules']);
+  assert.deepEqual(order(windowsSource(src('app/host/src/obs_runtime.cpp')), /startupclock::mark\("([a-z-]+)"\)/g), ['obs-startup', 'video', 'audio', 'modules']);
   assert.deepEqual(order(src('app/host/src/main.cpp'), /startupclock::(?:mark|finish)\("([a-z-]+)"\)/g), ['main', 'obs', 'overlay', 'ready']);
   assert.deepEqual(order(src('app/studio/src/main.cpp'), /startupclock::mark\("([a-z-]+)"\)/g), ['login', 'settings', 'ui', 'app']); // loginThen and the early studio's port reader sit above main()
   assert.deepEqual(order(src('app/studio/src/qml_studio.cpp'), /startupclock::(?:mark|finishOnce)\("([a-z-]+)"\)/g), ['engine', 'qml', 'shown', 'frame']);

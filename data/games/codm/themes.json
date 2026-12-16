@@ -1,0 +1,7 @@
+{
+  "$comment": "Stream themes that suit this game (theme packs plan 2026-12-13, TP4, D523): the automatic theme picker (services/studio-ui/auto-theme.mjs) gives each listed theme extra weight while this game is the profile's game. Every other eligible theme can still be picked. Ids from data/overlay-themes, data/live/auto-theme.json brandThemes and data/themes.",
+  "game": "codm",
+  "source": "agent pick 2026-12-13 for a military shooter (steel, amber, olive, bunker looks); to be tuned on the user's streams",
+  "status": "unverified",
+  "suited": ["geiger-bunker", "solar-obsidian", "tactical", "combat", "molten-stone", "copper-graphite"]
+}

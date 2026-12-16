@@ -12,6 +12,9 @@
 (function (root) {
   'use strict';
 
+  // While no pop is up the page asks less often (routine check 2026-12-13): at most 100 ms late (3 frames at 30 fps),
+  // so a fresh pop still plays its entrance with the camera's grow; 500 ms would miss most of the 560 ms entrance.
+  var IDLE_MS = 100;
   var POLL_MS = { min: 16, max: 1000, def: 33 }; // D487 review: about one 30 fps frame, so the start lands on the host's
   var ENTER_MS = 560; // legacy entrance (claws, rip, fangs); limit 600
   var EXIT_MS = 300;  // the camera's own shrink (guards rules.campop.motion.outMs, legacy 360); limit 400
@@ -155,13 +158,23 @@
     }
 
     var busy = false; // one request at a time: a slow answer skips polls instead of stacking them
+    var timer = 0;
+    var stopped = false;
+    var idle = Math.max(p.poll, IDLE_MS);
+    // the next ask: p.poll (33 ms) while a pop is up, idle (100 ms) while none is
+    function next() {
+      if (stopped) return;
+      if (timer) win.clearTimeout(timer);
+      timer = win.setTimeout(poll, st ? p.poll : idle);
+    }
     function poll() {
-      if (busy) return;
+      timer = 0;
+      if (busy || stopped) return;
       busy = true;
       win.fetch('/_ujwalam/campop.json?canvas=' + p.canvas, { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(apply, function () { apply(null); })
-        .then(function () { busy = false; }, function () { busy = false; });
+        .then(function () { busy = false; next(); }, function () { busy = false; next(); });
     }
 
     fit();
@@ -172,9 +185,9 @@
       return { apply: apply, stop: function () {} };
     }
     poll();
-    var timer = win.setInterval(poll, p.poll);
-    return { apply: apply, frame: frame, state: function () { return shown; }, stop: function () { win.clearInterval(timer); } };
+    return { apply: apply, frame: frame, state: function () { return shown; }, pollMs: function () { return st ? p.poll : idle; },
+      stop: function () { stopped = true; if (timer) win.clearTimeout(timer); timer = 0; } };
   }
 
-  root.CamPopFrame = { POLL_MS: POLL_MS, ENTER_MS: ENTER_MS, EXIT_MS: EXIT_MS, parseParams: parseParams, scaleAt: scaleAt, scaled: scaled, stateAt: stateAt, validRect: validRect, validMotion: validMotion, run: run };
+  root.CamPopFrame = { POLL_MS: POLL_MS, IDLE_MS: IDLE_MS, ENTER_MS: ENTER_MS, EXIT_MS: EXIT_MS, parseParams: parseParams, scaleAt: scaleAt, scaled: scaled, stateAt: stateAt, validRect: validRect, validMotion: validMotion, run: run };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ujwalam
+GenericName=Streaming studio
+Comment=Scenes, overlays, streaming and recording
+Exec=ujwalam
+Icon=ujwalam
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+StartupWMClass=ujwalam-studio

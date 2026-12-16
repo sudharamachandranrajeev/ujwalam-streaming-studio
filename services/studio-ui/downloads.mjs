@@ -87,8 +87,10 @@ export function destOverlaps(items) {
 
 // ---------------------------------------------------------------- D499: unpacked items
 
-/** Windows' own tar.exe (bsdtar; reads zip), by its full path (never from PATH). */
-export const tarExe = (env = process.env) => path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+/** Windows' own tar.exe (bsdtar; reads zip), by its full path (never from PATH). Linux (D529): /usr/bin/bsdtar
+ *  (libarchive, a pacman dependency on Arch); GNU tar cannot read zip. */
+export const tarExe = (env = process.env, platform = process.platform) => (platform === 'win32'
+  ? path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/bsdtar');
 
 /** Pure: a zip entry name that stays inside root/ (forward slashes, no "..", ".", empty part, drive, colon or backslash). */
 export function safeEntryName(name, root) {

@@ -11,8 +11,21 @@
 #include <obs.h>
 #include <graphics/vec4.h>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <windowsx.h>
+#else
+#include "compat_win32.h"
+#include "obs_runtime.h"
+#include <deque>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
+#include <X11/cursorfont.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -20,19 +33,29 @@
 #include <future>
 #include <vector>
 
+#ifdef _WIN32
 static const wchar_t *kClass = L"UjwalamPreview";
 static const UINT WM_APP_RUN = WM_APP + 1;
 static const UINT_PTR kRefreshTimer = 1; // re-reads the selected layer's placement (inspector edits, scene switches)
 static const UINT_PTR kDragTimer = 2;    // while dragging: applies a rectangle that waits for the apply interval (D335)
+#endif
 
 struct Previews::Win {
 	std::string canvas;
 	mutable std::atomic<double> dpi{1.0}; // window DPI / 96, set on the UI thread (view_of), read by draw_cb
+#ifdef _WIN32
 	HWND hwnd = nullptr;
+#else
+	unsigned long xwin = 0; // X11 window id
+#endif
 	obs_display_t *display = nullptr;
 	Previews *owner = nullptr;
 	std::string screen; // where it opened: "main display" or "embedded", plus the GDI device name
+#ifdef _WIN32
 	HWND parent = nullptr; // embedded: the studio shell window it is a child of
+#else
+	unsigned long parent = 0; // embedded: the studio's X window it is a child of
+#endif
 	// Headless embedded (LU4 tests, Codex review of D346): the child window never gets WS_VISIBLE, so it stays unseen
 	// whatever later happens to the parent (a child is visible only with its own WS_VISIBLE). Show requests are
 	// stripped in WM_WINDOWPOSCHANGING and WM_STYLECHANGING; one that gets past both is undone by the refresh timer.
@@ -208,8 +231,12 @@ void draw_guides(double x, double y, double cw, double ch, double k)
 
 double update_dpi(const Previews::Win *w)
 {
+#ifdef _WIN32
 	const UINT dpi = w && w->hwnd ? GetDpiForWindow(w->hwnd) : 96;
 	const double d = dpi ? dpi / 96.0 : 1.0;
+#else
+	const double d = 1.0; // X11 pixels are device pixels; the studio's Qt scale stays on its side
+#endif
 	if (w)
 		w->dpi.store(d);
 	return d;
@@ -287,6 +314,557 @@ void draw_cb(void *param, uint32_t cx, uint32_t cy)
 	if (c)
 		obs_canvas_release(c);
 }
+
+} // namespace
+
+#ifndef _WIN32
+// ---- Linux (D529): X11 windows (XWayland on Wayland desktops), same contract as the Win32 code below. The studio runs
+// on Qt's xcb platform, so its preview slot is an X window and an embedded preview is an X child window of it. One UI
+// thread owns its own X connection; RPC tasks reach it through a pipe. Mouse editing works as on Windows (an X button
+// press grabs the pointer until release, as SetCapture does). Placement is a request: Wayland compositors (Hyprland)
+// place stand-alone windows themselves.
+namespace {
+
+::Display *g_dpy = nullptr; // the UI thread's connection
+int g_wake[2] = {-1, -1};   // task pipe: RPC threads write a byte, the UI thread drains it
+std::mutex g_tasks_m;
+std::deque<std::function<void()>> g_tasks;
+bool g_quit = false; // under g_tasks_m
+::Atom g_wm_delete = 0, g_wm_protocols = 0;
+std::atomic<int> g_x_errors{0};
+
+// Xlib's default error handler ends the process; a window that vanished under us (the studio closed) must not.
+int x_error(::Display *, XErrorEvent *e)
+{
+	if (g_x_errors.fetch_add(1) < 20)
+		hlog::warn("preview: X11 error %d (request %d) ignored", (int)e->error_code, (int)e->request_code);
+	return 0;
+}
+
+bool x_attrs(unsigned long win, XWindowAttributes &a)
+{
+	return g_dpy && win && XGetWindowAttributes(g_dpy, (::Window)win, &a) != 0;
+}
+
+pedit::View view_of(const Previews::Win *w)
+{
+	XWindowAttributes a = {};
+	x_attrs(w->xwin, a);
+	uint32_t bw = 0, bh = 0;
+	obs_canvas_t *c = nullptr;
+	canvas_base(w->canvas, bw, bh, &c);
+	if (c)
+		obs_canvas_release(c);
+	return pedit::fit_view(a.width, a.height, bw, bh, update_dpi(w));
+}
+
+pedit::Mods mods_of(unsigned int state)
+{
+	pedit::Mods m;
+	m.shift = (state & ShiftMask) != 0;
+	m.alt = (state & Mod1Mask) != 0;
+	return m;
+}
+
+void update_drawing(Previews::Win *w)
+{
+	if (!w || !w->display || !w->xwin)
+		return;
+	XWindowAttributes a = {};
+	const bool want = w->never_show || (x_attrs(w->xwin, a) && a.map_state == IsViewable && a.width > 0 && a.height > 0);
+	if (want == w->drawing.load())
+		return;
+	w->drawing = want;
+	obs_display_set_enabled(w->display, want);
+}
+
+void drop_display(Previews::Win *w)
+{
+	if (w->owner)
+		w->owner->editor().cancel(w->canvas);
+	if (w->display) {
+		obs_display_remove_draw_callback(w->display, draw_cb, w);
+		obs_display_destroy(w->display);
+		w->display = nullptr;
+	}
+}
+
+void close_win(Previews::Win *w)
+{
+	if (!w || !w->xwin)
+		return;
+	drop_display(w);
+	XDestroyWindow(g_dpy, (::Window)w->xwin);
+	XFlush(g_dpy);
+	w->xwin = 0;
+	w->parent = 0;
+}
+
+json::Value win_json(const Previews::Win *w)
+{
+	json::Value o = json::Value::object();
+	o.set("canvas", w->canvas);
+	XWindowAttributes a = {};
+	const bool open = x_attrs(w->xwin, a);
+	o.set("open", open);
+	if (open) {
+		o.set("width", a.width);
+		o.set("height", a.height);
+		int x = a.x, y = a.y;
+		::Window child = 0;
+		XTranslateCoordinates(g_dpy, (::Window)w->xwin, a.root, 0, 0, &x, &y, &child);
+		o.set("x", x);
+		o.set("y", y);
+		o.set("display", w->screen);
+		o.set("shown", a.map_state != IsUnmapped);  // its own map request
+		o.set("visible", a.map_state == IsViewable); // and every parent's
+		o.set("selectionDraws", (double)w->selection_draws.load());
+		o.set("drawing", w->drawing.load());
+	}
+	return o;
+}
+
+obs_display_t *make_display(Previews::Win *w, uint32_t cx, uint32_t cy)
+{
+	struct gs_init_data gid = {};
+	gid.cx = std::max<uint32_t>(1, cx);
+	gid.cy = std::max<uint32_t>(1, cy);
+	gid.format = GS_BGRA;
+	gid.zsformat = GS_ZS_NONE;
+	gid.window.id = (uint32_t)w->xwin;
+	gid.window.display = obsrt::x_display(); // the connection libobs draws with (same X server, any connection)
+	obs_display_t *d = obs_display_create(&gid, 0xFF101010);
+	if (d)
+		obs_display_add_draw_callback(d, draw_cb, w);
+	return d;
+}
+
+const long kEvents = StructureNotifyMask | ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+
+void set_cursor(Previews::Win *w, pedit::Cursor c)
+{
+	static std::map<int, ::Cursor> cache;
+	unsigned int shape = XC_left_ptr;
+	switch (c) {
+	case pedit::Cursor::Move: shape = XC_fleur; break;
+	case pedit::Cursor::SizeNWSE: shape = XC_bottom_right_corner; break;
+	case pedit::Cursor::SizeNESW: shape = XC_bottom_left_corner; break;
+	case pedit::Cursor::SizeWE: shape = XC_sb_h_double_arrow; break;
+	case pedit::Cursor::SizeNS: shape = XC_sb_v_double_arrow; break;
+	case pedit::Cursor::Rotate: shape = XC_hand2; break;
+	default: break;
+	}
+	::Cursor &cur = cache[(int)shape];
+	if (!cur)
+		cur = XCreateFontCursor(g_dpy, shape);
+	XDefineCursor(g_dpy, (::Window)w->xwin, cur);
+}
+
+} // namespace
+
+Previews::Previews(bool headless, pedit::Backend edit) : headless_(headless), editor_(std::move(edit))
+{
+	ui_ = std::thread([this] { ui_loop(); });
+	std::unique_lock<std::mutex> l(m_);
+	cv_.wait(l, [this] { return ready_; });
+}
+
+Previews::~Previews()
+{
+	close_all();
+	{
+		std::lock_guard<std::mutex> l(g_tasks_m);
+		g_quit = true;
+	}
+	if (g_wake[1] >= 0) {
+		const char b = 1;
+		ssize_t n = write(g_wake[1], &b, 1);
+		(void)n;
+	}
+	if (ui_.joinable())
+		ui_.join();
+	for (auto &kv : wins_)
+		delete kv.second;
+}
+
+static thread_local bool t_preview_ui = false;
+
+bool Previews::on_ui_thread()
+{
+	return t_preview_ui;
+}
+
+void Previews::ui_loop()
+{
+	t_preview_ui = true;
+	XSetErrorHandler(x_error);
+	g_dpy = XOpenDisplay(nullptr);
+	if (g_dpy) {
+		g_wm_delete = XInternAtom(g_dpy, "WM_DELETE_WINDOW", False);
+		g_wm_protocols = XInternAtom(g_dpy, "WM_PROTOCOLS", False);
+	} else {
+		hlog::warn("preview: no X11 display (DISPLAY unset); preview windows cannot open");
+	}
+	if (pipe2(g_wake, O_CLOEXEC | O_NONBLOCK) != 0)
+		hlog::error("preview: task pipe failed; the preview thread cannot take work");
+	{
+		std::lock_guard<std::mutex> l(m_);
+		ui_tid_ = GetCurrentThreadId();
+		ready_ = true;
+	}
+	cv_.notify_all();
+	using clk = std::chrono::steady_clock;
+	auto next_refresh = clk::now();
+	bool quit = false;
+	while (!quit) {
+		while (g_dpy && XPending(g_dpy) > 0) {
+			XEvent e;
+			XNextEvent(g_dpy, &e);
+			Win *w = nullptr;
+			for (auto &kv : wins_)
+				if (kv.second->xwin && kv.second->xwin == (unsigned long)e.xany.window)
+					w = kv.second;
+			if (!w)
+				continue;
+			switch (e.type) {
+			case ConfigureNotify:
+				if (w->display && e.xconfigure.width > 0 && e.xconfigure.height > 0)
+					obs_display_resize(w->display, (uint32_t)e.xconfigure.width, (uint32_t)e.xconfigure.height);
+				update_drawing(w);
+				break;
+			case MapNotify:
+				if (w->never_show) { // headless embedded: never seen (as WM_WINDOWPOSCHANGING on Windows)
+					XUnmapWindow(g_dpy, (::Window)w->xwin);
+					hlog::warn("preview %s: headless, an embedded preview was made visible; hidden again", w->canvas.c_str());
+				}
+				update_drawing(w);
+				break;
+			case UnmapNotify:
+				update_drawing(w);
+				break;
+			case DestroyNotify: // also when the embedding studio window goes away
+				drop_display(w);
+				w->xwin = 0;
+				w->parent = 0;
+				break;
+			case ClientMessage:
+				if ((::Atom)e.xclient.message_type == g_wm_protocols && (::Atom)e.xclient.data.l[0] == g_wm_delete)
+					close_win(w);
+				break;
+			case ButtonPress:
+				if (e.xbutton.button == Button1 && w->owner)
+					w->owner->editor().down(w->canvas, view_of(w), e.xbutton.x, e.xbutton.y, mods_of(e.xbutton.state));
+				break;
+			case MotionNotify:
+				if (!w->owner)
+					break;
+				if ((e.xmotion.state & Button1Mask) && w->owner->editor().dragging(w->canvas))
+					w->owner->editor().move(w->canvas, view_of(w), e.xmotion.x, e.xmotion.y, mods_of(e.xmotion.state));
+				else
+					set_cursor(w, w->owner->editor().hover(w->canvas, view_of(w), e.xmotion.x, e.xmotion.y,
+										 mods_of(e.xmotion.state)));
+				break;
+			case ButtonRelease:
+				if (e.xbutton.button == Button1 && w->owner)
+					w->owner->editor().up(w->canvas, view_of(w), e.xbutton.x, e.xbutton.y, mods_of(e.xbutton.state));
+				break;
+			default:
+				break;
+			}
+		}
+		bool dragging = false;
+		for (auto &kv : wins_)
+			if (kv.second->xwin && kv.second->owner && kv.second->owner->editor().dragging(kv.second->canvas)) {
+				kv.second->owner->editor().flush(kv.second->canvas); // the newest drag point reaches libobs (kDragTimer)
+				dragging = true;
+			}
+		if (clk::now() >= next_refresh) { // kRefreshTimer: placement re-read and the idle-load check
+			for (auto &kv : wins_)
+				if (kv.second->xwin && kv.second->owner) {
+					update_drawing(kv.second);
+					kv.second->owner->editor().refresh(kv.second->canvas);
+				}
+			next_refresh = clk::now() + std::chrono::milliseconds(200);
+		}
+		if (g_dpy)
+			XFlush(g_dpy);
+		pollfd fds[2] = {{g_dpy ? ConnectionNumber(g_dpy) : -1, POLLIN, 0}, {g_wake[0], POLLIN, 0}};
+		poll(fds, 2, dragging ? 16 : 200);
+		if (g_wake[0] >= 0 && (fds[1].revents & POLLIN)) {
+			char buf[64];
+			while (read(g_wake[0], buf, sizeof buf) > 0) {
+			}
+		}
+		std::deque<std::function<void()>> run;
+		{
+			std::lock_guard<std::mutex> l(g_tasks_m);
+			run.swap(g_tasks);
+			quit = g_quit;
+		}
+		for (auto &fn : run)
+			fn();
+	}
+	for (auto &kv : wins_)
+		close_win(kv.second);
+	if (g_dpy)
+		XCloseDisplay(g_dpy);
+	g_dpy = nullptr;
+}
+
+json::Value Previews::run_on_ui(std::function<json::Value()> fn)
+{
+	auto prom = std::make_shared<std::promise<json::Value>>();
+	auto fut = prom->get_future();
+	{
+		std::lock_guard<std::mutex> l(g_tasks_m);
+		if (g_quit || g_wake[1] < 0)
+			throw rpc::Error(rpc::INTERNAL, "preview thread unavailable");
+		g_tasks.push_back([fn, prom] {
+			try {
+				prom->set_value(fn());
+			} catch (...) {
+				prom->set_exception(std::current_exception());
+			}
+		});
+	}
+	const char b = 1;
+	ssize_t n = write(g_wake[1], &b, 1);
+	(void)n;
+	if (fut.wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+		throw rpc::Error(rpc::UNAVAILABLE, "preview thread timeout");
+	return fut.get();
+}
+
+json::Value Previews::open(const OpenArgs &a)
+{
+	if (headless_ && !a.parent)
+		throw rpc::Error(rpc::CONFLICT, "headless (--headless / UJWALAM_HEADLESS=1): no preview windows");
+	return run_on_ui([this, a]() -> json::Value {
+		if (!g_dpy)
+			throw rpc::Error(rpc::CONFLICT, "no X11 display: preview windows need an X server (XWayland on Wayland)");
+		if (a.parent)
+			return open_embedded(a);
+		auto found = wins_.find(a.canvas);
+		if (found != wins_.end() && found->second->xwin) {
+			if (found->second->parent) // embedded one: a plain open replaces it with a window of its own
+				close_win(found->second);
+			else {
+				XMapRaised(g_dpy, (::Window)found->second->xwin);
+				return win_json(found->second);
+			}
+		}
+		Win *&w = wins_[a.canvas];
+		if (!w) {
+			w = new Win;
+			w->canvas = a.canvas;
+			w->owner = this;
+		}
+		uint32_t bw = 0, bh = 0;
+		obs_canvas_t *c = nullptr;
+		canvas_base(a.canvas, bw, bh, &c);
+		if (c)
+			obs_canvas_release(c);
+		if (!bw || !bh)
+			throw rpc::Error(rpc::CONFLICT, "canvas " + a.canvas + " does not exist (load a project with it first)");
+		int cw = a.width, ch = a.height;
+		if (cw <= 0 || ch <= 0) { // default: 540 px on the short side, canvas aspect
+			double s = 540.0 / std::min(bw, bh);
+			cw = (int)(bw * s);
+			ch = (int)(bh * s);
+		}
+		const int scr = DefaultScreen(g_dpy);
+		const long sw = DisplayWidth(g_dpy, scr), sh = DisplayHeight(g_dpy, scr);
+		const long x0 = a.x >= 0 ? a.x : (a.canvas == "H" ? 16 : sw - cw - 16), y0 = a.y >= 0 ? a.y : 16;
+		const pplace::Rect placed = pplace::fit_in({0, 0, sw, sh}, {x0, y0, cw, ch});
+		const ::Window win = XCreateSimpleWindow(g_dpy, RootWindow(g_dpy, scr), (int)placed.x, (int)placed.y,
+							 (unsigned)placed.w, (unsigned)placed.h, 0, BlackPixel(g_dpy, scr),
+							 BlackPixel(g_dpy, scr));
+		if (!win)
+			throw rpc::Error(rpc::INTERNAL, "XCreateWindow failed");
+		const std::string title =
+			"Ujwalam preview - " + a.canvas + " (" + std::to_string(bw) + "x" + std::to_string(bh) + ")";
+		XStoreName(g_dpy, win, title.c_str());
+		XClassHint cls = {const_cast<char *>("ujwalam-preview"), const_cast<char *>("ujwalam")};
+		XSetClassHint(g_dpy, win, &cls);
+		XSetWMProtocols(g_dpy, win, &g_wm_delete, 1);
+		XSelectInput(g_dpy, win, kEvents);
+		if (a.topmost) {
+			::Atom state = XInternAtom(g_dpy, "_NET_WM_STATE", False), above = XInternAtom(g_dpy, "_NET_WM_STATE_ABOVE", False);
+			XChangeProperty(g_dpy, win, state, XA_ATOM, 32, PropModeReplace, (unsigned char *)&above, 1);
+		}
+		w->xwin = (unsigned long)win;
+		w->parent = 0;
+		w->never_show = false;
+		XSync(g_dpy, False);
+		w->display = make_display(w, (uint32_t)placed.w, (uint32_t)placed.h);
+		if (!w->display) {
+			XDestroyWindow(g_dpy, win);
+			w->xwin = 0;
+			throw rpc::Error(rpc::INTERNAL, "obs_display_create failed");
+		}
+		w->screen = "main display";
+		XMapRaised(g_dpy, win);
+		XFlush(g_dpy);
+		hlog::info("preview opened: %s %dx%d at %ld,%ld (X11)", a.canvas.c_str(), (int)placed.w, (int)placed.h,
+			   placed.x, placed.y);
+		return win_json(w);
+	});
+}
+
+json::Value Previews::open_embedded(const OpenArgs &a)
+{
+	const unsigned long parent = (unsigned long)a.parent;
+	XWindowAttributes pa = {};
+	if (!x_attrs(parent, pa))
+		throw rpc::Error(rpc::INVALID_PARAMS, "parent is not a window");
+	if (headless_ && pa.map_state == IsViewable)
+		throw rpc::Error(rpc::CONFLICT, "headless (--headless / UJWALAM_HEADLESS=1): an embedded preview needs a hidden parent window");
+	if (a.width <= 0 || a.height <= 0 || a.x < 0 || a.y < 0)
+		throw rpc::Error(rpc::INVALID_PARAMS, "an embedded preview needs x, y, width and height");
+	uint32_t bw = 0, bh = 0;
+	obs_canvas_t *c = nullptr;
+	canvas_base(a.canvas, bw, bh, &c);
+	if (c)
+		obs_canvas_release(c);
+	if (!bw || !bh)
+		throw rpc::Error(rpc::CONFLICT, "canvas " + a.canvas + " does not exist (load a project with it first)");
+	Win *&w = wins_[a.canvas];
+	if (!w) {
+		w = new Win;
+		w->canvas = a.canvas;
+		w->owner = this;
+	}
+	if (w->xwin && w->parent == parent) { // same slot: move / resize only
+		XMoveResizeWindow(g_dpy, (::Window)w->xwin, a.x, a.y, (unsigned)a.width, (unsigned)a.height);
+		XFlush(g_dpy);
+		return win_json(w);
+	}
+	close_win(w);
+	const int scr = DefaultScreen(g_dpy);
+	const ::Window win = XCreateSimpleWindow(g_dpy, (::Window)parent, a.x, a.y, (unsigned)a.width, (unsigned)a.height, 0,
+						 BlackPixel(g_dpy, scr), BlackPixel(g_dpy, scr));
+	if (!win)
+		throw rpc::Error(rpc::INTERNAL, "XCreateWindow (embedded) failed");
+	XSelectInput(g_dpy, win, kEvents);
+	w->xwin = (unsigned long)win;
+	w->parent = parent;
+	w->never_show = headless_;
+	XSync(g_dpy, False);
+	w->display = make_display(w, (uint32_t)a.width, (uint32_t)a.height);
+	if (!w->display) {
+		XDestroyWindow(g_dpy, win);
+		w->xwin = 0;
+		w->parent = 0;
+		throw rpc::Error(rpc::INTERNAL, "obs_display_create failed");
+	}
+	w->screen = "embedded";
+	if (!w->never_show)
+		XMapWindow(g_dpy, win);
+	XFlush(g_dpy);
+	hlog::info("preview embedded: %s %dx%d in the studio window (X11)", a.canvas.c_str(), a.width, a.height);
+	return win_json(w);
+}
+
+json::Value Previews::focus(const std::string &canvas)
+{
+	return run_on_ui([this, canvas]() -> json::Value {
+		auto it = wins_.find(canvas);
+		if (it == wins_.end() || !it->second->xwin)
+			throw rpc::Error(rpc::CONFLICT, "preview " + canvas + " is not open");
+		if (it->second->parent)
+			XRaiseWindow(g_dpy, (::Window)it->second->xwin);
+		else
+			XMapRaised(g_dpy, (::Window)it->second->xwin);
+		XFlush(g_dpy);
+		return win_json(it->second);
+	});
+}
+
+json::Value Previews::close(const std::string &canvas)
+{
+	return run_on_ui([this, canvas]() -> json::Value {
+		auto it = wins_.find(canvas);
+		if (it != wins_.end())
+			close_win(it->second);
+		json::Value o = json::Value::object();
+		o.set("canvas", canvas);
+		o.set("open", false);
+		return o;
+	});
+}
+
+json::Value Previews::list()
+{
+	return run_on_ui([this]() -> json::Value {
+		json::Value a = json::Value::array();
+		for (auto &kv : wins_)
+			a.push(win_json(kv.second));
+		json::Value r = json::Value::object();
+		r.set("previews", std::move(a));
+		return r;
+	});
+}
+
+json::Value Previews::test_parent(const std::string &action, const std::string &canvas)
+{
+	return run_on_ui([this, action, canvas]() -> json::Value {
+		if (!g_dpy)
+			throw rpc::Error(rpc::CONFLICT, "no X11 display");
+		if (action == "create") {
+			if (!test_parent_) { // never mapped: never seen
+				const int scr = DefaultScreen(g_dpy);
+				test_parent_ = (void *)(uintptr_t)XCreateSimpleWindow(g_dpy, RootWindow(g_dpy, scr), 0, 0, 640, 400, 0,
+										    BlackPixel(g_dpy, scr), BlackPixel(g_dpy, scr));
+				XSync(g_dpy, False);
+			}
+			if (!test_parent_)
+				throw rpc::Error(rpc::INTERNAL, "XCreateWindow (test parent) failed");
+			json::Value o = json::Value::object();
+			o.set("parent", std::to_string(reinterpret_cast<uintptr_t>(test_parent_)));
+			return o;
+		}
+		if (action == "destroy") {
+			if (test_parent_)
+				XDestroyWindow(g_dpy, (::Window)(uintptr_t)test_parent_);
+			XSync(g_dpy, False);
+			test_parent_ = nullptr;
+			return json::Value::object();
+		}
+		auto it = wins_.find(canvas);
+		if (it == wins_.end() || !it->second->xwin)
+			throw rpc::Error(rpc::CONFLICT, "no open preview for canvas " + canvas);
+		if (action == "show-child" || action == "setpos-child" || action == "style-child")
+		{
+			XMapWindow(g_dpy, (::Window)it->second->xwin); // X11 has one way to show a window
+			if (it->second->never_show) { // headless embedded: undone at once (WM_WINDOWPOSCHANGING on Windows)
+				XUnmapWindow(g_dpy, (::Window)it->second->xwin);
+				hlog::warn("preview %s: headless, an embedded preview was made visible; hidden again", canvas.c_str());
+			}
+		} else
+			throw rpc::Error(rpc::INVALID_PARAMS, "action must be create, destroy, show-child, setpos-child or style-child");
+		XSync(g_dpy, False);
+		return win_json(it->second);
+	});
+}
+
+void Previews::close_all()
+{
+	if (!ui_tid_)
+		return;
+	try {
+		run_on_ui([this]() -> json::Value {
+			for (auto &kv : wins_)
+				close_win(kv.second);
+			if (test_parent_ && g_dpy)
+				XDestroyWindow(g_dpy, (::Window)(uintptr_t)test_parent_);
+			test_parent_ = nullptr;
+			return json::Value();
+		});
+	} catch (...) {
+	}
+}
+#else
+namespace {
 
 // The letterbox/overscan of a preview window right now (draw_cb's math, from the client size and the canvas size).
 pedit::View view_of(const Previews::Win *w)
@@ -920,3 +1498,4 @@ void Previews::close_all()
 	} catch (...) {
 	}
 }
+#endif

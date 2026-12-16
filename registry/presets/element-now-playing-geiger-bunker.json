@@ -1,0 +1,52 @@
+{
+  "id": "element-now-playing-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-now-playing",
+  "functionVersion": "^0.1.0",
+  "name": "Now playing: Geiger Bunker",
+  "params": {
+    "label": "Now playing",
+    "disc": false,
+    "style": {
+      "sizePx": 24,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 14,
+      "padY": 6,
+      "colourMode": "theme",
+      "font": "display",
+      "weight": 900,
+      "upper": true,
+      "outlinePx": 3,
+      "glowPx": 4,
+      "shadowX": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "radiusPx": 0,
+      "enter": "wipe",
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-now-playing-bar",
+    "element-now-playing-solar-obsidian"
+  ]
+}

@@ -555,7 +555,7 @@ def _apply(wd, rec, safe, seed_parts, frame, data_dir, recent, ffmpeg, src, piec
     r = cfg["render"]
     # D514 review: with no data folder the cache sits next to the run's reel folders (shared), not in each reel's own
     root = os.path.join(data_dir, CACHE_SUB) if data_dir else os.path.join(os.path.dirname(os.path.abspath(wd)), CACHE_DIR)
-    entry = os.path.join(root, t3d.cache_key(job, version))
+    entry = os.path.join(root, t3d.cache_key(job, version, SCRIPT))  # D534: the key counts the script too
     lock = None
     if not (os.path.isfile(os.path.join(entry, t3d.DONE)) and t3d._frames_ok(entry, int(job["frames"]))):
         # a new render is a heavy job: the machine-wide lock, taken without waiting; held elsewhere = the flat name.

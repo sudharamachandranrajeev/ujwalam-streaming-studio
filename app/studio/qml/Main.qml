@@ -113,7 +113,8 @@ ApplicationWindow {
     }
     // Probe actions the C++ side does not know (settings-*): the same names as the widget studio's probe.
     function probeAction(action) {
-        if (String(action).startsWith("settings-") || String(action).startsWith("stream-") || String(action).startsWith("tr-") || String(action).startsWith("ap-") || String(action).startsWith("int-") || String(action).startsWith("conn-") || String(action).startsWith("looks-")) return settingsDlg.probeAction(String(action));
+        if (String(action).startsWith("settings-") || String(action).startsWith("stream-") || String(action).startsWith("tr-") || String(action).startsWith("ap-") || String(action).startsWith("int-") || String(action).startsWith("conn-") || String(action).startsWith("looks-")
+            || String(action).startsWith("livefx-") || String(action).startsWith("campop-")) return settingsDlg.probeAction(String(action)); // D527: Game effects and Camera page actions
         if (action === "yt-golive") { studioStore.toggleStream(); return true } // Go live as the button does (the button needs the LIVE start)
         if (String(action).startsWith("yt-")) return ytWin.probeAction(String(action));
         if (String(action).startsWith("gl-")) return goLiveDlg.probeAction(String(action));
@@ -214,6 +215,7 @@ ApplicationWindow {
         onAudioToolsReady: (info, audio, name) => audioToolsDlg.ask(info, audio, name)
         onSceneMusicReady: (info, scene, mood) => sceneMusicDlg.ask(info, scene, mood)
         onSettingsWanted: (page) => settingsDlg.openAt(page)
+        onHelpWanted: (id) => guide.openHelp(id)
         onYoutubeEventsWanted: ytWin.show("presets")
         onGoLiveWanted: (options) => goLiveDlg.ask(options)
         onJoinWanted: (row) => joinDlg.ask(row)
@@ -480,6 +482,7 @@ ApplicationWindow {
                   (studioStore.fake ? "Host: test stand-in" : studioStore.hostUp ? "Host: running" : "Host: not running") +
                   "   ·   " + (studioStore.coreUp ? "Event core: running" : "Event core: not running") +
                   (studioStore.taskWords !== "" ? "   ·   " + studioStore.taskWords : "") +
+                  (studioStore.planText !== "" ? "   ·   " + studioStore.planText : "") +
                   (studioStore.appVersion !== "" ? "   ·   Ujwalam " + studioStore.appVersion : "")
             color: studioStore.uiUp && studioStore.hostUp ? Theme.c.muted : Theme.c.danger
             font.family: Theme.family

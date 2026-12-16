@@ -724,7 +724,8 @@ export const elementsQuery = (canvasId) => `canvas=${String(canvasId).toLowerCas
  * for one of our own full-canvas pages and one browser layer per asked canvas ("<layer> H", "<layer> V") on top of the
  * scene, each placed on its own canvas only at full size, its query canvas=h|v. The input is never changed; a layer
  * that is already there is not added again. page: { rel, overlay (overlay entry name), layer (layer name), kind (id
- * prefix) }. at (optional): layer index to insert at instead of on top.
+ * prefix), place? ({ h|v: { x, y, width, height } } canvas fractions: a box-sized page, D535) }. at (optional): layer
+ * index to insert at instead of on top.
  */
 export const ELEMENTS_PAGE = Object.freeze({ rel: ELEMENTS_OVERLAY, overlay: 'Elements', layer: 'Elements', kind: 'elements' });
 /** The shared element page's layers ("Elements H", "Elements V"). */
@@ -745,9 +746,13 @@ export function ensurePageLayers(doc, sceneId, canvases, newId, page, at = null)
     const q = elementsQuery(c);
     if (scene.layers.some((l) => l.type === 'browser' && l.source?.overlay === ov.id && l.source?.query === q)) continue;
     if (scene.layers.length >= 64) return { error: 'too-many-layers' };
+    // page.place (optional, D535): a box-sized page starts at { x, y, width, height } fractions of the canvas
+    const f = page.place?.[c];
+    const box = f ? { x: Math.round(f.x * cdef.width), y: Math.round(f.y * cdef.height), width: Math.max(1, Math.round(f.width * cdef.width)), height: Math.max(1, Math.round(f.height * cdef.height)) }
+      : { x: 0, y: 0, width: cdef.width, height: cdef.height };
     const layer = { id: newId(page.kind), type: 'browser', name: `${page.layer} ${c.toUpperCase()}`,
-      source: { overlay: ov.id, query: q, width: cdef.width, height: cdef.height },
-      placements: { [c]: { visible: true, x: 0, y: 0, width: cdef.width, height: cdef.height } } };
+      source: { overlay: ov.id, query: q, width: box.width, height: box.height },
+      placements: { [c]: { visible: true, ...box } } };
     // at: index to insert at (E6: where the old layers sat, so the z order stays); default on top
     if (Number.isInteger(at) && at >= 0 && at <= scene.layers.length) scene.layers.splice(at + added.length, 0, layer);
     else scene.layers.push(layer);

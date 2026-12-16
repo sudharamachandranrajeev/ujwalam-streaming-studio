@@ -10,7 +10,7 @@ import { after, describe, test } from 'node:test';
 import { safeRoot } from './helpers/data-root-guard.mjs';
 import { safeDeleteFile } from '../services/common/safe-delete.mjs';
 import {
-  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, setKeep, stampStartMs,
+  BACKFILL_LOG, CLEANUP_FLAG, CLIP_RETRY_FILE, CLEANUP_STAMP, DELETED_RECORDINGS_LOG, appendJobRecord, readCleanupStamp, readJobRecords, rebindMoved, softNote, unclippedRecordings, writeClipRetries, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, setKeep, stampStartMs,
 } from '../services/studio-ui/recording-cleanup.mjs';
 import { loadDefinitions, DEFAULT_FLAGS_FILE } from '../services/flags/index.mjs';
 
@@ -22,11 +22,14 @@ after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); 
 
 const OFF_AIR = { sinks: [{ id: 'rec', kind: 'record', state: 'stopped' }, { id: 'yt', kind: 'stream', state: 'stopped' }] };
 const T = Date.parse('2026-11-20T10:00:00Z');
+const END = Date.parse('2026-11-18T22:00:00Z');
 
 function fixture({ v = true } = {}) {
   const dataDir = mk(); const folder = mk();
   const h = path.join(folder, '2026-11-18 20-00-00 H.mkv'); writeFileSync(h, Buffer.alloc(4096, 1));
   const vf = v ? path.join(folder, '2026-11-18 20-00-00 V.mkv') : null; if (vf) writeFileSync(vf, Buffer.alloc(2048, 2));
+  // D531: the recording ended 2026-11-18 22:00 UTC (its last write): its 3 days end 2026-11-21 22:00 UTC
+  for (const f of [h, vf].filter(Boolean)) utimesSync(f, END / 1000, END / 1000);
   const job = (over = {}) => appendJobRecord(dataDir, { h, v: vf, type: 'review', kind: 'live', name: '2026-11-18 20-00-00 H', result: 'done', code: 0, reelsNotMade: null, at: '2026-11-18T22:00:00.000Z', ...over });
   const run = (over = {}) => runRecordingCleanup({ dataDir, folder, flagOn: true, status: OFF_AIR, state: {}, nowMs: T, ...over });
   return { dataDir, folder, h, vf, job, run };
@@ -78,10 +81,12 @@ describe('recording cleanup (D403)', () => {
     const x = fixture(); x.job({ result: 'failed', code: 1 });
     const lines = []; const log = (l) => lines.push(l);
     await x.run({ log }); await x.run({ log });
-    assert.deepEqual(lines.filter((l) => /kept recording/.test(l)), ['clips: kept recording 2026-11-18 20-00-00 H: its clip job did not finish well']);
+    // D531: tried again by itself until 3 days after the recording ended, then the user is asked
+    assert.deepEqual(lines.filter((l) => /kept recording/.test(l)), ['clips: kept recording 2026-11-18 20-00-00 H: Its clip job did not finish well yet: Ujwalam tries again by itself until Sat 21 Nov, then asks you.']);
     x.job({ at: '2026-11-19T01:00:00.000Z', reelsNotMade: 'the reel step did not finish; see the log' });
     await x.run({ log });
-    assert.equal(lines.filter((l) => /kept recording/.test(l)).at(-1), 'clips: kept recording 2026-11-18 20-00-00 H: its reels are not made (the reel step did not finish; see the log)');
+    // D531: the day its 3 days end (counted from the end of the recording), never a delete day
+    assert.match(lines.filter((l) => /kept recording/.test(l)).at(-1), /^clips: kept recording 2026-11-18 20-00-00 H: Reels not made yet: Ujwalam tries again by itself until Sat 21 Nov, then asks you\. Why: the reel step did not finish; see the log$/);
     assert.equal(keptWords('long-video-not-made', 'the long video failed: the parts did not join'), 'its long video is not made (the long video failed: the parts did not join)');
     assert.equal(keptWords('some-new-reason'), 'some-new-reason', 'an unknown reason is shown as it is (still kept)');
   });
@@ -128,7 +133,7 @@ describe('recording cleanup (D403)', () => {
       writeFileSync(path.join(dir, 'long.json'), JSON.stringify(longDoc(status, x.h)));
       r = await x.run({ longOn: true }); assert.deepEqual(r.kept.map((k) => k.reason), ['long-video-not-made'], status);
     }
-    assert.equal(cleanupPlan({ dataDir: x.dataDir, longOn: true })[0].reason, 'long-video-not-made', 'the Settings list says so too');
+    assert.equal(cleanupPlan({ dataDir: x.dataDir, longOn: true, nowMs: T })[0].reason, 'long-video-not-made', 'the Settings list says so too');
     writeFileSync(path.join(dir, 'long.json'), JSON.stringify(longDoc('skipped', x.h)));
     r = await x.run({ longOn: true }); assert.equal(r.deleted.length, 2, 'too short counts as done');
     // made, on another session; and with the flag off the old record still counts (D403)
@@ -305,7 +310,7 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
     const rows = dryRun({ dataDir: w.dataDir, folder: w.folder, clipsDirOf: w.clipsDirOf, nowMs: T });
     const row = (f) => rows.find((r) => r.file === f);
     assert.equal(row(g1).action, 'delete'); assert.equal(row(g1).size, 6000);
-    assert.equal(row(g2).action, 'keep'); assert.equal(row(g4).action, 'keep');
+    assert.equal(row(g2).action, 'clip', 'D530: its H gets its first clip job; the clean file goes with it later'); assert.equal(row(g4).action, 'keep');
     for (const g of [g1, g2, g4]) assert.ok(existsSync(g), 'dry run deletes nothing');
     const r = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf });
     assert.deepEqual(r.deleted.map((d) => path.basename(d.file)).sort(),
@@ -353,13 +358,13 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
     const before = readdirSync(w.dataDir, { recursive: true }).sort();
     const rows = dryRun({ dataDir: w.dataDir, folder: w.folder, clipsDirOf: w.clipsDirOf, nowMs: T });
     assert.deepEqual(rows.map((r) => [path.basename(r.file), r.action]), [
-      ['alpha-20261101-200000.mkv', 'delete'], ['alpha-20261102-200000.mkv', 'keep'], ['alpha-20261104-200000.mkv', 'keep'],
-      ['alpha-v-20261101-200000.mkv', 'delete'], ['alpha-v-20261102-200000.mkv', 'keep'], ['alpha-v-20261103-200000.mkv', 'keep'],
+      ['alpha-20261101-200000.mkv', 'delete'], ['alpha-20261102-200000.mkv', 'clip'], ['alpha-20261104-200000.mkv', 'keep'],
+      ['alpha-v-20261101-200000.mkv', 'delete'], ['alpha-v-20261102-200000.mkv', 'clip'], ['alpha-v-20261103-200000.mkv', 'keep'],
       ['alpha-v-20261104-200000.mkv', 'keep'], ['practice-h-1.mkv', 'delete']]);
     assert.equal(rows.find((r) => r.file === w.f.h).size, 5000);
     assert.equal(rows.find((r) => r.file === w.f.vOnly).reason, 'v-without-h');
     assert.equal(rows.find((r) => r.file === w.f.kept).reason, 'kept-for-labelling');
-    assert.equal(rows.find((r) => r.file === w.f.noClips).reason, 'no-clips-in-its-time-window');
+    assert.match(rows.find((r) => r.file === w.f.noClips).reason, /^no clip job has used it \(no-clips-in-its-time-window\): Ujwalam makes its clips by itself/, 'D530');
     assert.ok(!rows.some((r) => r.file.includes('replay')), 'the replay folder is not looked at');
     assert.deepEqual(readdirSync(w.dataDir, { recursive: true }).sort(), before, 'nothing written');
     for (const x of Object.values(w.f)) assert.ok(existsSync(x));
@@ -407,23 +412,29 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
     assert.equal(backfillVerdict({ dataDir: w.dataDir, file: w.f.old, mtimeMs: Date.now(), clipsDirOf: w.clipsDirOf }).reason, 'run-is-for-another-file');
   });
 
-  test('D406 backfill: with the long video on, a proven recording waits for its long video (no record written, checked again each pass); a failed one keeps it', async () => {
+  test('D406 backfill, D531: with the long video on, a proven recording gets its job record; a long video still not made after 3 days keeps and reports it, never deletes it', async () => {
     const w = world(); setKeep(w.dataDir, 'alpha-20261104-200000', true);
     const opts = { dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf, longOn: true };
     const plan = planBackfill({ ...opts });
-    assert.equal(plan.records.length, 0, 'nothing proven while no long video exists');
-    assert.equal(plan.verdicts.find((v) => v.file === w.f.h).reason, 'long-video-not-made (no long video yet)');
+    assert.equal(plan.verdicts.find((v) => v.file === w.f.h).reason, 'clips-exist (2 clips in its time window); long video not made (no long video yet)');
+    assert.ok(plan.records.some((r) => r.h === w.f.h), 'D530: the record is written, so its long video gets the tries and the 3 days');
     let r = await runRecordingCleanup(opts);
-    assert.equal(r.deleted.length, 0);
+    assert.equal(r.deleted.length, 0, 'never on the first pass');
+    assert.deepEqual(cleanupPlan({ dataDir: w.dataDir, folder: w.folder, longOn: true, nowMs: T }).find((s) => s.h === w.f.h).reason, 'long-video-not-made');
     const long = (stem, status) => { const d = path.join(w.dataDir, 'clips', 'runs', stem, 'long'); mkdirSync(d, { recursive: true }); writeFileSync(path.join(d, 'long.json'), JSON.stringify(longDoc(status, path.join(w.folder, `${stem}.mkv`)))); };
     long('alpha-20261101-200000', 'failed'); long('practice-h-1', 'skipped');
-    assert.equal(planBackfill({ ...opts }).verdicts.find((v) => v.file === w.f.h).reason, 'long-video-not-made (the long video failed)');
     r = await runRecordingCleanup(opts);
     assert.deepEqual(r.deleted.map((d) => path.basename(d.file)), ['practice-h-1.mkv'], 'too short (skipped) counts as done');
     assert.ok(existsSync(w.f.h) && existsSync(w.f.v), 'a failed long video keeps the recording');
-    long('alpha-20261101-200000', 'made');
-    r = await runRecordingCleanup(opts);
-    assert.deepEqual(r.deleted.map((d) => path.basename(d.file)).sort(), ['alpha-20261101-200000.mkv', 'alpha-v-20261101-200000.mkv']);
+    for (const days of [3, 30]) {
+      r = await runRecordingCleanup({ ...opts, nowMs: T + days * 86_400_000 });
+      assert.equal(r.deleted.length, 0, `D531: never deleted while not made (${days} days later)`);
+    }
+    const row = cleanupPlan({ dataDir: w.dataDir, folder: w.folder, longOn: true, nowMs: T }).find((s) => s.h === w.f.h);
+    assert.equal(row.overdue, true, 'ended 1 Nov: past its 3 days on 20 Nov');
+    assert.equal(row.deadlineMs, local(2026, 11, 1, 22, 0) + 3 * 86_400_000);
+    assert.match(row.note, /^Long video not made in 3 days: kept, not deleted\. Press Try again or Delete now \(Settings > Storage\)\./);
+    assert.ok(existsSync(w.f.h) && existsSync(w.f.v) && existsSync(w.f.kept), 'Keep for labelling still wins after any number of days');
     // the flag off: the long video plays no part (the D403 behaviour)
     const w2 = world();
     assert.equal(planBackfill({ dataDir: w2.dataDir, folder: w2.folder, clipsDirOf: w2.clipsDirOf, nowMs: T, longOn: false }).verdicts.find((v) => v.file === w2.f.h).decision, 'proven');
@@ -536,5 +547,131 @@ describe('Codex round 1: identity, strict lines, re-checks mid-batch, V only wit
     r = await y.run();
     assert.deepEqual(r.deleted.map((d) => d.file), [y.h]); assert.ok(existsSync(y.vf));
     assert.ok(r.kept.some((k) => k.reason === 'v-not-in-every-latest-job'));
+  });
+});
+describe('D530: moved recordings, tries and the 3 days (user 2026-12-13: "delete recordings as soon as the clips, reels and montages are processed")', () => {
+  const DAY = 86_400_000;
+  // a job record that names the folder the recording was in before it moved (the file now lives in x.folder)
+  const movedRecord = (x, over = {}) => {
+    const old = path.join(mk(), 'old place');
+    const line = { h: path.join(old, path.basename(x.h)), hId: fileIdentity(x.h), v: path.join(old, path.basename(x.vf)), vId: fileIdentity(x.vf), type: 'full', kind: 'recording', name: '2026-11-18 20-00-00 H', result: 'done', code: 0, reelsNotMade: null, at: '2026-11-18T22:00:00.000Z', ...over };
+    mkdirSync(path.join(x.dataDir, 'clips'), { recursive: true });
+    writeFileSync(path.join(x.dataDir, 'clips', 'jobs.jsonl'), `${JSON.stringify(line)}\n`, { flag: 'a' });
+    return line;
+  };
+
+  test('a job record from before the folder moved finds its file by its identity; a file merely named the same does not', async () => {
+    const x = fixture(); const line = movedRecord(x);
+    assert.deepEqual(readJobRecords(x.dataDir, x.folder).map((r) => [r.h, r.v]), [[x.h, x.vf]]);
+    assert.deepEqual(readJobRecords(x.dataDir, null).map((r) => r.h), [line.h], 'no folder: as written');
+    const r = await x.run();
+    assert.deepEqual(r.deleted.map((d) => d.file).sort(), [x.h, x.vf].sort(), 'deleted where it is now, through safe delete');
+    // another file with the same name (other content, other identity): not this record's
+    const y = fixture(); const other = { ...movedRecord(y), hId: { size: '4096', dev: '1', ino: '2', mtimeNs: '3' } };
+    assert.equal(rebindMoved([other], y.folder)[0].h, other.h);
+    writeFileSync(path.join(y.dataDir, 'clips', 'jobs.jsonl'), `${JSON.stringify(other)}\n`);
+    assert.equal((await y.run()).deleted.length, 0); assert.ok(existsSync(y.h));
+    // a record whose old path still exists is never moved
+    assert.equal(rebindMoved([{ ...line, h: x.folder }], mk())[0].h, x.folder);
+  });
+
+  test('a long.json written before the folder moved still proves the long video (same identity)', async () => {
+    const x = fixture(); movedRecord(x);
+    const dir = path.join(x.dataDir, 'clips', 'runs', '2026-11-18 20-00-00 H', 'long'); mkdirSync(dir, { recursive: true });
+    const doc = longDoc('made', x.h);
+    writeFileSync(path.join(dir, 'long.json'), JSON.stringify({ ...doc, recordingPath: path.join(mk(), 'gone', path.basename(x.h)) }));
+    assert.equal((await x.run({ longOn: true })).deleted.length, 2);
+    // the old path is still there (a different file): not proof
+    const y = fixture(); y.job();
+    const yd = path.join(y.dataDir, 'clips', 'runs', '2026-11-18 20-00-00 H', 'long'); mkdirSync(yd, { recursive: true });
+    const twin = path.join(mk(), path.basename(y.h)); writeFileSync(twin, 'x');
+    writeFileSync(path.join(yd, 'long.json'), JSON.stringify({ ...longDoc('made', y.h), recordingPath: twin }));
+    assert.deepEqual((await y.run({ longOn: true })).kept.map((k) => k.reason), ['long-video-not-made']);
+  });
+
+  test('D531 reels not made: kept on every pass, reported past its 3 days (counted from the end of the recording), never deleted by the cleanup', async () => {
+    const dataDir = mk(); const folder = mk();
+    const put = (n, size) => { const f = path.join(folder, n); writeFileSync(f, Buffer.alloc(size, 1)); return f; };
+    const h = put('alpha-20261118-200000.mkv', 4096); const v = put('alpha-v-20261118-200000.mkv', 2048);
+    const g = put('alpha-g-20261118-200000.mkv', 1024); const sync = put('alpha-g-20261118-200000.sync.json', 2);
+    for (const f of [h, v, g]) utimesSync(f, END / 1000, END / 1000);
+    appendJobRecord(dataDir, { h, v, type: 'full', kind: 'recording', name: 'alpha-20261118-200000', result: 'done', code: 0, reelsNotMade: 'the reel step did not finish', at: '2026-11-18T22:00:00.000Z' });
+    const run = (nowMs) => runRecordingCleanup({ dataDir, folder, flagOn: true, status: OFF_AIR, state: {}, nowMs });
+    let r = await run(T);
+    assert.deepEqual(r.kept.map((k) => k.reason), ['reels-not-made']);
+    assert.match(r.kept[0].detail, /the reel step did not finish/);
+    const p = cleanupPlan({ dataDir, folder, nowMs: T + DAY });
+    assert.equal(p[0].deadlineMs, END + 3 * DAY, 'counted from the end of the recording');
+    assert.equal(p[0].overdue, false); assert.equal(p[0].deleteAtMs, null, 'no delete day any more');
+    assert.match(p[0].note, /^Reels not made yet: Ujwalam tries again by itself until Sat 21 Nov, then asks you\. Why: the reel step did not finish$/);
+    for (const days of [2, 3, 10]) { r = await run(T + days * DAY); assert.equal(r.deleted.length, 0, `kept ${days} days later`); }
+    assert.ok([h, v, g, sync].every((f) => existsSync(f)), 'nothing deleted: H, V, clean gameplay and its sync file are all kept');
+    const late = cleanupPlan({ dataDir, folder, nowMs: END + 3 * DAY });
+    assert.equal(late[0].overdue, true, 'past its deadline: overdue (reported)');
+    assert.match(late[0].note, /^Reels not made in 3 days: kept, not deleted\. Press Try again or Delete now \(Settings > Storage\)\. Why: the reel step did not finish$/);
+    assert.ok(!existsSync(path.join(dataDir, 'clips', DELETED_RECORDINGS_LOG)), 'no delete was logged');
+  });
+
+  test('D531 each pass stamps the cleanup (the health check reads it); a refused pass says why', async () => {
+    const x = fixture(); x.job({ reelsNotMade: 'first' });
+    await x.run();
+    assert.deepEqual(readCleanupStamp(x.dataDir), { lastTryMs: T, lastRanMs: T, refused: null });
+    await x.run({ nowMs: T + DAY, status: { sinks: [{ id: 'rec', kind: 'record', state: 'live' }] } });
+    assert.deepEqual(readCleanupStamp(x.dataDir), { lastTryMs: T + DAY, lastRanMs: T, refused: 'live-or-recording' });
+    writeFileSync(path.join(x.dataDir, 'clips', CLEANUP_STAMP), '{ broken');
+    assert.deepEqual(readCleanupStamp(x.dataDir), { lastTryMs: null, lastRanMs: null, refused: null }, 'unreadable: no proof the cleanup ran');
+  });
+
+  test('D531 a failed clip job: kept while it is tried again, kept and reported after its 3 days, never deleted; Keep for labelling wins', async () => {
+    const x = fixture(); x.job({ type: 'full', result: 'failed', code: 2 });
+    let r = await x.run({ nowMs: T + 30 * DAY });
+    assert.deepEqual(r.kept.map((k) => k.reason), ['job-failed']);
+    assert.match(cleanupPlan({ dataDir: x.dataDir, folder: x.folder, nowMs: T })[0].note, /^Its clip job did not finish well yet: Ujwalam tries again by itself until Sat 21 Nov, then asks you\.$/);
+    writeClipRetries(x.dataDir, { '2026-11-18 20-00-00 h': { tries: 5, atMs: T } });
+    r = await x.run({ nowMs: T + 30 * DAY }); assert.deepEqual(r.kept.map((k) => k.reason), ['job-failed'], 'any number of tries: still kept');
+    assert.equal(cleanupPlan({ dataDir: x.dataDir, folder: x.folder, nowMs: T + 30 * DAY })[0].overdue, true);
+    setKeep(x.dataDir, '2026-11-18 20-00-00 H', true);
+    r = await x.run({ nowMs: T + 30 * DAY }); assert.deepEqual(r.kept.map((k) => k.reason), ['kept-for-labelling']);
+    setKeep(x.dataDir, '2026-11-18 20-00-00 H', false);
+    r = await x.run({ nowMs: T + 60 * DAY });
+    assert.equal(r.deleted.length, 0); assert.ok(existsSync(x.h) && existsSync(x.vf));
+    assert.ok(existsSync(path.join(x.dataDir, 'clips', CLIP_RETRY_FILE)));
+  });
+
+  test('the automatic cleanup logs to storage/cleared.jsonl as "recordings"; the Storage page\'s own clear does not log twice', async () => {
+    const x = fixture(); x.job();
+    await x.run();
+    const lines = readFileSync(path.join(x.dataDir, 'storage', 'cleared.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lines.length, 1);
+    assert.deepEqual([lines[0].category, lines[0].removed, lines[0].auto], ['recordings', 2, true]);
+    assert.ok(lines[0].freedBytes > 0); assert.match(lines[0].message, /^Freed [\d.]+ GB \(raw recordings\)$/);
+    const y = fixture(); y.job();
+    await y.run({ clearedLog: false });
+    assert.ok(!existsSync(path.join(y.dataDir, 'storage', 'cleared.jsonl')));
+  });
+
+  test('unclippedRecordings: settled H recordings no clip job used, oldest first, with their V; not the ones written now or proven', () => {
+    const f = (n) => path.join('C:/r', n);
+    const verdicts = [
+      { file: f('alpha-20261209-163917.mkv'), decision: 'kept', reason: 'no-clips-in-its-time-window', session: 'alpha-20261209-163917', size: 3 },
+      { file: f('alpha-20261125-202128.mkv'), decision: 'kept', reason: 'no-run-folder', session: 'alpha-20261125-202128', size: 1 },
+      { file: f('alpha-v-20261125-202128.mkv'), decision: 'kept', reason: 'its H is kept (no-run-folder)', session: 'alpha-20261125-202128' },
+      { file: f('alpha-20261213-190109.mkv'), decision: 'kept', reason: 'being-recorded', session: 'alpha-20261213-190109' },
+      { file: f('alpha-20261212-190109.mkv'), decision: 'kept', reason: 'just-recorded', session: 'alpha-20261212-190109' },
+      { file: f('alpha-20261211-190109.mkv'), decision: 'proven', reason: 'clips-exist', session: 'alpha-20261211-190109' },
+      { file: f('alpha-g-20261125-202128.mkv'), decision: 'kept', reason: 'no-clips', session: 'alpha-20261125-202128' },
+    ];
+    const has = new Set([path.resolve(f('alpha-v-20261125-202128.mkv'))]);
+    assert.deepEqual(unclippedRecordings({ verdicts, exists: (p) => has.has(path.resolve(p)) }), [
+      { h: f('alpha-20261125-202128.mkv'), v: path.join('C:/r', 'alpha-v-20261125-202128.mkv'), name: 'alpha-20261125-202128', size: 1 },
+      { h: f('alpha-20261209-163917.mkv'), v: null, name: 'alpha-20261209-163917', size: 3 }]);
+  });
+
+  test('D530 the 3-day note says the clipper reason without a file path', () => {
+    const n = softNote('long-video-not-made', { detail: "the long video failed: PermissionError: the file is in use: 'X:\\\\placeholder\\\\rec.mkv'", deadlineMs: Date.parse('2026-12-16T12:00:00Z') });
+    assert.match(n, /^Long video not made yet: Ujwalam tries again by itself until Wed 16 Dec, then asks you\. Why: the long video failed: PermissionError: the file is in use: the file$/);
+    const cut = softNote('long-video-not-made', { detail: "in use: 'X:\\\\placeholder\\\\a-very-long-folder", deadlineMs: Date.parse('2026-12-16T12:00:00Z'), overdue: true });
+    assert.match(cut, /^Long video not made in 3 days: kept, not deleted\./);
+    assert.ok(cut.endsWith('Why: in use: the file'), 'a path cut short by the clipper is still left out');
   });
 });

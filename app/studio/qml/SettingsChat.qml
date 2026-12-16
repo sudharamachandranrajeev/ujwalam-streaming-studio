@@ -128,6 +128,70 @@ Column {
     property var csStyles: []
     property string csInfo: ""
 
+    // ---- Chat Word Slam (D522): layer presence and the one-click Add; switches saved with Settings ----
+    property bool wsLoaded: false
+    property int wsGen: 0
+    property bool wsH: false
+    property bool wsV: false
+    property bool wsAdding: false
+    property string wsInfo: ""
+
+    function loadWordSlam() {
+        const g = ++wsGen;
+        Api.get("ui/api/word-slam", (ok, b, err) => {
+            if (g !== wsGen) return;
+            if (!ok) { wsInfo = "Word slam not available: " + err; return }
+            wsH = b.canvases && b.canvases.H === true;
+            wsV = b.canvases && b.canvases.V === true;
+            wsLoaded = true;
+        });
+    }
+    function addWordSlamLayers() {
+        if (wsAdding) return false;
+        wsAdding = true;
+        const g = wsGen;
+        Api.post("ui/api/word-slam/add-layers", {}, (ok, b, err) => {
+            wsAdding = false;
+            if (g !== wsGen) return;
+            if (!ok) { wsInfo = "Layers not added: " + err; return }
+            wsInfo = typeof b.note === "string" ? b.note : (b.added > 0 ? "Added." : "");
+            loadWordSlam();
+        });
+        return true;
+    }
+
+    // ---- CODM lucky draw (D526): layer presence and the one-click Add; switches saved with Settings ----
+    property bool ldLoaded: false
+    property int ldGen: 0
+    property bool ldH: false
+    property bool ldV: false
+    property bool ldAdding: false
+    property string ldInfo: ""
+
+    function loadLuckyDraw() {
+        const g = ++ldGen;
+        Api.get("ui/api/lucky-draw", (ok, b, err) => {
+            if (g !== ldGen) return;
+            if (!ok) { ldInfo = "Lucky draw not available: " + err; return }
+            ldH = b.canvases && b.canvases.H === true;
+            ldV = b.canvases && b.canvases.V === true;
+            ldLoaded = true;
+        });
+    }
+    function addLuckyDrawLayers() {
+        if (ldAdding) return false;
+        ldAdding = true;
+        const g = ldGen;
+        Api.post("ui/api/lucky-draw/add-layers", {}, (ok, b, err) => {
+            ldAdding = false;
+            if (g !== ldGen) return;
+            if (!ok) { ldInfo = "Layers not added: " + err; return }
+            ldInfo = typeof b.note === "string" ? b.note : (b.added > 0 ? "Added." : "");
+            loadLuckyDraw();
+        });
+        return true;
+    }
+
     readonly property var csModeModel: [
         { value: "auto", text: "Auto + Pin" },
         { value: "manual", text: "Manual pin only" },
@@ -241,6 +305,14 @@ Column {
         csLoaded = false;
         csAdding = false;
         csInfo = "";
+        wsGen++;
+        wsLoaded = false;
+        wsAdding = false;
+        wsInfo = "";
+        ldGen++;
+        ldLoaded = false;
+        ldAdding = false;
+        ldInfo = "";
     }
 
     function load() {
@@ -515,6 +587,80 @@ Column {
             text: "Style: Spark Legacy"
             hint: "Original bone armour plate look with brass trim, ember slot and sender badge."
         }
+    }
+
+    UCard {
+        title: "CHAT WORD SLAM"
+        objectName: "wordSlamCard"
+        FeatureSwitch {
+            box: ch.box; fid: "chat-word-slam"
+            text: "Chat word slam"
+            hint: "Stamps one word from each chat message on stream for 3 seconds in a random style. Links, names, numbers and blocked words never show. Works while live."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-word-slam-sound"
+            text: "Word slam sound"
+            hint: "A soft tick or whoosh with each word, on the main horizontal canvas only."
+        }
+        UButton {
+            objectName: "wordSlamAdd"
+            text: ch.wsAdding ? "Adding..." : "Add word slam to this scene"
+            enabled: ch.wsLoaded && !ch.wsAdding && !(ch.wsH && ch.wsV)
+            tip: "Puts the Word Slam H and Word Slam V layers on top of the active scene. Scenes do not change while live: add them before you go live."
+            onClicked: ch.addWordSlamLayers()
+        }
+        Quiet {
+            objectName: "wordSlamState"
+            visible: ch.wsLoaded
+            text: ch.wsH && ch.wsV ? "This scene has the Word Slam layers (H and V)."
+                : ch.wsH || ch.wsV ? "This scene has the Word Slam layer on " + (ch.wsH ? "H" : "V") + " only. Click Add to put it on both."
+                : "This scene has no Word Slam layer yet: click Add word slam to this scene."
+        }
+        Quiet { objectName: "wordSlamInfo"; visible: text !== ""; text: ch.wsInfo }
+    }
+
+    UCard {
+        title: "CHAT GAMES: LUCKY DRAW"
+        objectName: "luckyDrawCard"
+        FeatureSwitch {
+            box: ch.box; fid: "lucky-draw"
+            text: "Lucky draw chat games"
+            hint: "Viewers earn free points by chatting. !predict win, loss, over or under predicts your match; !draw opens a supply drop on stream; !points shows their points. Works while live."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "lucky-draw-youtube"
+            text: "Allow on YouTube"
+            hint: "Reads the lucky draw commands from YouTube chat."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "lucky-draw-twitch"
+            text: "Allow on Twitch"
+            hint: "Off: Twitch chat is not read, and the games pause while Twitch streams, because Twitch gets the same picture."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "lucky-draw-kick"
+            text: "Allow on Kick"
+            hint: "Off: Kick chat is not read, and the games pause while Kick streams, because Kick gets the same picture."
+        }
+        Quiet {
+            objectName: "luckyDrawNote"
+            text: "Free entry · stream points only · no purchase · no prize value. Points cannot be bought, sent or cashed out."
+        }
+        UButton {
+            objectName: "luckyDrawAdd"
+            text: ch.ldAdding ? "Adding..." : "Add lucky draw to this scene"
+            enabled: ch.ldLoaded && !ch.ldAdding && !(ch.ldH && ch.ldV)
+            tip: "Puts the Lucky Draw H and Lucky Draw V layers on top of the active scene. Scenes do not change while live: add them before you go live."
+            onClicked: ch.addLuckyDrawLayers()
+        }
+        Quiet {
+            objectName: "luckyDrawState"
+            visible: ch.ldLoaded
+            text: ch.ldH && ch.ldV ? "This scene has the Lucky Draw layers (H and V)."
+                : ch.ldH || ch.ldV ? "This scene has the Lucky Draw layer on " + (ch.ldH ? "H" : "V") + " only. Click Add to put it on both."
+                : "This scene has no Lucky Draw layer yet: click Add lucky draw to this scene."
+        }
+        Quiet { objectName: "luckyDrawInfo"; visible: text !== ""; text: ch.ldInfo }
     }
 
     UCard {

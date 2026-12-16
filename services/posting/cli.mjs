@@ -42,7 +42,8 @@ export const EXIT_FLAG_OFF = 3;
 export function defaultBrowserOpen(url, { spawnImpl = spawn, log = (s) => console.log(s) } = {}) {
   log(`If no browser opens, paste this into the browser signed in to the right account (Google for YouTube, Facebook for Instagram):\n${url}`);
   return new Promise((resolve, reject) => {
-    const p = spawnImpl('rundll32', ['url.dll,FileProtocolHandler', url], { windowsHide: true });
+    const p = process.platform === 'win32' ? spawnImpl('rundll32', ['url.dll,FileProtocolHandler', url], { windowsHide: true })
+      : spawnImpl('/usr/bin/xdg-open', [url], { windowsHide: true }); // Linux (D529)
     p.on('error', reject);
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`could not open a browser (exit ${code})`))));
   });

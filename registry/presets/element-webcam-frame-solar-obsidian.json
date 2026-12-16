@@ -1,0 +1,49 @@
+{
+  "id": "element-webcam-frame-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-webcam-frame",
+  "functionVersion": "^0.1.0",
+  "name": "Webcam frame: Solar Obsidian",
+  "params": {
+    "frame": "brackets",
+    "thicknessPx": 6,
+    "style": {
+      "colourMode": "theme",
+      "font": "display",
+      "weight": 700,
+      "upper": true,
+      "outlinePx": 1,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "shape": "box",
+      "background": "glass",
+      "radiusPx": 6,
+      "enter": "slide",
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-webcam-brackets",
+    "element-webcam-frame-geiger-bunker"
+  ]
+}

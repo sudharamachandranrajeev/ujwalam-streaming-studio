@@ -1,0 +1,59 @@
+{
+  "id": "element-cta-pill-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: Solar Obsidian",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 700,
+      "sizePx": 30,
+      "shape": "box",
+      "background": "glass",
+      "padX": 20,
+      "padY": 8,
+      "enter": "slide",
+      "loop": "none",
+      "loopMs": 2000,
+      "font": "display",
+      "upper": true,
+      "outlinePx": 1,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "radiusPx": 6,
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-bounce-bell",
+    "element-cta-pill-geiger-bunker"
+  ]
+}

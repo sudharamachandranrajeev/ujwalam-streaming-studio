@@ -288,7 +288,7 @@ class Worker:
             return None
         try:
             self.still_state = self.still.feed(t, ps.thumb(img))
-            ok = ps.write_state(self.a.data_dir, self.still_state, at_ms, getattr(self.a, "layer", None))
+            ok = ps.write_state(self.a.data_dir, self.still_state, at_ms, getattr(self.a, "layer", None), ps.accent(img))  # TP4 theme
             if ok != getattr(self, "still_write_ok", True):  # one line when writing starts failing, one when it works again
                 self.still_write_ok = ok
                 self.log("live-clips: picture-still state " + ("written again" if ok else

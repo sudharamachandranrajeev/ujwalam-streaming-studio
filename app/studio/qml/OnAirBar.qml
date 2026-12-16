@@ -138,6 +138,17 @@ Rectangle {
                 : "Stops automatic scene switching until you resume it or the stream ends."
             onClicked: bar.store.toggleAutoScenesPause()
         }
+        // D523: Just Chatting, only while live in the lobby with a Just Chatting scene in the project
+        UButton {
+            objectName: "justChattingBtn"
+            visible: bar.store.live && bar.store.autoScenes !== null && bar.store.autoScenes.state === "lobby" && !!bar.store.autoScenes.justChatting
+                && (!bar.store.activeSceneObj || bar.store.activeSceneObj.id !== bar.store.autoScenes.justChatting)
+            hpad: bar.tight ? 8 : Theme.sp.l
+            kind: bar.store.autoScenes && bar.store.autoScenes.suggestJustChatting ? "primary" : "normal"
+            text: bar.tight ? "Chatting" : "Just chatting"
+            tip: "Puts your Just Chatting scene on air. Shown only in the lobby, and lit after five minutes there; automatic scenes wait after the click like any scene click."
+            onClicked: bar.store.justChatting()
+        }
         UChip {
             objectName: "chipBitrate"
             minWidth: 88

@@ -5,7 +5,7 @@
 
 #include <util/base.h>
 
-#include <windows.h>
+#include "compat_win32.h"
 
 #include <cctype>
 #include <cstdarg>

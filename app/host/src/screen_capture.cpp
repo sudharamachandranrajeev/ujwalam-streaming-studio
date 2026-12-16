@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ujwalam-host: screen and window capture targets. See screen_capture.h.
 #include "screen_capture.h"
+#include "platform_ids.h"
 #include "log.h"
 #include "rpc_server.h"
 
@@ -13,8 +14,8 @@ namespace screencap {
 
 bool available()
 {
-	return obs_source_get_display_name("monitor_capture") != nullptr &&
-	       obs_source_get_display_name("window_capture") != nullptr;
+	return obs_source_get_display_name(platids::kScreen) != nullptr &&
+	       obs_source_get_display_name(platids::kWindow) != nullptr;
 }
 
 bool valid_display_id(const std::string &s)
@@ -76,8 +77,27 @@ json::Value list_targets()
 						   "loaded; the host starts it only with --allow-screen-capture)");
 	json::Value displays = json::Value::array();
 	json::Value windows = json::Value::array();
+	if (platids::kLinux) {
+		// Linux (D529): Wayland lets no program list screens or windows. One entry each; the desktop's own picker
+		// (xdg-desktop-portal, e.g. Hyprland's) asks which screen or window when the layer is first shown.
+		json::Value d = json::Value::object();
+		d.set("id", "portal");
+		d.set("name", "Choose a screen when the layer starts (desktop picker)");
+		d.set("width", (int64_t)0);
+		d.set("height", (int64_t)0);
+		displays.push(std::move(d));
+		json::Value w = json::Value::object();
+		w.set("id", "portal:portal:portal");
+		w.set("title", "Choose a window when the layer starts (desktop picker)");
+		w.set("exe", "");
+		windows.push(std::move(w));
+		json::Value r = json::Value::object();
+		r.set("displays", std::move(displays));
+		r.set("windows", std::move(windows));
+		return r;
+	}
 
-	obs_properties_t *mp = obs_get_source_properties("monitor_capture");
+	obs_properties_t *mp = obs_get_source_properties(platids::kScreen);
 	static const std::regex size_re("([0-9]{1,5})x([0-9]{1,5}) @ ");
 	each_item(mp, "monitor_id", [&](const std::string &label, const std::string &value) {
 		if (value == "DUMMY" || !valid_display_id(value)) // an id a screen layer could not take is not offered
@@ -97,7 +117,7 @@ json::Value list_targets()
 	});
 	obs_properties_destroy(mp);
 
-	obs_properties_t *wp = obs_get_source_properties("window_capture");
+	obs_properties_t *wp = obs_get_source_properties(platids::kWindow);
 	each_item(wp, "window", [&](const std::string &label, const std::string &value) {
 		if (!valid_window_spec(value))
 			return;

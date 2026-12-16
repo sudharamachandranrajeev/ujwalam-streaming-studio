@@ -66,13 +66,16 @@ def fake_run(calls=None, rc=0, write=True):
         if calls is not None:
             calls.append(argv)
         with open(argv[-1], encoding="utf-8") as fh:
-            job = json.load(fh)
-        if write:
-            s = int(job["size"])
-            for i in range(1, int(job["frames"]) + 1):
-                a = np.zeros((s, s, 4), np.uint8)
-                cv2.circle(a, (s // 2, s // 2), max(2, s // 10), (180, 180, 180, 200), -1)
-                cv2.imwrite(os.path.join(job["out"], f"f_{i:04d}.png"), a)
+            doc = json.load(fh)
+        for job in doc["jobs"] if "jobs" in doc else [doc]:  # D534: one job or a shared run of many
+            if write:
+                s = int(job["size"])
+                for i in range(1, int(job["frames"]) + 1):
+                    a = np.zeros((s, s, 4), np.uint8)
+                    cv2.circle(a, (s // 2, s // 2), max(2, s // 10), (180, 180, 180, 200), -1)
+                    cv2.imwrite(os.path.join(job["out"], f"f_{i:04d}.png"), a)
+                with open(os.path.join(job["out"], "rendered.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{}")
         return subprocess.CompletedProcess(argv, rc, "", "boom" if rc else "")
     return run
 
@@ -224,7 +227,10 @@ class PrepareTests(unittest.TestCase):
         with mock.patch.object(kfx, "settings", lambda cfg: self._st()):
             sp, log = kfx.prepare(self.tmp, _plan(self._effects()), H_FRAME, self.cfg, run=fake_run(calls),
                                   version="Blender 5.3.0")
-            self.assertEqual(len(calls), 2, "variants 1 and 4 of 3 are the same render; one smoke")
+            self.assertEqual(len(calls), 1, "D534: one Blender run for the cut")
+            self.assertFalse(os.path.exists(calls[0][-1]), "the batch job file is removed after the run")
+            self.assertTrue(any("2 sequence(s) rendered in one Blender run" in x for x in log),
+                            "variants 1 and 4 of 3 are the same render; one smoke")
             self.assertEqual(len(sp), 3)
             self.assertEqual([s["from"] for s in sp], [60, 60, 150])
             self.assertTrue(all(s["pattern"].startswith(kfx.CACHE_DIR + "/") for s in sp))
@@ -237,6 +243,29 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(calls, [], "the V cut and retakes reuse the renders")
             self.assertTrue(all("from the cache" in x for x in log2 if "variant" in x), log2)
             self.assertNotEqual(sp[0]["x"], sp2[0]["x"], "placed for the V frame")
+
+    def test_shared_cache_outside_the_job_folder(self):
+        """D534: with a data folder the sequences live in <data>/clips/cache/beatdrop-killfx, shared by every run;
+        the sprite pattern is then absolute (the render runs in the job folder)."""
+        _, _, kfx = _mods()
+        import beatdrop_title3d as t3d  # noqa: PLC0415
+        shared = os.path.join(self.tmp, "data", "clips", "cache")
+        cfg = dict(self.cfg, **{t3d.SHARED_KEY: shared})
+        st = dict(kfx.settings(cfg), exe=self.exe)
+        calls = []
+        with mock.patch.object(kfx, "settings", lambda c: st):
+            for run_no in range(2):
+                wd = os.path.join(self.tmp, f"job{run_no}")
+                os.makedirs(wd)
+                sp, log = kfx.prepare(wd, _plan(self._effects()), H_FRAME, cfg, run=fake_run(calls),
+                                      version="Blender 5.3.0")
+                self.assertEqual(len(sp), 3)
+                for s in sp:
+                    self.assertTrue(os.path.isabs(s["pattern"]))
+                    self.assertTrue(s["pattern"].startswith(os.path.join(shared, kfx.CACHE_DIR)))
+                    self.assertTrue(os.path.isfile(s["pattern"] % 1))
+                self.assertFalse(os.path.exists(os.path.join(wd, kfx.CACHE_DIR)))
+        self.assertEqual(len(calls), 1, "the second run (another session) renders nothing")
 
     def test_blender_missing_failing_or_slow_draws_2d(self):
         _, _, kfx = _mods()

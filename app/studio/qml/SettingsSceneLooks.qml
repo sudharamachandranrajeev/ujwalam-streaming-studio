@@ -3,7 +3,7 @@
 // (services/looks/scenes.mjs through ui/api/look-settings/mission-scenes?page=scene-looks). Each grade has the strength of
 // each of its effects (bloom only calmer than shipped); each layer filter its numbers. "Apply to a scene" puts a grade on a
 // scene's game layers through the studio's one scene look op (ui/api/project/structure, op scene.look): the grade
-// "Always this one" names, or one of the ticked at random. A change saves at once (D332) and is used the next time a grade
+// "Only the selected one" names, or one of the ticked (or of all) at random. A change saves at once (D332) and is used the next time a grade
 // is applied, or a filter is switched on in the Look panel.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -71,12 +71,15 @@ Column {
             info = done;
         });
     }
+    function tickAll() { const t = grades.map(g => g.id); if (t.length) choose({ mode: "random", ticked: t }, "Saved. Every grade is ticked.") }
+    function untickAll() { const t = tickedOf(); if (t.length > 1) choose({ mode: "random", ticked: [t[0]] }, "Saved. One grade stays ticked: random needs at least one.") }
     function setMode(m) {
+        if (m === "all") { tickAll(); return }
         if (m === "ask") { choose({ mode: "switches" }, "Saved. Apply to a scene asks which grade."); return }
         const t = tickedOf();
         if (m === "fixed") {
             if (t.length) { choose({ mode: "fixed", ticked: [t[0]] }, "Saved."); return }
-            info = "Click Use this one on the grade you want."; return
+            info = "Click Select on the grade you want."; return
         }
         if (t.length) { choose({ mode: "random", ticked: t }, "Saved. Apply to a scene uses one of the ticked."); return }
         wantRandom = true;
@@ -123,7 +126,7 @@ Column {
         if (look !== "") { send(look); return }
         Api.post(api + "/pick", { page: pageId }, (ok, b, err) => {
             if (!ok) { info = "Not applied: " + errText(b, err); return }
-            if (!b.look) { info = "Pick Always this one or Random from the ticked first, or use the grade buttons below."; return }
+            if (!b.look) { info = "Pick Only the selected one, Random from the ticked or Random from all first, or use the grade buttons below."; return }
             send(b.look);
         });
     }
@@ -155,12 +158,26 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Flow {
-                width: parent.width
-                spacing: Theme.sp.s
-                UToggle { objectName: "scenelookMode:ask"; text: "No choice"; enabled: sl.loaded; checked: sl.modeOf() === "ask"; onClicked: { sl.setMode("ask"); checked = Qt.binding(() => sl.modeOf() === "ask") } }
-                UToggle { objectName: "scenelookMode:fixed"; text: "Always this one"; enabled: sl.loaded; checked: sl.modeOf() === "fixed"; onClicked: { sl.setMode("fixed"); checked = Qt.binding(() => sl.modeOf() === "fixed") } }
-                UToggle { objectName: "scenelookMode:random"; text: "Random from the ticked"; enabled: sl.loaded; checked: sl.modeOf() === "random"; onClicked: { sl.setMode("random"); checked = Qt.binding(() => sl.modeOf() === "random") } }
+            PlayModePicker {
+                objectName: "scenelookPicker"
+                idPrefix: "scenelookMode:"
+                textName: "scenelookModeText"
+                loaded: sl.loaded
+                mode: sl.modeOf() === "ask" ? "switches" : sl.modeOf()
+                wantRandom: sl.wantRandom
+                hasSwitches: true
+                switchesId: "ask"
+                switchesLabel: "Ask me each time"
+                switchesSentence: "Apply to a scene does not choose: pick the grade with the grade buttons below, or use a grade's Select."
+                selectedName: sl.modeOf() === "fixed" && sl.tickedOf().length ? sl.nameOf(sl.tickedOf()[0]) : ""
+                tickedCount: sl.tickedOf().length
+                totalCount: sl.grades.length
+                where: "Apply to a scene"
+                verb: "puts on"
+                noun: "grade"
+                onPick: m => sl.setMode(m === "switches" ? "ask" : m)
+                onTickAll: sl.tickAll()
+                onUntickAll: sl.untickAll()
             }
             Quiet { text: "The colour grade a scene's game picture gets. Change sets how strong each part is; the next time the grade is applied it uses that." }
             Flow {
@@ -170,7 +187,7 @@ Column {
                 Repeater {
                     model: sl.grades
                     delegate: LookPreviewCard {
-                        id: gc
+                        id: gcard
                         required property var modelData
                         readonly property bool inUse: sl.modeOf() === "fixed" && sl.tickedOf().indexOf(modelData.id) >= 0
                         name: modelData.name + (modelData.own ? " (yours)" : "")
@@ -178,18 +195,18 @@ Column {
                         selected: sl.sel === modelData.id || inUse
                         Row {
                             spacing: 2
-                            Repeater { model: gc.modelData.swatch; delegate: Rectangle { required property string modelData; width: 14; height: 14; radius: 3; color: modelData } }
+                            Repeater { model: gcard.modelData.swatch; delegate: Rectangle { required property string modelData; width: 14; height: 14; radius: 3; color: modelData } }
                         }
-                        Quiet { text: gc.inUse ? "In use" : (gc.modelData.changed ? "Changed" : "As shipped") }
-                        UButton { objectName: "scenelookUse:" + gc.modelData.id; visible: sl.modeOf() !== "random"; text: gc.inUse ? "In use" : "Use this one"; enabled: !gc.inUse; onClicked: sl.use(gc.modelData.id) }
+                        Quiet { text: gcard.inUse ? "Selected" : (gcard.modelData.changed ? "Changed" : "As shipped") }
+                        UButton { objectName: "scenelookUse:" + gcard.modelData.id; visible: sl.modeOf() !== "random"; text: gcard.inUse ? "Selected" : "Select"; enabled: !gcard.inUse; onClicked: sl.use(gcard.modelData.id) }
                         UCheckbox {
-                            objectName: "scenelookTick:" + gc.modelData.id
+                            objectName: "scenelookTick:" + gcard.modelData.id
                             visible: sl.modeOf() === "random"
                             text: "In the random mix"
-                            checked: sl.tickedOf().indexOf(gc.modelData.id) >= 0
-                            onClicked: { sl.tick(gc.modelData.id, checked); checked = Qt.binding(() => sl.tickedOf().indexOf(gc.modelData.id) >= 0) }
+                            checked: sl.tickedOf().indexOf(gcard.modelData.id) >= 0
+                            onClicked: { sl.tick(gcard.modelData.id, checked); checked = Qt.binding(() => sl.tickedOf().indexOf(gcard.modelData.id) >= 0) }
                         }
-                        UButton { objectName: "scenelookEdit:" + gc.modelData.id; text: sl.sel === gc.modelData.id ? "Changing below" : "Change"; onClicked: sl.open(gc.modelData.id) }
+                        UButton { objectName: "scenelookEdit:" + gcard.modelData.id; text: sl.sel === gcard.modelData.id ? "Changing below" : "Change"; onClicked: sl.open(gcard.modelData.id) }
                     }
                 }
             }
@@ -273,14 +290,14 @@ Column {
             filters: filters.map(e => e.id), scenes: scenes.map(s => s.id), current: current,
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
-    // settings-scenelook-mode:<ask|fixed|random> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -set:<key>:<json> | -reset
+    // settings-scenelook-mode:<ask|fixed|random|all> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -set:<key>:<json> | -reset
     // | -apply:<scene>[:<look|none>]
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
         const parts = arg.split(":");
         switch (verb) {
-        case "settings-scenelook-mode": if (["ask", "fixed", "random"].indexOf(arg) < 0) return false; setMode(arg); return true;
+        case "settings-scenelook-mode": if (["ask", "fixed", "random", "all"].indexOf(arg) < 0) return false; setMode(arg); return true;
         case "settings-scenelook-use": use(arg); return true;
         case "settings-scenelook-tick": tick(parts[0], parts[1] === "on"); return true;
         case "settings-scenelook-edit": open(arg); return true;

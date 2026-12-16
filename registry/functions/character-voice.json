@@ -1,10 +1,10 @@
 {
   "id": "character-voice",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "sources-camera-audio",
   "family": "audio",
   "name": "Character voice",
-  "description": "A voice effect on the mic per game character, made from the user's own voice, processor only (ujw_voice_filter, app/host/src/voice_dsp.h; D458). Stages: high/low-pass, pitch shift (two-grain, 20 ms grain, about 10 ms delay), EQ bands, metal comb, ring modulator, drive, breath, bubbles, radio squelch, compressor, limiter. The chains are data in data/games/<id>/voices.json; a preset names one character. Switches crossfade over 20 ms, also while live.",
+  "description": "A voice effect on the mic per game character, made from the user's own voice, processor only (ujw_voice_filter, app/host/src/voice_dsp.h; D458). Stages: high/low-pass, pitch shift (two-grain, 20 ms grain, about 10 ms delay; the band above sibilantHz, default 4.5 kHz, goes round the shifter so \"s\" sounds never flutter into hiss, D536), EQ bands, metal comb, ring modulator, drive, breath, bubbles, radio squelch, compressor, limiter. The chains are data in data/games/<id>/voices.json; a preset names one character. Switches crossfade over 20 ms, also while live. D536: the voice follows the roleplay: a chosen character while face tracking (flag face-ai) is on, with a manual override (always plain / always one voice).",
   "params": {
     "schema": {
       "type": "object",

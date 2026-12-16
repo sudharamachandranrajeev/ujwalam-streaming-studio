@@ -1,0 +1,96 @@
+{
+  "$comment": "Chat Word Slam (D522, docs/plan/2026-12-13-chat-word-slam.md): one word from each chat message stamped on stream. Read by services/overlay-server/word-slam-picker.mjs (word pick) and services/overlay-server/word-slam.mjs (pacing, guards, styles). Every value carries a source: a legacy file:line (legacy/ is the private local reference, gitignored, never published) or 'proposal, UNVERIFIED'. Chat text is untrusted: only ONE word (or a keyword's own text) ever reaches a page, never the viewer's name or the message.",
+  "version": 1,
+  "seed": 20261213,
+  "flags": {
+    "master": "chat-word-slam",
+    "sound": "chat-word-slam-sound",
+    "source": "D522 (user 2026-12-13): ON by default, switchable while live"
+  },
+  "guard": {
+    "slots": ["word-slam-a", "word-slam-b"],
+    "source": "one guards effect per concurrent pop (data/effects/guards.json word-slam-a / word-slam-b, own budget lane 'word-slam'); the shared guards refuse a second play of the same effect, so two slots give the legacy 2 at once without stacking"
+  },
+  "popEveryMessage": { "value": true, "source": "legacy/spark/comic-pop.html:155" },
+  "timings": {
+    "holdMs": { "value": 3000, "source": "legacy/spark/comic-pop.html:157 (popDurationMs, entrance and exit included)" },
+    "enterMs": { "value": 180, "source": "legacy/spark/comic-pop.html:133-136 (pop-snappy 0..6 % of 3000 ms)" },
+    "exitMs": { "value": 240, "source": "legacy/spark/comic-pop.html:137-138 (pop-snappy 92..100 % of 3000 ms)" },
+    "cooldownMs": { "value": 900, "source": "legacy/spark/comic-pop.html:158" },
+    "maxConcurrent": { "value": 2, "source": "legacy/spark/comic-pop.html:159" },
+    "queueMax": { "value": 4, "source": "legacy/spark/comic-pop.html:160 (oldest dropped, :663)" },
+    "perUserCooldownMs": { "value": 4000, "source": "legacy/spark/comic-pop.html:161" },
+    "jobTtlMs": { "value": 4000, "source": "proposal, UNVERIFIED: legacy keeps queued words without an age limit; a word older than 4 s is dropped so a late pop never answers an old message" },
+    "retryMs": { "value": 300, "source": "proposal, UNVERIFIED: how soon a queued word asks the guards again after a refusal (region busy, lane budget)" }
+  },
+  "word": {
+    "minLen": { "value": 2, "source": "legacy/spark/comic-pop.html:163" },
+    "maxLen": { "value": 16, "source": "legacy/spark/comic-pop.html:164 (longer words are cut to 15 + an ellipsis, :333-335)" }
+  },
+  "motion": {
+    "jitterPct": { "value": 7, "source": "legacy/spark/comic-pop.html:165 (here: share of the claimed slot, not of the screen, so a pop never leaves its guards region)" },
+    "maxTiltDeg": { "value": 3, "source": "legacy/spark/comic-pop.html:166" }
+  },
+  "scoring": {
+    "lengthCap": { "value": 10, "source": "legacy/spark/comic-pop.html:291" },
+    "shout": { "value": 6, "source": "legacy/spark/comic-pop.html:292 (all caps)" },
+    "repeat": { "value": 4, "source": "legacy/spark/comic-pop.html:293 (a letter three times, 'noooo')" },
+    "number": { "value": -4, "source": "legacy/spark/comic-pop.html:294 (bare numbers; here they are skipped outright, plan Safety)" }
+  },
+  "palette": {
+    "value": ["--ember", "--flare", "--ember-deep", "--brass", "--threat", "--brass-deep"],
+    "source": "legacy/spark/comic-pop.html:195-196 (accent token names for ordinary words)"
+  },
+  "keywordsSource": "legacy/spark/comic-pop.html:175-189 (matched anywhere in the message, with or without a leading '!', first mention wins, :274-284). The swear is shown MASKED (user answer 1, 2026-12-13). NOTE: the shared blocklist (data/moderation/blocklist.json) drops such messages upstream in the event core, so the masked keyword only shows if the user changes the blocklist.",
+  "keywords": {
+    "fuck": { "text": "F*CK!", "accent": "--threat", "tilt": -2, "sound": "click", "source": "legacy/spark/comic-pop.html:176" },
+    "headshot": { "text": "HEADSHOT", "accent": "--flare", "tilt": 1, "sound": "click", "source": "legacy/spark/comic-pop.html:177" },
+    "pow": { "text": "POW!", "accent": "--ember", "tilt": -3, "sound": "click", "source": "legacy/spark/comic-pop.html:178" },
+    "bang": { "text": "BANG!", "accent": "--ember-deep", "tilt": 3, "sound": "click", "source": "legacy/spark/comic-pop.html:179" },
+    "crash": { "text": "CRASH!", "accent": "--brass-deep", "tilt": -1, "sound": "whoosh", "source": "legacy/spark/comic-pop.html:180" },
+    "boom": { "text": "BOOM!", "accent": "--threat", "tilt": 0, "sound": "whoosh", "source": "legacy/spark/comic-pop.html:181" },
+    "wow": { "text": "WOW!", "accent": "--flare", "tilt": 3, "sound": "tick", "source": "legacy/spark/comic-pop.html:182" },
+    "gg": { "text": "GG!", "accent": "--brass", "tilt": -2, "sound": "tick", "source": "legacy/spark/comic-pop.html:183" },
+    "lol": { "text": "LOL!", "accent": "--flare", "tilt": 2, "sound": "tick", "source": "legacy/spark/comic-pop.html:184" },
+    "omg": { "text": "OMG!", "accent": "--flare", "tilt": -3, "sound": "click", "source": "legacy/spark/comic-pop.html:185" },
+    "rip": { "text": "RIP", "accent": "--dust-deep", "tilt": 1, "sound": "whoosh", "source": "legacy/spark/comic-pop.html:186" },
+    "clutch": { "text": "CLUTCH!", "accent": "--ember", "tilt": -1, "sound": "click", "source": "legacy/spark/comic-pop.html:187" },
+    "sheesh": { "text": "SHEESH!", "accent": "--ember", "tilt": 2, "sound": "whoosh", "source": "legacy/spark/comic-pop.html:188" }
+  },
+  "stopwordsSource": "legacy/spark/comic-pop.html:201-217",
+  "stopwords": [
+    "a", "an", "and", "the", "this", "that", "these", "those",
+    "is", "are", "was", "were", "be", "been", "being", "am",
+    "i", "im", "you", "youre", "he", "she", "it", "its",
+    "we", "they", "them", "their", "there", "here",
+    "to", "too", "of", "in", "on", "at", "for", "with", "from", "by",
+    "as", "but", "or", "if", "so", "no", "not", "yes", "yeah", "yep", "nah",
+    "do", "does", "did", "done", "doing", "have", "has", "had", "having",
+    "will", "would", "can", "could", "should",
+    "my", "me", "mine", "our", "ours", "his", "her", "hers",
+    "what", "when", "where", "who", "why", "how", "which",
+    "just", "like", "really", "very", "much", "some", "any", "all",
+    "one", "two", "get", "got", "go", "going", "gonna",
+    "now", "then", "than", "also", "only", "even", "still",
+    "back", "up", "down", "out", "off", "over", "about",
+    "ok", "okay", "oh", "ah", "eh", "hm", "hmm", "uh", "um", "xd", "bruh"
+  ],
+  "sound": {
+    "kinds": ["tick", "click", "whoosh"],
+    "volume": { "value": 0.12, "max": 0.3, "source": "user answer 2 (2026-12-13): on by default, subtle, light and modern, low volume; 0.12 is a proposal, UNVERIFIED (to set by ear on a real stream)" },
+    "source": "user answer 2 (2026-12-13): soft ticks, clicks and airy whooshes made with WebAudio on the H page only (never the legacy comic synth, legacy/spark/comic-pop.html:347-382); keyword sounds map legacy pow/bang/omg/clutch -> click, boom/crash/rip/sheesh -> whoosh, ding -> tick"
+  },
+  "entrances": {
+    "value": ["slam", "drop", "stamp-spin", "glitch-in", "unfold"],
+    "source": "plan 2026-12-13 Styles: random per pop, each preset allows a subset"
+  },
+  "particles": {
+    "value": ["sparks", "embers", "shards", "dust", "none"],
+    "source": "plan 2026-12-13 Styles: random per pop, each preset allows a subset"
+  },
+  "noRepeatStyles": { "value": 3, "source": "plan 2026-12-13 Behaviour: seeded weighted pick, no-repeat-last-3 (AGENTS.md pools); weights come from each preset (registry/presets/word-slam-*.json params.weight)" },
+  "pauseOn": {
+    "value": ["lfx-takeover", "lfx-clutch", "lfx-match-wipe", "lfx-replay"],
+    "source": "plan 2026-12-13 Guards: paused during takeover, clutch and the big moment (guards effects of services/overlay-server/livefx.mjs; an admitted play pauses Word Slam for that play's durationMs). BRB reel: the Word Slam layers live only in the scene they were added to, so a BRB scene without them shows none (UNVERIFIED on a real stream)"
+  }
+}

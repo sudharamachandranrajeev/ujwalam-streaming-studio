@@ -3,13 +3,15 @@
 <!-- Ujwalam Element pops (D521): your imported effect clips (keyed .webm with alpha) as short pops on game moments,
      alerts, chat bursts and the Mode title button. Each clip plays in the box of its use, a part of the game picture
      clear of the HUD (data/look-settings/element-uses.json); only the mode title fills the canvas.
-     Browser layer, full canvas, stretched to the canvas.   Query: canvas=h|v   poll=50..1000 ms (default 100)
+     Browser layer, full canvas, stretched to the canvas.   Query: canvas=h|v   poll=50..1000 ms (default 250)
      Entrance 280 ms (< 600), exit 240 ms (< 400). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Element pops</title>
 <link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="/_ujwalam/overlay-themes.css">
+<script src="/_ujwalam/theme-follow.js"></script>
 <link rel="stylesheet" href="../../kit/overlay-base.css">
 <style>
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }

@@ -1,0 +1,42 @@
+{
+  "id": "word-slam-carbon-bracket",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Carbon Bracket Lock",
+  "params": {
+    "style": "carbon-bracket",
+    "weight": 1,
+    "entrances": [
+      "stamp-spin",
+      "slam"
+    ],
+    "particles": [
+      "shards",
+      "dust",
+      "none"
+    ],
+    "tiltMaxDeg": 2,
+    "jitterPct": 5
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Carbon fibre plate locked in by four corner brackets that snap in. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-obsidian-glass",
+    "word-slam-geiger-lcd"
+  ]
+}

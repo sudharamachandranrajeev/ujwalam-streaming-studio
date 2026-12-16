@@ -103,3 +103,20 @@ test('switching characters every 250 ms makes no click (crossfade)', { skip }, (
   assert.ok(s.switches >= 6);
   assert.ok(s.ratio <= 1.5, `worst step ${s.worstStep} vs steady ${s.steadyStep}`);
 });
+
+// D536 (user 2026-12-14: "kiss kiss hussy hssy" while a voice was on). Numbers from app/host/tools/voice_bench.cpp
+// "artefacts" (synthetic sounds only, no recordings). Before D536 (voices.json 1.1.0): Manta Ray pumpDb 3.3 and
+// clickEchoDb -28.5, Urban Tracker gapDb -18.5 (its squelch).
+const pitched = (id) => run().characters.find((c) => c.id === id)?.latencyMsMax > 0;
+
+test('a steady "sh" or breath does not pulse: at most 1 dB without a pitch shift, 3.5 dB with one (a fast 20 Hz roughness)', { skip }, () => {
+  for (const a of run().artefacts) assert.ok(a.pumpDb <= (pitched(a.id) ? 3.5 : 1), `${a.id}: ${a.pumpDb} dB`);
+});
+
+test('a "k" or "t" is not heard twice: its copy 4-25 ms later stays 30 dB under it on average', { skip }, () => {
+  for (const a of run().artefacts) assert.ok(a.clickEchoDb <= -30, `${a.id}: ${a.clickEchoDb} dB`);
+});
+
+test('no noise after a phrase ends: 60 dB under the voice (Urban Tracker squelch was -18.5 dB)', { skip }, () => {
+  for (const a of run().artefacts) assert.ok(a.gapDb <= -60, `${a.id}: ${a.gapDb} dB`);
+});

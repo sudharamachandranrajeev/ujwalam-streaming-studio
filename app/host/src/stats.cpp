@@ -6,9 +6,22 @@
 #include <obs.h>
 #include <util/platform.h>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#else
+// Linux (D529): NVML from libnvidia-ml.so.1 (the NVIDIA driver package), process numbers from /proc.
+#include "compat_win32.h"
+#include <dirent.h>
+#include <dlfcn.h>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+typedef void *HMODULE;
+#define GetProcAddress dlsym
+#define FreeLibrary dlclose
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -209,6 +222,15 @@ void init()
 	std::lock_guard<std::mutex> l(g_nvml_m);
 	if (g_nvml.dll)
 		return;
+#ifndef _WIN32
+	// The soname only, resolved by the dynamic loader from the system library paths (the driver installs it).
+	HMODULE m = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
+	if (!m) {
+		hlog::info("stats: NVML not available (no libnvidia-ml.so.1; NVIDIA driver not installed); GPU fields will be null");
+		store(unavailable());
+		return;
+	}
+#else
 	wchar_t sys[MAX_PATH];
 	UINT n = GetSystemDirectoryW(sys, MAX_PATH);
 	if (!n || n >= MAX_PATH)
@@ -220,6 +242,7 @@ void init()
 		store(unavailable());
 		return;
 	}
+#endif
 	Nvml &v = g_nvml;
 	v.dll = m;
 	bool ok = load_fn(m, "nvmlInit_v2", v.Init) && load_fn(m, "nvmlShutdown", v.Shutdown) &&
@@ -319,9 +342,42 @@ double cpu_pct()
 	return g_cpu_last;
 }
 
+#ifndef _WIN32
+namespace {
+
+// Resident and private (anonymous) memory in MB from /proc/<pid>/status; false if the file cannot be read.
+bool proc_mem(const std::string &pid, double &rss_mb, double &private_mb)
+{
+	std::ifstream f("/proc/" + pid + "/status");
+	if (!f)
+		return false;
+	bool got = false;
+	for (std::string line; std::getline(f, line);) {
+		unsigned long kb = 0;
+		if (sscanf(line.c_str(), "VmRSS: %lu kB", &kb) == 1) {
+			rss_mb = kb / 1024.0;
+			got = true;
+		} else if (sscanf(line.c_str(), "RssAnon: %lu kB", &kb) == 1) {
+			private_mb = kb / 1024.0;
+		}
+	}
+	return got;
+}
+
+} // namespace
+#endif
+
 json::Value memory()
 {
 	json::Value o = json::Value::object();
+#ifndef _WIN32
+	double rss = 0, priv = 0;
+	if (proc_mem("self", rss, priv)) {
+		o.set("workingSetMB", rss);
+		o.set("privateMB", priv);
+	}
+	return o;
+#else
 	PROCESS_MEMORY_COUNTERS_EX pmc = {};
 	pmc.cb = sizeof(pmc);
 	if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc))) {
@@ -329,6 +385,7 @@ json::Value memory()
 		o.set("privateMB", (double)pmc.PrivateUsage / (1024.0 * 1024.0));
 	}
 	return o;
+#endif
 }
 
 json::Value gpu()
@@ -363,6 +420,15 @@ static std::string narrow(const std::wstring &w)
 json::Value gpu_preference(const std::wstring &exe_path)
 {
 	json::Value o = json::Value::object();
+#ifndef _WIN32
+	// Linux has no per-app GPU registry key: the launcher asks for the NVIDIA GPU (PRIME render offload).
+	o.set("key", nullptr);
+	o.set("exe", narrow(exe_path));
+	o.set("set", false);
+	o.set("gpuPreference", nullptr);
+	o.set("note", "Windows only: on Linux the launcher selects the NVIDIA GPU");
+	return o;
+#else
 	o.set("key", "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences");
 	o.set("exe", narrow(exe_path));
 	HKEY k = nullptr;
@@ -391,14 +457,85 @@ json::Value gpu_preference(const std::wstring &exe_path)
 	else
 		o.set("gpuPreference", nullptr);
 	return o;
+#endif
 }
 
 json::Value processes(const std::vector<std::string> &names)
 {
 	auto t0 = std::chrono::steady_clock::now();
 	json::Value o = json::Value::object();
-	o.set("cpus", (int64_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
 	json::Value list = json::Value::array();
+#ifndef _WIN32
+	// Same fields as the Windows snapshot. A process matches by its executable's file name, with or without the
+	// ".exe" the launcher's Windows names carry; the reported name is the one asked for.
+	o.set("cpus", (int64_t)sysconf(_SC_NPROCESSORS_ONLN));
+	const double hz = (double)sysconf(_SC_CLK_TCK);
+	unsigned long long btime = 0;
+	{
+		std::ifstream st("/proc/stat");
+		for (std::string line; std::getline(st, line);)
+			if (sscanf(line.c_str(), "btime %llu", &btime) == 1)
+				break;
+	}
+	if (DIR *d = opendir("/proc")) {
+		size_t n = 0;
+		for (dirent *e = readdir(d); e && n < 512; e = readdir(d)) {
+			const std::string pid = e->d_name;
+			if (pid.empty() || !std::all_of(pid.begin(), pid.end(), [](char c) { return c >= '0' && c <= '9'; }))
+				continue;
+			std::string stat_line;
+			{
+				std::ifstream st("/proc/" + pid + "/stat");
+				if (!st || !std::getline(st, stat_line))
+					continue;
+			}
+			const size_t lp = stat_line.find('('), rp = stat_line.rfind(')');
+			if (lp == std::string::npos || rp == std::string::npos || rp < lp)
+				continue;
+			std::string exe = stat_line.substr(lp + 1, rp - lp - 1); // comm: 15 characters at most
+			char link[4096];
+			const ssize_t ln = readlink(("/proc/" + pid + "/exe").c_str(), link, sizeof(link) - 1);
+			if (ln > 0) {
+				std::string full(link, (size_t)ln);
+				const size_t sl = full.rfind('/');
+				exe = full.substr(sl == std::string::npos ? 0 : sl + 1);
+				const std::string del = " (deleted)";
+				if (exe.size() > del.size() && exe.compare(exe.size() - del.size(), del.size(), del) == 0)
+					exe.resize(exe.size() - del.size());
+			}
+			std::transform(exe.begin(), exe.end(), exe.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+			auto it = std::find(names.begin(), names.end(), exe);
+			if (it == names.end())
+				it = std::find(names.begin(), names.end(), exe + ".exe");
+			if (it == names.end())
+				continue;
+			// Fields after the command: state(3) ppid(4) ... utime(14) stime(15) ... starttime(22).
+			std::istringstream rest(stat_line.substr(rp + 2));
+			std::vector<std::string> fl;
+			for (std::string t; rest >> t;)
+				fl.push_back(t);
+			json::Value p = json::Value::object();
+			p.set("name", *it);
+			p.set("pid", (int64_t)std::stoll(pid));
+			if (fl.size() > 19) {
+				p.set("ppid", (int64_t)std::stoll(fl[1]));
+				const double ticks = std::stod(fl[11]) + std::stod(fl[12]);
+				const double start_s = (double)btime + std::stod(fl[19]) / hz;
+				p.set("startMs", (double)(uint64_t)((start_s + 11644473600.0) * 1000.0)); // ms since 1601, as Windows
+				p.set("cpuMs", ticks / hz * 1000.0);
+			}
+			double rss = 0, priv = 0;
+			if (proc_mem(pid, rss, priv)) {
+				p.set("wsMB", rss);
+				p.set("privateMB", priv);
+			}
+			list.push(std::move(p));
+			n++;
+		}
+		closedir(d);
+	}
+#else
+	o.set("cpus", (int64_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
 	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (snap != INVALID_HANDLE_VALUE) {
 		auto ft = [](const FILETIME &f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; };
@@ -437,6 +574,7 @@ json::Value processes(const std::vector<std::string> &names)
 		}
 		CloseHandle(snap);
 	}
+#endif
 	o.set("processes", std::move(list));
 	o.set("tookUs", (int64_t)std::chrono::duration_cast<std::chrono::microseconds>(
 					  std::chrono::steady_clock::now() - t0)
@@ -447,6 +585,11 @@ json::Value processes(const std::vector<std::string> &names)
 json::Value hags()
 {
 	json::Value o = json::Value::object();
+#ifndef _WIN32
+	o.set("state", "unset"); // hardware GPU scheduling is a Windows setting
+	o.set("value", nullptr);
+	return o;
+#else
 	DWORD v = 0, size = sizeof(v);
 	LSTATUS rc = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
 				  L"HwSchMode", RRF_RT_REG_DWORD, nullptr, &v, &size);
@@ -458,6 +601,7 @@ json::Value hags()
 	o.set("value", (int64_t)v);
 	o.set("state", v == 2 ? "on" : v == 1 ? "off" : "unknown");
 	return o;
+#endif
 }
 
 } // namespace stats

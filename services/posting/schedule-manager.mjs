@@ -19,8 +19,9 @@ import { IG_DB_NAME, dailyWinners, igScores, openIgStore } from '../analytics/in
 import { QUEUE_NAME, createUploadQueue, reasonText, shownPublishAt } from './auto-chain.mjs';
 import { schedulePreview } from './auto-settings.mjs';
 import { createStoryPoster } from './stories.mjs';
-import { createInstagramQueue, IG_QUEUE_NAME, igReasonText } from './instagram-queue.mjs';
+import { createInstagramQueue, IG_QUEUE_NAME, igReasonText, readIgNextTries } from './instagram-queue.mjs';
 import { MAIN, accountOf, channelLabel, readAccounts } from './accounts.mjs';
+import { proofText, readProof } from './post-proof.mjs';
 import { LEDGER_NAME, createLedger, postId } from './index.mjs';
 
 export const TARGET_TEXT = Object.freeze({ 'youtube-shorts': 'YouTube Shorts', 'youtube-video': 'YouTube video', 'instagram-reels': 'Instagram Reels' });
@@ -74,6 +75,11 @@ export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), b
   if (igItems.some((i) => IG_STATE[i.state] === 'failed')) {
     try { ledgerById = new Map(createLedger(path.join(dataDir, 'posting', LEDGER_NAME)).list().filter((e) => typeof e?.sha256 === 'string' && typeof e?.target === 'string').map((e) => [postId(e), e])); } catch { ledgerById = new Map(); }
   }
+  // D530 (user 2026-12-13: "never show a past time as the planned time"): a waiting Reel's time is its real next try
+  // (the queue played forward: one post at a time, the gap, the day's count), so the list sorts by it; a post being sent
+  // now shows now.
+  const tries = igItems.some((i) => i.state === 'waiting') ? readIgNextTries(dataDir, { nowMs }) : new Map();
+  const nowIso = new Date(nowMs).toISOString();
   for (const i of igItems) {
     const state = IG_STATE[i.state];
     if (!state) continue; // done or dropped
@@ -82,12 +88,34 @@ export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), b
     const e = state === 'failed' ? ledgerById.get(i.id) : null;
     const why = gone ? GONE_TEXT : i.reason ? igReasonText(i.reason) : '';
     const yt = youtubeText(e);
+    const nt = state === 'waiting' ? tries.get(i.id) ?? null : null;
+    const behind = nt !== null && ms(i.dueAt) !== null && nt.at > ms(i.dueAt); // its planned time has passed or will
+    const next = behind ? 'Behind the plan: it goes out in its turn, the oldest first' : '';
+    const text = [next, why, yt].filter(Boolean).join('. ');
     rows.push({
       key: `ig:${i.id}`, id: i.id, channel: '', channelText: '', platform: 'instagram', target: 'instagram-reels', kind: clean(p?.kind, 40),
-      title: clean(p?.title) || clean(p?.clipId) || clean(e?.clipId) || 'Clip', state, stateText: IG_TEXT[state],
-      reasonText: clean(why && yt ? `${why}. ${yt}` : why || yt, 260), at: i.dueAt ?? null,
+      title: clean(p?.title) || clean(p?.clipId) || clean(e?.clipId) || 'Clip', state, stateText: nt?.afterCurrent ? 'Next try: after the current post' : behind ? 'Next try' : IG_TEXT[state],
+      reasonText: clean(text, 300), at: state === 'posting' ? nowIso : nt ? new Date(nt.at).toISOString() : state === 'waiting' ? null : i.dueAt ?? null, dueAt: i.dueAt ?? null,
       movable: false, removable: state === 'waiting' || state === 'failed', retryable: state === 'failed' && !gone, postable: state === 'waiting', postText: 'Post now',
+      retryText: i.reason === 'media-processing-failed' ? 'Try again' : 'Retry',
     });
+  }
+  // D530 post proof: a post marked done that its platform says is not there is listed as failed, with why and Retry
+  // (Instagram: posted again; YouTube: checked again, since a new upload is the user's call from the Posts view).
+  const proof = readProof(dataDir);
+  const ytById = new Map(queue.items().map((i) => [i.id, i]));
+  const igById = new Map(igItems.map((i) => [i.id, i]));
+  for (const [key, e] of Object.entries(proof.items)) {
+    if (e?.state !== 'missing') continue;
+    const yt = key.startsWith('yt:'); const id = key.slice(3);
+    const it = yt ? ytById.get(id) : igById.get(id);
+    if (!it || it.state !== 'done' || (yt ? it.videoId : String(it.mediaId ?? '')) !== e.ref) continue; // posted again since, or gone
+    const p = byId.get(id);
+    const ch = yt ? accountOf(it) ?? '' : '';
+    rows.push({ key: `proof:${key}`, id, channel: ch, channelText: ch === '' ? '' : chText(ch), platform: yt ? 'youtube' : 'instagram', target: yt ? (p?.target === 'youtube-video' ? 'youtube-video' : 'youtube-shorts') : 'instagram-reels',
+      kind: clean(p?.kind, 40), title: clean(p?.title) || clean(p?.clipId) || 'Clip', state: 'failed', stateText: yt ? 'Not on YouTube' : 'Not on Instagram',
+      reasonText: clean(`${proofText(e, yt ? 'youtube' : 'instagram')}. Checked ${String(e.checkedAt ?? '').slice(0, 16).replace('T', ' ')} UTC`, 300), at: (yt ? it.sentPublishAt ?? it.doneAt : it.postedAt) ?? null,
+      movable: false, removable: false, retryable: true, postable: false, postText: '', retryText: yt ? 'Check again' : 'Retry', proofKey: key });
   }
   for (const c of pv.channel) {
     rows.push({ key: `ch:${c}`, id: '', channel: MAIN, channelText: chText(MAIN), platform: 'youtube', target: 'youtube-video', kind: '', title: 'Already scheduled on your channel', state: 'channel',

@@ -1,0 +1,15 @@
+{
+  "$comment": "Automatic stream theme (theme packs plan 2026-12-13, TP4, D523). The studio UI server (services/studio-ui/auto-theme.mjs) picks the overlay theme while live with the theme engine (services/themes/theme-engine.mjs): every dark theme can be picked, light themes stay out of the lobby, match and post-match, a seasonal theme only inside its window, a theme pack only while its own switch is on. Weights: game affinity (data/games/<id>/themes.json suited) and how close the game picture's main colour (the live clipper's picture-still state, accent) is to the theme's accent; seeded pool with no repeat of the last noRepeatLast. An automatic change waits at least minGapMinutes, never while a camera pop or SITREP card is up, and in a match only at a scene switch. brandThemes: the themes built into the brand token sheet (legacy brand/tokens.css [data-theme] blocks; accent = their --ember).",
+  "source": "theme packs plan 2026-12-13 defaults (user decisions 1-4, D523); brand accents read from brand/tokens.css on 2026-12-13; the halloween window is an agent default",
+  "status": "unverified",
+  "checked": "2026-12-13",
+  "version": "0.1.0",
+  "minGapMinutes": 10,
+  "noRepeatLast": 2,
+  "paletteStaleSec": 60,
+  "brandThemes": [
+    { "id": "bloodmoon", "name": "Blood Moon (brand)", "dark": true, "accent": "#d54c30" },
+    { "id": "combat", "name": "Combat", "dark": true, "accent": "#ff8a1e" },
+    { "id": "halloween-2026", "name": "Halloween 2026", "dark": true, "accent": "#e06c57", "season": { "from": "10-01", "to": "11-07" } }
+  ]
+}

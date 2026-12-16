@@ -53,10 +53,14 @@
   const now = () => (MANUAL ? clockMs : performance.now());
   const timers = [];
   const anims = new Set();
+  // The frame loop runs only while a card has work left (a timer or a tracked animation), as Chat Charge and Chat
+  // Storm do: started by the first timer of a cue, stopped when nothing is left (routine check 2026-12-13).
+  let raf = 0;
 
   function after(ms, fn) {
     const t = { at: now() + ms, fn, cancelled: false };
     timers.push(t);
+    kickLoop();
     return t;
   }
 
@@ -384,6 +388,14 @@
     runTimers();
     seekAll();
   }
+  function frameLoop() {
+    raf = 0;
+    stepFrame();
+    if (timers.length || anims.size) raf = requestAnimationFrame(frameLoop);
+  }
+  function kickLoop() {
+    if (!MANUAL && !raf) raf = requestAnimationFrame(frameLoop);
+  }
 
   if (MANUAL) {
     window.__csTest = {
@@ -402,8 +414,7 @@
       busy() { return !!active || timers.length > 0 || stage.childElementCount > 0; },
     };
   } else {
-    const loop = () => { stepFrame(); requestAnimationFrame(loop); };
-    requestAnimationFrame(loop);
+    kickLoop(); // one frame at start; then only while a cue has timers left
   }
 
   // ---------- D517 L3: Looks preview (query preview=<base64url JSON cue>&previewEvery=ms): the one test card in a loop ----------

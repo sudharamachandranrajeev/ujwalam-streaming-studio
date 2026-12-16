@@ -126,9 +126,11 @@ class SongMapTests(unittest.TestCase):
                 self.assertEqual(t["onBeat"], float(np.min(np.abs(np.asarray(beats) - t["t"]))) <= 0.05, f"{k}: {t}")
 
     def test_output_shape(self):
-        allowed = {"version", "duration", "bpm", "period", "phase", "beatsPerBar", "fit", "beats", "downbeats", "sections", "drops", "transients"}
+        allowed = {"version", "duration", "bpm", "period", "phase", "beatsPerBar", "fit", "beats", "downbeats", "sections", "drops", "transients",
+                   "beatSource"}
         for r in self.res.values():
             self.assertEqual(set(r), allowed)
+            self.assertEqual(r["beatSource"], {"used": "grid"})
             for s in r["sections"]:
                 self.assertIn(s["kind"], self.sm.SECTION_KINDS)
             json.dumps(r, allow_nan=False)
@@ -182,6 +184,64 @@ class SongMapTests(unittest.TestCase):
         slow = dict(cfg, guard=dict(cfg["guard"], maxWallSec=-1))
         with self.assertRaises(sa.GuardStop):
             self.sm.song_map(p, self.tmp, cfg=slow, live=lambda: False)
+
+    # ---------------------------------------------------------------- D534 the beat model's beats
+    def test_model_beats_replace_the_grid_and_drive_the_sections(self):
+        """Beats that pass the tempo checks replace the grid; the downbeats, bars, sections and drops follow them."""
+        p = os.path.join(self.tmp, "a.wav")
+        beats, bars = self.truth["a"]
+        seen = {}
+
+        def model(path, guard=None, max_sec=None, open_kw=None):
+            seen.update(path=path, guard=guard is not None, open_kw=open_kw)
+            return {"beats": [round(b + 0.004, 4) for b in beats], "downbeats": [round(b + 0.004, 4) for b in bars],
+                    "provider": "TestProvider"}
+        r = self.sm.song_map(p, self.tmp, live=lambda: False, beats_from=model)
+        self.assertEqual(seen["path"], p)
+        self.assertTrue(seen["guard"])
+        self.assertEqual(seen["open_kw"]["format"], "wav")
+        self.assertEqual(r["beatSource"]["used"], "beat-model")
+        self.assertEqual(r["beatSource"]["provider"], "TestProvider")
+        self.assertAlmostEqual(r["beatSource"]["gridBpm"], 120.0, delta=0.5)
+        self.assertEqual(r["beats"], [round(b + 0.004, 4) for b in beats])
+        self.assertAlmostEqual(r["bpm"], 120.0, delta=0.05)
+        self.assertEqual([s["kind"] for s in r["sections"]], TRACKS["a"]["kinds"])
+        for d, w in zip(r["drops"], [bars[i] for i in TRACKS["a"]["drops"]]):
+            self.assertLessEqual(abs(d - w), 0.01)
+
+    def test_model_beats_that_fail_the_checks_keep_the_grid(self):
+        p = os.path.join(self.tmp, "b.wav")
+        base = self.sm.song_map(p, self.tmp, live=lambda: False)
+        beats, bars = self.truth["b"]
+        rng = np.random.default_rng(3)
+        bad = {
+            "few": {"beats": beats[:5], "downbeats": bars[:2]},
+            "tempo": {"beats": [i * 0.2 for i in range(200)], "downbeats": [i * 0.8 for i in range(50)]},  # 300 BPM
+            "unsteady": {"beats": sorted(float(x) for x in rng.uniform(0, 25, 60)), "downbeats": bars},
+            "bars": {"beats": beats, "downbeats": bars[::2]},  # 8 beats a bar
+            "no downbeats": {"beats": beats, "downbeats": []},
+        }
+        for name, got in bad.items():
+            r = self.sm.song_map(p, self.tmp, live=lambda: False, beats_from=lambda *a, g=got, **k: g)
+            self.assertEqual(r["beatSource"]["used"], "grid", name)
+            self.assertIn("today's beats", r["beatSource"]["note"], name)
+            self.assertEqual(r["beats"], base["beats"], name)
+
+        def broken(*_a, **_k):
+            raise RuntimeError("no graphics card")
+        r = self.sm.song_map(p, self.tmp, live=lambda: False, beats_from=broken, beat_note=None)
+        self.assertIn("the beat model failed (RuntimeError: no graphics card)", r["beatSource"]["note"])
+        self.assertEqual(r["beats"], base["beats"])
+        r = self.sm.song_map(p, self.tmp, live=lambda: False, beat_note="not downloaded")
+        self.assertEqual(r["beatSource"], {"used": "grid", "note": "not downloaded"})
+
+    def test_the_guard_stop_from_the_model_is_not_caught(self):
+        import style_analyse as sa  # noqa: PLC0415
+
+        def on_air(*_a, **_k):
+            raise sa.GuardStop("stopped: a stream or recording started")
+        with self.assertRaises(sa.GuardStop):
+            self.sm.song_map(os.path.join(self.tmp, "b.wav"), self.tmp, live=lambda: False, beats_from=on_air)
 
 
 if __name__ == "__main__":

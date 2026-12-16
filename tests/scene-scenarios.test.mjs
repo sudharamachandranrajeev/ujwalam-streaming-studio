@@ -34,7 +34,9 @@ const SCENARIOS = ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 
 const MISSION = ['mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar'];
 // D511 BRB rework: the BRB highlights page (own reels + socials) beside chat
 const EXTRA = ['brb-highlights'];
-const IDS = [...SCENARIOS, ...MISSION, ...EXTRA];
+// Theme packs TP2 (2026-12-13): new scene types, picked by the user (theme-agnostic geometry; the theme gives the look)
+const TP2 = ['gameplay-minimal', 'post-match-debrief', 'just-chatting', 'co-op-dual-cam', 'watch-party'];
+const IDS = [...SCENARIOS, ...MISSION, ...EXTRA, ...TP2];
 const WINDOW_LAYERS = JSON.stringify(rd('data/schemas/project.schema.json')).includes('"window"');
 const gate = WINDOW_LAYERS ? false : 'needs the capture branch: project schema without layer types window / screen';
 const EDGE_TOL = 0.03;
@@ -182,7 +184,7 @@ describe('building each scenario against a project', () => {
         }
       }
       const holes = new Set(diff.placeholders.map((x) => `${x.canvas}:${x.role}`));
-      if (id === 'screen-share') { assert.ok(holes.has('h:screen') && holes.has('v:screen'), 'no window or screen yet: a placeholder per canvas'); assert.match(diff.placeholders.find((x) => x.role === 'screen').reason, /no window or screen/); }
+      if (TEMPLATES.find((t) => t.id === id).needsScreen === true) { assert.ok(holes.has('h:screen') && holes.has('v:screen'), 'no window or screen yet: a placeholder per canvas'); assert.match(diff.placeholders.find((x) => x.role === 'screen').reason, /no window or screen/); }
       else assert.ok(![...holes].some((h) => h.endsWith(':screen')));
       assert.ok(!pkg.warnings.some((w) => /no game slot/.test(w)), 'no game warning for a scenario');
     });

@@ -197,7 +197,7 @@ describe('the routes', () => {
   }
   const B = '/ui/api/look-settings/transitions';
 
-  test('the page lists every item per canvas; "Always this one" writes the project through the panel route', async () => {
+  test('the page lists every item per canvas; "Only the selected one" writes the project through the panel route', async () => {
     const s = await server();
     try {
       let r = await s.get(`${B}?canvas=h`);
@@ -270,7 +270,7 @@ describe('the routes', () => {
       }
       assert.ok([...types].every((t) => ['slide', 'fadeColor'].includes(t)), [...types].join());
       assert.equal(types.size, 2, 'no repeat: both are played');
-      // back to "Always this one" without a pick: the project's own plays again
+      // back to "Only the selected one" without a pick: the project's own plays again
       assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed' })).status, 200);
       assert.deepEqual(s.settings().transitions['choice-h'], { mode: 'fixed', ticked: ['slide', 'fade-color'] }, 'the ticks are kept');
     } finally { await s.srv.close(); }
@@ -292,7 +292,7 @@ describe('the routes', () => {
       if (slideAt >= 0) assert.equal(seen[slideAt + 1], 'fade:500', `a fade right after the refusal: ${seen.join()}`);
       assert.ok(seen.includes('fadeColor:800'), seen.join());
       assert.ok(seen.filter((x) => x.startsWith('slide')).length <= 1, `slide is asked for once at most: ${seen.join()}`);
-      // the project's own slide (Always this one): asked for again, not in the shared refused list
+      // the project's own slide (Only the selected one): asked for again, not in the shared refused list
       // the mark is taken before the POST: the 20 ms poll can ask for the slide before the POST's answer arrives
       const mark = s.sets.length;
       assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed', use: 'slide' })).status, 200);

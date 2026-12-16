@@ -19,13 +19,16 @@ import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { createMascotDirector } from './mascots.mjs';
 import { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, USE_EFFECTS } from './element-pops.mjs';
 import { createChatSpotlight } from './chat-spotlight.mjs';
+import { createWordSlam } from './word-slam.mjs';
+import { createLuckyDraw } from './lucky-draw.mjs';
 import { createBrbReel } from './brb-reel.mjs';
 import { clipsFolder } from '../studio-ui/user-settings.mjs';
-import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, RENDERABLE, elementsDoc, loadCatalogue, resolveParams, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
-import { createElementEvents } from '../elements/events.mjs';
+import { MAX_EVENTS, createElementEvents } from '../elements/events.mjs';
 import { createOverlayLooks } from '../looks/overlays.mjs';
 import { createMissionLooks } from '../looks/mission.mjs';
+import { createThemeState, liveThemes, loadAutoThemeConfig } from './overlay-themes.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -37,6 +40,9 @@ export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_P
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
 export { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, POP_FLAGS, USE_EFFECTS, ALERT_KIND_MAP } from './element-pops.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
+export { createWordSlam, loadWordSlamConfig, loadWordSlamStyles, validateWordSlamStyles, DEFAULT_WORD_SLAM_FILE, DEFAULT_WORD_SLAM_PRESETS_DIR } from './word-slam.mjs';
+export { createLuckyDraw, loadLuckyDrawConfig, loadLuckyDrawPack, resolveLuckyDrawConfig, validateLuckyDrawPack, DEFAULT_LUCKY_DRAW_FILE } from './lucky-draw.mjs';
+export { pickWordSlam, explainWordSlam, resolveWordSlamConfig, findKeyword, scoreToken, capWord } from './word-slam-picker.mjs';
 export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, moderateSpotlightMessage, capText, extractKeyword, classifyRarity, scoreCandidate, readSpotlightPrefs, writeSpotlightPrefs, readSpotlightControl, writeSpotlightControl, readSpotlightRecent, writeSpotlightRecent, SPOTLIGHT_PREFS_FILE, SPOTLIGHT_CTL_FILE, SPOTLIGHT_RECENT_FILE, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, PLATFORMS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
 /** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
@@ -49,7 +55,7 @@ export const OWN_OVERLAYS_DIR = path.join(path.dirname(fileURLToPath(import.meta
 /** The bundled open-licence fonts (data/fonts, OFL only, D344), served at /_fonts/ for the Ujwalam pages (D495). */
 export const FONTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'fonts');
 /** Feature flags an overlay page may read live at /_ujwalam/flags.json (D196). Nothing else about flags reaches a page. */
-export const OVERLAY_FLAGS = Object.freeze(['test-broadcast']);
+export const OVERLAY_FLAGS = Object.freeze(['test-broadcast', 'chat-layer']);
 /** Audience counters (D250): the latest `system.counter` value per platform and counter, served read-only at
  *  /_ujwalam/counters.json while the flag is on ({ on: false } otherwise, so the counter pages show nothing). */
 export const COUNTERS_FLAG = 'live-counters';
@@ -78,28 +84,76 @@ export function createCounterCache() {
 // read on every poll, so a click shows from the next poll, also on air. null: as shipped.
 export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler(), events = null, now = Date.now, looks = null) {
   let catalogue = elements?.catalogue ?? null;
+  // Routine check 2026-12-13 (D527): the scheduler entries and the doc are built again only when an input changed: the
+  // element sources (instances, images, now playing: mtime caches; handles: 30 s cache; the looks: one object per
+  // settings change) by object identity, the counts and the event list by value, the scheduler's shows by tick result.
+  // A doc with a clock in it (a timer, or items that rotate) is built on every request, as before. Same inputs, same
+  // doc (tests/elements-json-cache.test.mjs); a miss runs exactly the old code.
+  const ids = new WeakMap();
+  let nextId = 1;
+  const idOf = (v) => {
+    if (v === null || v === undefined) return String(v);
+    if (typeof v !== 'object' && typeof v !== 'function') return `v${JSON.stringify(v)}`;
+    let n = ids.get(v);
+    if (!n) { n = nextId++; ids.set(v, n); }
+    return `o${n}`;
+  };
+  const clockOf = new WeakMap(); // instances -> { cat, yes }
+  const hasClock = (cat, instances) => {
+    if (!instances || typeof instances !== 'object') return true;
+    const c = clockOf.get(instances);
+    if (c && c.cat === cat) return c.yes;
+    let yes = false;
+    for (const inst of instances.elements ?? []) {
+      if (inst?.enabled === false) continue;
+      const kind = RENDERABLE[inst?.function];
+      if (kind === 'timer') { yes = true; break; }
+      const r = resolveParams(cat, inst);
+      if (!r.error && (r.params.style?.layout === 'rotate' || (kind === 'ticker' && r.params.mode === 'rotate'))) { yes = true; break; }
+    }
+    clockOf.set(instances, { cat, yes });
+    return yes;
+  };
+  let entriesMemo = { key: null, entries: null };
+  const docMemo = new Map(); // canvas -> { key, doc }
   return (canvas) => {
     let on = false;
     try { on = flags?.isOn(ELEMENTS_FLAG) === true; } catch { on = false; }
     if (!elements || !on) { scheduler.reset(); return { on: false, canvas: null, elements: [] }; }
     try {
       catalogue ??= loadCatalogue();
-      const images = elements.images?.() ?? new Set();
+      const images = elements.images?.() ?? NO_IMAGES;
       let lk = null;
       if (looks) { try { lk = looks.apply(catalogue, elements.instances(), images); } catch { lk = null; } } // a failing look: as shipped
       const cat = lk ? lk.catalogue : catalogue;
       const instances = lk ? lk.instances : elements.instances();
-      const handles = elements.handles?.() ?? {};
+      const handles = elements.handles?.() ?? NO_HANDLES;
       const nowPlaying = elements.nowPlaying ?? null;
       const cjson = counters.json(flags);
       const live = events ? events.liveSince?.() != null : undefined;
-      scheduler.tick(scheduleEntries({ catalogue: cat, instances, handles, images, events, nowPlaying, now, counters: cjson }));
+      let inputKey = null;
+      if (!hasClock(cat, instances)) {
+        let np;
+        try { np = typeof nowPlaying === 'function' ? nowPlaying() : nowPlaying; } catch { np = {}; } // a fresh object: a miss
+        const ev = events ? JSON.stringify([events.latest?.('follow') ?? null, events.latest?.('support') ?? null, events.recent?.(MAX_EVENTS) ?? null, events.liveSince?.() ?? null]) : '-';
+        inputKey = [idOf(cat), idOf(instances), idOf(handles), idOf(images), idOf(np), JSON.stringify(cjson), ev].join('|');
+      }
+      const entries = inputKey !== null && entriesMemo.key === inputKey ? entriesMemo.entries
+        : scheduleEntries({ catalogue: cat, instances, handles, images, events, nowPlaying, now, counters: cjson });
+      entriesMemo = inputKey !== null ? { key: inputKey, entries } : { key: null, entries: null };
+      const shown = scheduler.tick(entries);
+      const docKey = inputKey === null || !(shown instanceof Map) ? null : `${inputKey}|${String(canvas)}|${idOf(lk)}|${JSON.stringify([...shown])}`;
+      const memo = docMemo.get(String(canvas));
+      if (docKey !== null && memo?.key === docKey) return memo.doc;
       const doc = elementsDoc({ catalogue: cat, instances, canvas, handles, counters: cjson, on, images, schedule: scheduler, events, nowPlaying, now, ...(live !== undefined ? { live } : {}) });
       if (lk && Object.keys(lk.graphics).length) for (const el of doc.elements ?? []) { const g = lk.graphics[el.id]; if (g && el.kind !== 'image-badge') { el.graphic = g.url; el.graphicPlace = g.place; } }
+      if (docKey !== null) { docMemo.set(String(canvas), { key: docKey, doc }); if (docMemo.size > 4) docMemo.delete(docMemo.keys().next().value); } else docMemo.delete(String(canvas));
       return doc;
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
+const NO_IMAGES = new Set();
+const NO_HANDLES = Object.freeze({});
 /** Gates chat-fired effects (pages at /effects/<name>); read by the server, never sent to a page. */
 export const CHAT_EFFECTS_FLAG = 'chat-effects';
 /** Camera pop switches (D487; data/flags.json, Settings > Camera, mirrored on the control page). The
@@ -172,6 +226,8 @@ export function createOverlayServer(opts) {
   let mission = null; // D495, set below once the bridge exists
   let liveFx = null;  // D493 + D504, set below once the bridge exists
   let chatSpotlight = null; // D507, set below once the bridge exists
+  let wordSlam = null; // D522, set below once the bridge exists
+  let luckyDraw = null; // D526, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
@@ -181,8 +237,11 @@ export function createOverlayServer(opts) {
     // D495 + D504: a preempted effect is told to its director so the page stops drawing it;
     // a dropped queued effect is forgotten so it never delivers later.
     guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements,
-      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); },
-      onDecision: (row) => { if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); } } });
+      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); wordSlam?.onPreempt(p); luckyDraw?.onPreempt(p); },
+      onDecision: (row) => {
+        if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); }
+        wordSlam?.onDecision(row); // D522: an admitted takeover, clutch, match wipe or replay pauses Word Slam
+      } });
   }
   // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
   // flip on the control page acts at once, also while live. No flags object: off.
@@ -356,6 +415,36 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { chatSpotlight = null; opts.log?.(`chat-spotlight off: ${e?.message ?? e}`); }
   }
+  // D522 Chat Word Slam: needs the guards (its slots, regions and budget lane live there); without them it stays off.
+  if (opts.wordSlam !== false && guards) {
+    try {
+      wordSlam = createWordSlam({
+        ...(typeof opts.wordSlam === 'object' ? opts.wordSlam : {}),
+        guardsConfig: guards.config,
+        flagOn,
+        gate: baseGate,
+        publish: (f) => bridge.publishWordSlam(f),
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { wordSlam = null; opts.log?.(`word-slam off: ${e?.message ?? e}`); }
+  }
+  // D526 CODM lucky draw: needs the guards (its cards, region and budget lane live there); without them it stays off.
+  // Points are kept in <dataDir>/lucky-draw/points.json; the live platforms come from the studio (live-platforms.mjs).
+  if (opts.luckyDraw !== false && guards) {
+    try {
+      luckyDraw = createLuckyDraw({
+        ...(typeof opts.luckyDraw === 'object' ? opts.luckyDraw : {}),
+        guardsConfig: guards.config,
+        flagOn,
+        gate: baseGate,
+        publish: (f) => bridge.publishLuckyDraw(f),
+        dataDir: typeof opts.dataDir === 'string' && opts.dataDir ? opts.dataDir : undefined,
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { luckyDraw = null; opts.log?.(`lucky-draw off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -366,7 +455,13 @@ export function createOverlayServer(opts) {
   // D517 L3: the user's chat and overlay looks (Settings > Chat effect looks, Overlay and alert looks)
   const overlayLooks = opts.overlayLooks === false ? null : (opts.overlayLooks ?? (typeof opts.dataDir === 'string' && opts.dataDir ? createOverlayLooks({ dataDir: opts.dataDir, imagesDir: opts.elements?.imagesDir }) : null));
   overlayLooks?.warm?.();
-  const stat = createStaticServer({ root: opts.root, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, elementPopsJson: (cv) => (elementPops ? elementPops.json(cv) : { on: false, plays: [] }), elementPopFile: (token) => elementPops?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  // TP4: the live overlay theme. The studio UI server writes it (<dataDir>/live/overlay-theme.json); this server only
+  // reads it for /_ujwalam/theme.json. The CSS holds the packs and the studio colour themes (brand themes are in tokens.css).
+  let themeCfg = null;
+  try { themeCfg = loadAutoThemeConfig(); } catch (e) { opts.log?.(`theme list: brand themes off (${e?.message ?? e})`); }
+  const themeList = () => liveThemes({ packDir: opts.overlayThemesDir, cfg: themeCfg });
+  const theme = createThemeState({ dataDir: opts.dataDir, list: () => themeList().list });
+  const stat = createStaticServer({ root: opts.root, themeJson: () => theme.json(), overlayThemesCss: () => themeList().css, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, elementPopsJson: (cv) => (elementPops ? elementPops.json(cv) : { on: false, plays: [] }), elementPopFile: (token) => elementPops?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -377,6 +472,8 @@ export function createOverlayServer(opts) {
   let detachMascots = null;
   let detachSpotlight = null;
   let detachPops = null;
+  let detachWordSlam = null;
+  let detachLuckyDraw = null;
   return {
     bridge,
     counters,
@@ -389,6 +486,8 @@ export function createOverlayServer(opts) {
     mascots,
     chatSpotlight,
     elementPops,
+    luckyDraw,
+    theme,
     /** D521: the Mode title button (host effect.fire 'el-mode-title' with meta.mode, or the control page). */
     modeTitle(mode) { return elementPops ? elementPops.modeTitle(mode) : { ok: false, reason: 'off' }; },
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
@@ -419,6 +518,7 @@ export function createOverlayServer(opts) {
       if (d && mascots) { try { mascots.onGame(d); } catch (e) { opts.log?.(`mascots: game event (${e?.message ?? e})`); } }
       if (d && elementPops) { try { elementPops.onGame(d); } catch (e) { opts.log?.(`element pops: game event (${e?.message ?? e})`); } } // D521
       if (d && chatSpotlight) { try { chatSpotlight.onGame(d); } catch (e) { opts.log?.(`chat-spotlight: game event (${e?.message ?? e})`); } }
+      if (d && luckyDraw) { try { luckyDraw.onGame(d); } catch (e) { opts.log?.(`lucky-draw: game event (${e?.message ?? e})`); } } // D526
       return d;
     },
     /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
@@ -430,6 +530,8 @@ export function createOverlayServer(opts) {
       liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
       mascots?.onBrake(v.level);
       chatSpotlight?.onBrake(v.level);
+      wordSlam?.onBrake(v.level);
+      luckyDraw?.onBrake(v.level);
       return v;
     },
     get staticPort() { return stat.port; },
@@ -461,6 +563,15 @@ export function createOverlayServer(opts) {
           } catch (err) { opts.log?.(`chat-spotlight: ${err?.message ?? err}`); }
         } });
       }
+      if (opts.bus && wordSlam) detachWordSlam = opts.bus.subscribe({ name: 'word-slam', kinds: ['chat.message'], handler: (e) => { try { wordSlam.onChat(e); } catch (err) { opts.log?.(`word-slam: ${err?.message ?? err}`); } } });
+      if (opts.bus && luckyDraw) {
+        detachLuckyDraw = opts.bus.subscribe({ name: 'lucky-draw', kinds: ['chat.message', 'system.livestate'], handler: (e) => {
+          try {
+            if (e?.kind === 'chat.message') luckyDraw.onChat(e);
+            else if (e?.kind === 'system.livestate') luckyDraw.onLiveState(e.live);
+          } catch (err) { opts.log?.(`lucky-draw: ${err?.message ?? err}`); }
+        } });
+      }
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -477,6 +588,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); detachWordSlam?.(); wordSlam?.stop(); detachLuckyDraw?.(); luckyDraw?.stop(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

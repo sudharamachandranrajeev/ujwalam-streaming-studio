@@ -1,0 +1,51 @@
+{
+  "id": "element-lower-third-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Card: Geiger Bunker",
+  "params": {
+    "mode": "card",
+    "title": "Be right back",
+    "subtitle": "",
+    "style": {
+      "sizePx": 80,
+      "weight": 900,
+      "font": "display",
+      "shape": "tag",
+      "background": "solid",
+      "colourMode": "theme",
+      "upper": true,
+      "outlinePx": 3,
+      "glowPx": 4,
+      "shadowX": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "radiusPx": 0,
+      "enter": "wipe",
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-card-brb-minimal",
+    "element-lower-third-solar-obsidian"
+  ]
+}

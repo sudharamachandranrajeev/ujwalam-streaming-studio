@@ -1,0 +1,26 @@
+{
+  "$comment": "Settings > Chat layer (D535, user request 2026-12-14): the on-stream chat list (services/overlay-server/pages/ujwalam-chat-list). The options and their limits are the registry function chat-list-rail (params.schema); each style is a registry preset chat-list-<style> (presets are data). This file holds only what the Settings page and the layer button need on top: the plain-word style names and blurbs (same order as the function's style enum), a preview hint per style for the small moving preview on the Settings page (#AARRGGBB colours close to the default theme tokens; the real look is the page itself, Play it in the browser), and the default place of the layer on each canvas. places: fractions of the canvas, from the user's own marks on a studio screenshot (2026-12-14: H arrow at about x 0.19 y 0.72, V arrow at about x 0.20 y 0.88). H: a left column (the width of the scene builder's h.column, 0.24) above the bottom ticker (y 0.953), clear of the aiming middle [0.34, 0.3, 0.32, 0.4]; it overlaps the CODM left-fire HUD zone (warn only, UNVERIFIED zones) because the user put it there. V: bottom-left above the ticker (y 0.932), inside the Shorts safe zone left and right; its lower part is below the Shorts safe bottom (y 0.792) because the user's mark is there (D535). The layer moves and resizes like any other layer; these are only where it starts.",
+  "version": 1,
+  "category": "chat-layer",
+  "item": "chat-list",
+  "function": "chat-list-rail",
+  "overlay": "ujwalam-chat-list/index.html",
+  "styles": [
+    { "id": "classic-rail", "name": "Classic rail", "blurb": "The look you had: outlined lines on the game slide in from the left and fade out.", "preview": { "plate": "#00000000", "edge": "#00000000", "name": "#f96d50", "text": "#e9dada", "radius": 0, "enter": "slide" } },
+    { "id": "neon-flicker", "name": "Neon flicker", "blurb": "A glowing neon tube outline that flickers on like a sign (at most 2 flickers a second).", "preview": { "plate": "#b81d0a0d", "edge": "#83a1dc", "name": "#83a1dc", "text": "#e9dada", "radius": 6, "enter": "flicker" } },
+    { "id": "glass-drift", "name": "Glass drift", "blurb": "Frosted glass pills rise in and come into focus from a soft blur.", "preview": { "plate": "#b81d0a0d", "edge": "#414f5f", "name": "#f96d50", "text": "#e9dada", "radius": 12, "enter": "rise" } },
+    { "id": "terminal-type", "name": "Terminal typewriter", "blurb": "A hacker console: each message types itself out after a > prompt.", "preview": { "plate": "#b81d0a0d", "edge": "#83a1dc", "name": "#83a1dc", "text": "#e9dada", "radius": 0, "enter": "type" } },
+    { "id": "comic-pop", "name": "Comic pop", "blurb": "Speech bubbles with a tail and halftone dots pop in with a bounce.", "preview": { "plate": "#c9b9ba", "edge": "#0a0102", "name": "#923e2e", "text": "#0a0102", "radius": 10, "enter": "pop" } },
+    { "id": "tactical-hud", "name": "Tactical HUD", "blurb": "Corner brackets snap in, then the message wipes across like a radio readout.", "preview": { "plate": "#b81d0a0d", "edge": "#83a1dc", "name": "#e87400", "text": "#e9dada", "radius": 0, "enter": "wipe" } },
+    { "id": "card-stack", "name": "Card stack", "blurb": "Each message flips down onto a deck; older cards tuck in smaller behind it.", "preview": { "plate": "#220f11", "edge": "#d54c30", "name": "#f96d50", "text": "#e9dada", "radius": 6, "enter": "flip" } },
+    { "id": "holo-scan", "name": "Hologram scan", "blurb": "A cyan hologram: a scan line sweeps down once as the message materialises.", "preview": { "plate": "#b81d0a0d", "edge": "#83a1dc", "name": "#83a1dc", "text": "#e9dada", "radius": 3, "enter": "scan" } }
+  ],
+  "places": {
+    "h": { "x": 0.01, "y": 0.52, "width": 0.23, "height": 0.42 },
+    "v": { "x": 0.056, "y": 0.735, "width": 0.56, "height": 0.19 }
+  },
+  "scenes": {
+    "suggest": ["main", "cinematic", "neon"],
+    "$comment": "scene names (lower case, first word) ticked by default on Settings > Chat layer, from the user's request 2026-12-14 (their Main, Cinematic and Neon scenes); the user ticks any scene"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "id": "element-counter-row-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: Geiger Bunker",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 34,
+      "outlinePx": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "separator": "dot",
+      "gapPx": 28,
+      "font": "display",
+      "upper": true,
+      "glowPx": 4,
+      "shadowX": 3,
+      "shape": "tag",
+      "background": "solid",
+      "radiusPx": 0,
+      "enter": "wipe",
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240,
+      "loop": "none"
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "hide"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-bold-outline",
+    "element-counter-row-solar-obsidian"
+  ]
+}

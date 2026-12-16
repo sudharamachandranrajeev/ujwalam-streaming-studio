@@ -1,0 +1,42 @@
+{
+  "id": "word-slam-steel-stamp",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Steel Stamp Punch",
+  "params": {
+    "style": "steel-stamp",
+    "weight": 1,
+    "entrances": [
+      "stamp-spin",
+      "slam"
+    ],
+    "particles": [
+      "sparks",
+      "shards",
+      "dust"
+    ],
+    "tiltMaxDeg": 3,
+    "jitterPct": 7
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "slam",
+    "intensity": "high",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Brushed steel stamp punched in hard with a short settle. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-vanguard-plate",
+    "word-slam-hazard-tape"
+  ]
+}

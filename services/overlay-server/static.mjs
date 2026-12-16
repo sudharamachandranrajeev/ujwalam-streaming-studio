@@ -21,6 +21,8 @@
 //   /_ujwalam/brb.json?canvas=h|v[&after=<token>]   D511 BRB highlights page state (opts.brbJson(canvas, { after }))
 //   /_ujwalam/brb-clip/<token>                  D511: one of the user's own reels for the BRB page, by a random token only
 //                                               (opts.brbClip(token) -> path | null; .mp4 only); byte ranges for seeking
+//   /_ujwalam/overlay-themes.css                theme packs TP0 (2026-12-13): checked [data-theme] token blocks (opts.overlayThemesCss)
+//   /_ujwalam/theme.json                        theme packs TP4: the live overlay theme (opts.themeJson); pages follow it
 //   /_ujwalam/looks.json?page=storm|charge|alerts   D517 L3b: the user's looks for the storm, charge and alert ports
 //                                               (opts.looksJson(page)); any other query is 404
 //   /overlays/chat-storm|chat-charge|alert-box/  L3b: redirected (302) to the repo port, same options
@@ -75,7 +77,11 @@ export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
 export const BRB_PATH = '/_ujwalam/brb.json';
 export const BRB_CLIP_PATH = '/_ujwalam/brb-clip/';
 export const LOOKS_PATH = '/_ujwalam/looks.json';
-export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts']);
+/** Theme packs TP0 (2026-12-13): [data-theme="<id>"] token blocks from data/overlay-themes (opts.overlayThemesCss). */
+export const OVERLAY_THEMES_CSS_PATH = '/_ujwalam/overlay-themes.css';
+/** TP4: the overlay theme the pages show now ({ theme: id | null, source, at, rev }; opts.themeJson). */
+export const THEME_PATH = '/_ujwalam/theme.json';
+export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts', 'chat']);
 /** L3b: legacy page folder -> its repo port (old addresses are redirected, D517). */
 export const PORTED_PAGES = Object.freeze({ 'chat-storm': 'ujwalam-chat-storm', 'chat-charge': 'ujwalam-chat-charge', 'alert-box': 'ujwalam-alert-box' });
 export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
@@ -227,7 +233,7 @@ export function createStaticServer(opts) {
     }
     const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH || decoded === BRB_PATH || decoded === ELEMENT_POPS_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
     const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
-    const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
+    const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson : decoded === THEME_PATH ? opts.themeJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
         : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
           : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' })
@@ -240,8 +246,18 @@ export function createStaticServer(opts) {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
+    // Theme packs TP0: the overlay theme token blocks. Values were checked by overlay-themes.mjs (colours and shadow
+    // lists only), so the body cannot carry anything but declarations. Any query is ignored.
+    if (decoded === OVERLAY_THEMES_CSS_PATH) {
+      if (typeof opts.overlayThemesCss !== 'function') return send(res, 404);
+      let body;
+      try { body = String(opts.overlayThemesCss()); } catch { body = ''; }
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
     // D517 L3b: the user's looks for the storm, charge and alert ports (Settings > Chat effect looks, Overlay and alert
-    // looks). Only ?page=storm|charge|alerts, nothing else in the query; the answer is the routes' checked values.
+    // looks) and the chat layer (D535, Settings > Chat layer). Only ?page=storm|charge|alerts|chat, nothing else in the
+    // query; the answer is the routes' checked values.
     if (decoded === LOOKS_PATH) {
       if (typeof opts.looksJson !== 'function') return send(res, 404);
       const lq = new URLSearchParams(String(req.url).split('?')[1]?.split('#', 1)[0] ?? '');

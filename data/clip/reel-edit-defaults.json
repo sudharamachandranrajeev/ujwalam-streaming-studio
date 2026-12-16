@@ -23,7 +23,9 @@
       "oversample": 4,
       "blur": 0.75,
       "maxSourceSecPerClip": 1.0,
-      "timeoutSec": 600
+      "timeoutSec": 600,
+      "$rifeComment": "D534: the RIFE backend (clip_slowmo.rife_span), used for BeatDrop when Settings > Clips 'Slow motion on graphics card' is on and the program is downloaded. model: a model folder of the rife-ncnn-vulkan release (rife-v4.6: any frame count, the newest in that release); gpu: auto (the program's own pick, the discrete card first) or a device number; timeoutSec: one span's three steps together.",
+      "rife": { "model": "rife-v4.6", "gpu": "auto", "timeoutSec": 300 }
     }
   }
 }

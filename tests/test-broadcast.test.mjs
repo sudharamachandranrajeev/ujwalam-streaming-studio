@@ -288,17 +288,17 @@ test('flags.json: overlay flags only, a control-page flip is seen on the next re
     assert.equal(r.status, 200);
     assert.match(r.headers['content-type'], /application\/json/);
     assert.equal(r.headers['cache-control'], 'no-store');
-    assert.deepEqual(r.json, { 'test-broadcast': false }, 'off by default; no other flag is listed');
+    assert.deepEqual(r.json, { 'test-broadcast': false, 'chat-layer': true }, 'test broadcast off by default, the chat layer on (D535); no other flag is listed');
     flags.set('test-broadcast', true);
     flags.set('bot-manager', true);
     r = await read(port);
-    assert.deepEqual(r.json, { 'test-broadcast': true }, 'seen without a restart; bot-manager never reaches a page');
+    assert.deepEqual(r.json, { 'test-broadcast': true, 'chat-layer': true }, 'seen without a restart; bot-manager never reaches a page');
     flags.set('test-broadcast', false);
-    assert.deepEqual((await read(port)).json, { 'test-broadcast': false });
+    assert.deepEqual((await read(port)).json, { 'test-broadcast': false, 'chat-layer': true });
     assert.deepEqual((await read(port2)).json, {}, 'a failed read is an empty state (all off)');
     assert.equal((await get(port3, '/_ujwalam/flags.json')).status, 404, 'no flags source: no route');
-    assert.deepEqual(overlayFlagState(undefined), { 'test-broadcast': false });
-    assert.deepEqual(overlayFlagState({ isOn: () => { throw new Error('x'); } }), { 'test-broadcast': false });
+    assert.deepEqual(overlayFlagState(undefined), { 'test-broadcast': false, 'chat-layer': false });
+    assert.deepEqual(overlayFlagState({ isOn: () => { throw new Error('x'); } }), { 'test-broadcast': false, 'chat-layer': false });
   } finally {
     await s.close(); await bad.close(); await none.close();
     rmSync(tmp, { recursive: true, force: true });

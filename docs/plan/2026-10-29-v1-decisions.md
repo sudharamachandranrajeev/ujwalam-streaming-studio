@@ -5546,7 +5546,435 @@ User decisions in chat, 2026-12-08.
   superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
   button (studio and control page) plays the picked mode's title; no mode detection.
 
-## D530 CI that holds on the user's laptop: rework of tests and test runner (user 2026-12-14)
+## D522 Chat Word Slam: one chat word stamped on stream (user 2026-12-13)
+
+- **What:** each chat message can stamp ONE word on stream for 3 seconds (plan `docs/plan/2026-12-13-chat-word-slam.md`,
+  port of the legacy word slam widget). Keywords (gg, headshot, clutch, ...) show their own word; otherwise the most
+  shoutable word of the message. Values with their legacy line or "proposal, UNVERIFIED" in `data/effects/word-slam.json`.
+- **User answers (2026-12-13):** (1) swears are shown masked (F*CK!), slurs and blocklist terms never; (2) sound on by
+  default, subtle and modern (soft tick, click, airy whoosh, WebAudio, H only, low volume), never the legacy comic synth;
+  (3) both canvases, H and V, the same pop at once.
+- **Flags:** `chat-word-slam` and `chat-word-slam-sound` are ON by default: the user's explicit decision of 2026-12-13,
+  an exception to "new features ship off". Both switch live.
+- **Guards:** two slot effects `word-slam-a` / `word-slam-b` (2 pops at once, legacy) at priority 10 with their own
+  regions clear of the HUD zones and the V safe area, on a new budget lane `word-slam` (40 per minute) so a busy chat
+  never uses up the shared budget. Higher-priority effects preempt a pop; an admitted takeover, clutch, match wipe or
+  replay pauses Word Slam for its length; stream brake level 2 pauses it.
+- **Feed:** the director sends `wordslam` frames on the existing effects scope (as Chat Spotlight does); only the one
+  picked, moderated word travels. Widening the display scope list needs the user's yes, so it was not widened.
+- **Open (UNVERIFIED):** V placement and the lane size need a real stream; the shared blocklist drops swear messages
+  upstream, so the masked keyword only shows if the user changes the blocklist; the event core has no delete, timeout or
+  ban events, so a pop is not removed on those yet (the director has the remove calls, unwired).
+
+## D523 Theme packs, new scene types and the automatic stream theme (user 2026-12-13)
+
+- **Asked:** "design scenes based on themes and turn on autoswitching to different scenes and different theme sets
+  automatically". Plan: `docs/plan/2026-12-13-theme-packs-and-auto-theme.md`.
+- **User decisions:** the engine picks while live from the game, the game picture's colours and seeded random; the
+  theme may change at any time (guards pick the moment); Screen Share, Co-op Dual Cam and Watch Party stay manual; Just
+  Chatting can be switched to from the Lobby; every scene type and theme (new and old) can be picked by hand and by the
+  random mode; the reference clips are converted to transparent WebM ("yes convert"); the agent names the themes
+  (Solar Obsidian, Geiger Bunker).
+- **ON by default (user-requested):** flags `theme-auto`, `theme-pack-solar-obsidian`, `theme-pack-geiger-bunker`,
+  plain toggles in Settings > Show.
+- **Agent defaults (to confirm on streams):** 10 minutes between automatic changes; in a match only at a scene switch;
+  never while a camera pop or SITREP card is up; light themes out of lobby, match and post-match; no repeat of the
+  last two; Halloween window 1 Oct - 7 Nov; CODM suited themes in `data/games/codm/themes.json`; the picture's main
+  colour from the live clipper's picture-still grab (most colourful tenth, grey below chroma 48).
+- **Scene types:** Gameplay Minimal joins the gameplay rotation (tag minimal); Post-Match Debrief is the new
+  post-match role (no such scene: the gameplay scene stays, as before); Just Chatting, Co-op Dual Cam and Watch Party
+  are manual-only templates (templateRoles null, no name guess). The on-air bar shows Just chatting only while live in
+  the lobby state; the click pauses automatic scenes like any scene click.
+- **Built later the same day:** the 5-minute Just Chatting suggestion (agent default: one studio note, the on-air bar
+  button lights up; `JUST_CHATTING_SUGGEST_MS`), the fx test of every converted clip (`theme-pack-convert --check`:
+  64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
+- **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
+  final trim points (set when a clip is bound to an element).
+
+## D526 CODM lucky draw with free stream points (user 2026-12-13)
+
+- **Asked:** dynamic "lucky draw" chat games tied to CODM, with animations, to pull viewers in. **User decision:** free
+  stream points only. Points are earned by chatting; there is no purchase, no transfer, no cash-out and no prize with
+  value anywhere. Every card says "Free entry · stream points only · no purchase · no prize value". Viewer-facing text
+  uses "predict", "draw" and "points" only (UK Gambling Commission free-draw guidance; the config validator refuses bet,
+  gamble, wager, odds and casino words). No slot machine, wheel or dice visuals (Twitch rule for free social games).
+- **Games:** `!predict win|loss|over|under [points]` (a match prediction resolved by the live win, loss and kill events,
+  D494) and `!draw` (a supply drop: the crate lands, opens, light beams rise and an item card shows its rarity colour).
+  `!points` shows a viewer's balance. Engine `services/overlay-server/lucky-draw.mjs`, points store
+  `lucky-draw-points.mjs` (`<dataDir>/lucky-draw/points.json`, keys are platform + pseudoId only), page
+  `pages/ujwalam-lucky-draw`. Values: `data/effects/lucky-draw.json`; items, weights and kills line:
+  `data/games/codm/lucky-draw.json`.
+- **Flags (Settings > Chat):** `lucky-draw` and `lucky-draw-youtube` ON by default (user-requested feature, an exception
+  to "new features ship off"); `lucky-draw-twitch` and `lucky-draw-kick` OFF by default (research doc 2026-12-13,
+  rules 21-24). Twitch and Kick get the same H picture as YouTube, so an off platform means: its chat is not read, and the
+  games pause while it streams. The studio writes the streaming platforms to `<dataDir>/live/live-platforms.json`
+  (`live-platforms.mjs`); a missing or stale list (30 s) with any platform off pauses the games (fail closed).
+- **Guards:** three cards `lucky-draw-crate|panel|toast` at priority 20 on one region `lucky-draw` and a new budget lane
+  `lucky-draw` (12 per minute). H: upper left column x 0.01..0.255, y 0.12..0.37, clear of every CODM HUD zone on the
+  default scene and on a full-canvas game, overlapping the game picture by 0.011 of the canvas width. V: x 0.02..0.40,
+  y 0.115..0.238, inside the safe area, above the game band, left of the camera. Stream brake level 2 holds the cards.
+- **Agent defaults (to confirm on streams):** welcome 100 points, 5 points per chat message at most once a minute, cap
+  100,000; 3 s between commands per viewer; predictions 10-500 points (default 50), a correct pick returns its points
+  plus 100 %; one win/loss and one over/under pick per viewer per round; a round opens at go-live, 8 s after a result
+  card, or on the first `!predict` after 60 s without a kill, death or medal; it locks at the first kill, death or medal,
+  or after 3 minutes; no result in 45 minutes, live end or switch off returns every entry. Kills line: the median of
+  the last 5 matches plus 0.5, else 9.5. Supply drop costs 100 points, one per viewer per 5 minutes, at most 5 waiting;
+  rarity weights 60/28/10/2 with item points chosen so a drop gives back about 94 of its 100 points on average (draws
+  never farm points); epic and legendary add a shout-out of the moderated name ("A VIEWER" when the name is blocked).
+  Card times: drop 6.2 s, panel 5 s, toast 2.6 s; entrances 300-520 ms, exits 260-360 ms.
+- **Left as is:** the live-fx `!win` / `!loss` chat prediction counter (D506) keeps running; the lucky draw uses
+  `!predict`, so the commands do not clash.
+- **Open (UNVERIFIED):** not used on a real stream; the Settings card and page not seen rendered (no studio screenshot,
+  no headless render: the host and fx test are blocked while the studio may be live); flash rate not measured; V
+  placement and all values above need a real stream; kill counts depend on the unverified live detectors.
+
+- **Built since:** per-theme element presets (TP3: element looks per theme pack, commit 77cc6c6c).
+- **Not built yet:** pack stingers, ambient loops and sounds swapped with the theme, final trim points (set when a clip
+  is bound to an element).
+
+## D527 Routine check fixes and previews while the studio runs (user 2026-12-13)
+
+- **Asked:** fix the routine check's findings, make it lighter "without losing anything", and give every look setting a
+  working preview while the studio is open ("all settings preview currently in version 1.0.23 has no previews").
+- **Why previews were missing:** the D517 look previews render on a headless host that waits while the studio's engine
+  runs, so with the studio open they never came.
+- **Built:** Preview H and Preview V buttons that open the overlay page itself in the browser (127.0.0.1 only, never on
+  air): game effect looks and every effect row on Settings > Game effects (the kill stinger row has Listen), chat
+  spotlight styles, storms and the charge, the alert box, the element page, the Mission page and the mascot, and a
+  colour swatch with Preview H and V per stream theme (the info panel in that theme; the stream theme does not
+  change). The studio server gives the address (`GET /ui/api/overlay-preview`), from each look's own preview job, so the
+  page plays the user's saved values; the bridge checks it again (`openOverlayPreview`: http, 127.0.0.1, an
+  ujwalam page folder, a short query of safe characters).
+- **Fixes:** element pops after an overlay restart (a start id per process clears the page's seen list; poll 250 ms
+  with a busy guard); the automatic theme drops a pack's theme when its switch goes off, and a pick of the theme on air
+  counts as done (no pick every tick, one log line per reason); the theme sheet is fetched again when an unknown theme
+  id arrives; the theme list is cached until a theme file changes.
+- **Lighter:** camera pop frame polls 100 ms when idle (33 ms during a pop; 100 ms keeps the entrance in step with the
+  camera grow), elements.json is built again only when its inputs change (same bytes), the chat spotlight draws frames
+  only while a card plays, theme polling slows to 5 s while the page is hidden.
+- **Not done:** Word Slam moderation removal (the event core has no chat delete, ban or timeout events, and its event
+  ids are not platform message ids: a new feature, not a wiring fix); Word Slam preview (the page has no demo mode
+  without changing its script). Evidence: `docs/evidence/2026-12-13-audit-fixes.md`.
+
+## D530 Recordings deleted once processed; Reels queue oldest first; proof that posts went through (user 2026-12-13)
+
+- **Asked:** "delete recordings as soon as the clips, reels and montages are processed"; the Reels list showed past
+  times as "Waiting to post"; "check if posts has went through and what else is left to post and also let user know
+  how far ahead the posting is scheduled for. social media outreach is paramount".
+- **Recordings (root cause):** the job records and long-video files named the recordings folder before it moved, so
+  the identity matched but the path did not exist and nothing was ever deleted; four recordings never got a clip job.
+- **Recordings (rules):** a record whose file moved is re-bound by name and identity inside the current folder; a
+  recording with no clip job gets one by itself (lowest priority, off air, nothing else running, killed when a
+  recording starts) and is deleted once its jobs finish well; a failed clip job is tried again by itself up to 2 times
+  (`CLIP_AUTO_TRIES`), then the recording waits 3 days (`GRACE_DAYS`) with a plain note; a long video or Reels not made
+  waits 3 days from the day its clips were done, counted from the first sweep that sees it (never deleted on the first
+  sweep), and Settings > Storage says "Long video not made: deleted on <date> unless you press Make long video again";
+  the clean gameplay file and its `.sync.json` go with their H; the cleanup runs right after a clip job finishes (off
+  air, not recording) as well as on the idle cadence, through safe-delete, logged to `storage/cleared.jsonl` with
+  category `recordings`. Keep for labelling, the file being written, live and recording state, identity match and
+  safe-delete refusals stay as before. A user "no" to a clip job is kept (`declined`).
+- **Reels queue (root cause):** the 2026-11-27 fairness sort put every job with a retry time behind all untried due
+  jobs; posting runs slower than the plan, so the failed and network-error jobs were starved, and the list showed
+  their planned time, already in the past.
+- **Reels queue (rules):** due jobs go oldest planned time first (ties by queue time), still one post per pass with
+  the gap and Meta's 24-hour limit; the list shows the simulated next try ("Next try: today 23:40" / "after the
+  current post") and sorts by it, never a past time. Meta `ProcessingFailedError`: the next try sends a cleaned-up
+  copy (`-threads 1`, video copied, audio AAC 128 kbps 48 kHz, no edit lists, moov at the front) from
+  `<data>/posting/ig-tmp/`, deleted afterwards (and swept at start); after 2 such failures of the same file the job
+  is failed with plain words and a "Try again" button. Network errors keep the existing retry wait.
+- **Proof of posts (agent defaults):** every post marked done in the last 30 days is checked read-only with its
+  platform (YouTube `videos.list` upload status, privacy and publish time; Instagram Graph media by id), at most 5
+  per pass, every 30 minutes on the idle cadence, never while live, within the YouTube read budget; answers are
+  cached in `posting/post-proof.json` (confirmed or missing again after 1 day, pending or unknown after 1 hour). A
+  post is called missing only if the same platform has already confirmed another post in this sign-in (a broken
+  sign-in never reads as "missing"). Missing shows "Not on <platform>: <why>" with "Check again" (YouTube; no
+  re-upload, to avoid duplicates) or "Retry" (Instagram reposts). New failed or missing posts raise one task-bar
+  notice that says what to do.
+- **Posting plan:** More > Scheduled posts gets a Posting plan card per platform (posted today and this week,
+  confirmed, waiting, failed with reason, "Scheduled up to: <date> (N days ahead)", next post, "Runs out on <date> at
+  the current pace"); route `GET /ui/api/posts/plan`; the status line adds "Posts planned until <day> · N failed".
+- **Open (UNVERIFIED):** the live API checks ran only against fakes; why four recordings never got a clip job; why
+  Meta refuses some files (failed and posted files have the same format; failed ones are larger and longer, no clean
+  threshold) and whether the cleaned-up copy fixes it; the QML views were not rendered (studio shell not built here).
+
+## D531 Clip pipeline reliability: every recording processed or reported within 3 days (user 2026-12-13)
+
+User, 2026-12-13: "make sure that this video not made error not happen again at any cause ... this indicates a flaw
+in design"; "if clips are not processed report to user stating the exact clear reason and what and which file is kept
+and why and the amount of storage cost on the disk". Evidence and root-cause table:
+`docs/evidence/2026-12-13-clip-pipeline-reliability.md`.
+
+- **Every finished recording gets its job, by file identity:** back-to-back recordings in one status tick
+  (`recordingRollover`) and recordings that ended while Ujwalam was closed (the recording ledger
+  `<data>/clips/recording-ledger.json`, settled at start only when the file id still matches; fail closed) now get
+  their full job. Never by newest file or by name alone.
+- **Failure classes:** `clip-reliability.mjs failureClass`. A file in use, a time-out, a busy lock, a full disk, low
+  memory, a GPU reset or a kill are transient. Bad arguments, code bugs and codec refusals are deterministic. Only bad
+  arguments and code bugs feed the D502 block on automatic starts.
+- **Retries until the deadline:** a growing wait (15 min, 1 h, 4 h, 12 h, 24 h) until 3 days after the recording
+  ended (the H file's last write). A deterministic failure waits for a new clip maker version, which always gets one
+  more try. Replaces the fixed 2 tries of D503/D530. An unanswered "Make clips?" holds only its own recording. Reels
+  not made for a transient cause are retried too.
+- **Fallbacks in the clip maker:** in a launcher job the detector pass waits up to 30 min for the heavy job lock
+  (job options `heavyWaitSec`; a run by hand does not wait); a reels reason keeps
+  the lock cause; a long video that fails its check only on the pixel format is converted to 4:2:0 (libopenh264, a
+  per-process work file) and checked again; a copy join the muxer refuses is joined by encoding; `--threads` is
+  clamped to 1..64.
+- **Step results:** each step writes `<out>/results/<step>.json` (made / failed / not-made, class, kind, plain cause).
+- **The 3-day rule (replaces D530's delete after 3 days):** delete at once when everything is made (D530 kept). A
+  recording still not made 3 days after it ended is never deleted by the cleanup and never kept silently. It is
+  reported in Settings > Storage ("Recordings kept past 3 days", one line per recording with Try again and Delete
+  now), in a task-bar notice (count and GB of recording files older than 3 days), and in
+  `<data>/clips/recordings-report.json`. Keep for labelling stays an explicit user tick.
+- **Health check:** after each cleanup pass (start-up, after each job, idle checks): the cleanup ran in the last 24
+  h (`<data>/clips/cleanup-last.json`) and every recording past its deadline is in a report less than a day old;
+  otherwise a task-bar notice (`clips-health`, `<data>/clips/health.json`).
+- **Open (UNVERIFIED):** no real clip job ran; the copy-join fallback has no own test; the QML card was not rendered;
+  who killed the 25 Nov job.
+
+## D532 Task progress tells the truth: real steps, held time left out, a time left from earlier runs; only a game slows clip work (2026-12-14)
+
+- **Seen:** a BeatDrop card said "Running", "Making the BeatDrop montage", "0 of 1 seconds (0%)", "Elapsed 1:34:10",
+  "Estimating time left...", "Last progress 21 s ago". Its log had one progress line (montage 0 of 1), two heartbeats
+  and 30 pace lines that switched between "held for a full-screen app" and "fast" over about 78 minutes, with no
+  times. File times in the run folder: 35 min to the plan (music, song map, plan with brightness probes), 38 min of
+  footage flash scans, then the 3D title frames at about 2.2 s a frame. A normal whole montage takes 245-522 s
+  (`progress-gaps.json`).
+- **Root causes:** (1) the clip maker sent a made-up "0 of 1" start line, and the studio gave the BeatDrop stage the
+  default unit "second", so the card said "0 of 1 seconds"; (2) `beatdrop._make_locked` sends no line between the
+  start and the render, which can take many minutes (song beats, the plan with its brightness probes, the footage flash
+  scan with up to 24 swaps, the 3D title frames, effects, smooth slow motion); each probe is a short ffmpeg child, so
+  the 60 s heartbeat never fired; (3) a hold only set `measured: false`, so the card still said "Running", Elapsed
+  counted the hold and the time in the queue, and every pace line reset "Last progress"; (4) the time left came only
+  from the rate of the count, so a job without a moving count said "Estimating time left..." for its whole run; (5)
+  heartbeats moved "Last progress" too, though no new work was done; the countdown reel's render sent no seconds at
+  all; (6) pace lines and steps had no times, so no phase's length could be known after the run; (7) the holds
+  themselves: measured 01:56-01:57, `SHQueryUserNotificationState` said 2 (QUNS_BUSY) the whole time; the only window
+  covering a screen was a video player showing a TV episode full screen on the main screen; the foreground window was
+  a terminal on the second screen; no game ran and the stream had ended hours before. `clip_common` maps 2 to "busy"
+  and `holdOn` listed "busy", so every clip child was held. A child never starts at "fast" when the signal says busy
+  (its first pace line comes from the same signal read), so the switching was the signal itself changing (UNVERIFIED
+  why: the lines had no times; they have now).
+- **User decision (2026-12-14, "Games only"):** only a full-screen game slows clip work, to the gaming speed
+  (Gentle). A full-screen video player or browser does not: clips keep the chosen speed and still back off on their
+  own when processor or memory room runs short (the reserved-room watcher). Presenting (QUNS 4) still holds.
+- **Decision:** a job's own named steps are progress lines with unit "step" (`clip_common.Steps`: "3 of 10 steps",
+  note "Planning the cuts: brightness check 37"; details at most every 2 s; BeatDrop's 10 steps in
+  `beatdrop.MAKE_STEPS`; the 3D title render counts "3D title frame k of n" from the frames Blender has written,
+  through a new `run_tool(on_poll=...)`). Each step that ends writes "step X took N min S s (ended <UTC time>)" to the
+  job's log, and each pace line carries `at` (UTC time of the change; not part of the once-per-change check). A start
+  line whose amount is not known says total 0 (never "0 of 1"); the studio also reads an older clip maker's unit-less
+  "0 of 1" as not known. A heartbeat carries `"beat":true`. The countdown reel sends the seconds of its render.
+- **Games only (speed_stages, clip_common):** when Windows says busy or D3D full screen, the window covering a whole
+  screen is found (the foreground one if it does, else the top-most) and its program classed by
+  `data/clip/fullscreen-apps.json`: a listed player or browser is never a game, a listed emulator is; any other program
+  is a game when its GPU 3D engine use is 15 % or more (Windows "GPU Engine" counters, one 0.5 s sample, kept 30 s
+  per program), and when its GPU use cannot be read it counts as a game (the careful side: slower, never held).
+  `holdOn` is now ["presentation"] ("busy" may still be listed to hold for any full-screen window). The pace line
+  names the game (`"game":"<program>"`) and the card says "Gentle: a game is full screen (<program>)" or "Waiting: a
+  game is full screen (<program>)".
+- **Work clock (record-clips.mjs):** each job's work time runs only while its clip maker may work: not while held
+  (full-screen game, presenting, battery, Clip speed Paused), not while the laptop sleeps, never in the queue;
+  it carries over a job's runs (BeatDrop: the moment finder, then the montage; a restart after a stream). The task
+  file carries it (`work`: time at write, held, the run's start, last sign of life, last new work, the stage's start
+  and usual time). Elapsed, "Took", "Last progress" and the stall watchdog (and its gaps) use it. "Last progress"
+  moves only on new work (a new count, step or note); a heartbeat keeps the watchdog quiet but is not progress.
+- **Held state and held time:** a held task shows the hold as its state ("Waiting: a game is full screen (<program>)",
+  "Waiting: you are presenting", "Waiting: the PC is on battery", "Paused: Clip speed is set to Paused"; `heldText`,
+  TaskCenter.qml stateWord); its count stays shown; it is never called stuck. Held time is added up per kind of hold
+  over the job's runs; the card's "Held" row and the finished task's note say "Held 38 min while a game was full
+  screen" (`heldFor`; a kind under 30 s is left out).
+- **Time left:** the rate of the count on the work clock, kept per stage and unit (BeatDrop's steps, then its
+  seconds); named steps differ in size, so they use the stage's usual work time instead: the median of the last 10
+  runs that finished in one go (`<data>/clips/stage-times.json`, per job type and stage), less the time so far; past
+  that time no number is shown.
+- **Not changed here:** the "memory of blender.exe keeps rising" warning during Blender's start (the memory-floor
+  work on its own branch owns that check); no hold settling time was added (no flap faster than the signal itself
+  was found).
+- **Open (UNVERIFIED):** the QML card was not rendered (studio shell not built here); no real BeatDrop was run with
+  the new lines; the first BeatDrop after the update has no usual time yet, so its steps show no time left until one
+  run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
+  line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
+  desktop compositor, 0.4 %).
+
+## D533 Studio and host memory watch: a rising floor over 30 min, not a 3-minute slope (user 2026-12-14)
+
+- **Asked:** "check the memory leak next" (the BeatDrop log said "Ujwalam process <host> memory keeps rising
+  (3209 MB now): likely a leak" several times).
+- **Found:** no leak. The host read 3037-3291 MB over 10 minutes (30 s samples, up and down), about the same after
+  6 hours running; the studio stayed at 1175 MB with flat handles and threads; the 5 Dec logs show the same 2.7-3.5 GB
+  band. The clip maker's watch used the child check (6 samples of 30 s, 20 MB/min): the host's normal buffering
+  (replay buffer, browser layers) passes that every few minutes, so the note was a false alarm, repeated.
+- **Changed:** the studio and host now count as leaking only when the lowest value of each third of at least 30
+  minutes (window 60 min) keeps rising, at 5 MB/min or more (`memory.app` in `data/clip/speed-stages.json`,
+  `speed_stages.app_floor_rise`). The note says "may be a leak" with the rate and minutes, at most once per 30
+  minutes per process. The clip maker's own children keep the short check (a runaway child must be seen fast).
+- **Open (UNVERIFIED):** a slow leak under 5 MB/min over many hours would not be named; no memory history is kept
+  between runs.
+
+## D535 Chat layer: live chat on stream as a layer with 8 animated styles (user 2026-12-14)
+
+- **Asked:** "chat layer needs to be in stream. with customisation", with styles inspired by other streaming tools'
+  chat overlays, picked as a theme; on a studio screenshot the user marked the place and wrote "need it as a layer".
+  Research and the styles: `docs/plan/2026-12-14-chat-layer-themes.md`.
+- **Built:** the page `services/overlay-server/pages/ujwalam-chat-list/` (plain script, safe DOM: textContent only,
+  names capped at 24 and messages at 180 characters, control and direction marks stripped, no links, no images);
+  the function `chat-list-rail` 1.0.0 and 8 presets `chat-list*` (classic-rail is the default and the legacy look);
+  Settings > Chat layer (LIVE group): style cards with a small moving H and V preview of placeholder messages, the
+  options, scene ticks and "Add the chat layer to the ticked scenes"; the server `ui/api/chat-layer`
+  (`services/studio-ui/chat-layer-routes.mjs`, model `services/looks/chat-layer.mjs`, data
+  `data/look-settings/chat-layer.json`). Values save in settings.json `looks.chat-layer.chat-list.params` and reach the
+  page through `/_ujwalam/looks.json?page=chat` within 4 s, also while live.
+- **Flag:** `chat-layer` is ON by default: the user asked for the feature (2026-12-14), an exception to "new
+  features ship off". It switches live; when off the list hides (`/_ujwalam/flags.json` now serves it).
+- **Feed:** the page needs the message text, so `ujwalam-chat-list` was added to the display scope list
+  (`data/overlays/feed-scopes.json`) on the user's request of 2026-12-14 (D522 had held off widening it without a yes).
+  The legacy `chat-list` folder is not ported: existing layers keep the old page.
+- **Layers:** `projectLayerOps.ensureLayers` takes an optional scene id (default: the active scene) so one click adds
+  "Chat H" and "Chat V" to each ticked scene; `ensurePageLayers` takes a per-canvas place (fractions of the canvas).
+  Refused while live, never duplicated. Main, Cinematic and Neon are ticked when the project has them.
+- **Default place** (fractions, from the user's marks; the user moves and resizes the layer): H x 0.01 y 0.52 w 0.23
+  h 0.42 (lower-left column above the ticker, clear of the aiming middle); V x 0.056 y 0.735 w 0.56 h 0.19
+  (bottom-left above the ticker). Conflicts found: H overlaps the CODM left-fire HUD zone and the default preset's
+  facecam; V's lower part is below the Shorts safe bottom (y 0.792) and overlaps the default preset's support card.
+  Kept because the user put it there.
+- **Guards:** budget cost 0 (a lasting layer, not an effect); neon flicker at most one flicker (2 dips) a second; all
+  entrances under 600 ms, exits under 400 ms (test).
+- **Preview:** the in-dialog preview is drawn in QML from each style's data hints (an approximation); "Play it in the
+  browser (wide)/(tall)" asks `ui/api/chat-layer/preview` for the real page with `demo=1` and opens it through the
+  bridge's `openOverlayPreview` when the studio has it (D527, not in this branch's base), else shows the address with
+  a Copy button.
+- **Not built:** first-time chatter highlight and removing deleted messages (the event feed has neither).
+- **Open (UNVERIFIED):** the QML page was not run (studio shell not built here); the browser button was not tried;
+  the default places against the user's real scenes; the look on a real stream; the HUD zones themselves are
+  unverified data.
+
+## D536 Character voice follows the roleplay; the hiss fixed at its cause; help in the app (user 2026-12-14)
+
+- **Seen:** on the 2026-12-13 stream the mic made "kiss kiss hussy hssy" sounds while a character voice was on, and
+  the function was not clear to operate. The user wants the voice only while they play a character, together with the
+  live face tracking.
+- **Root causes** (logs read only, synthetic bench; evidence `docs/evidence/2026-12-14-d536-character-voice.md`):
+  - Manta Ray was on for about 48 minutes of that stream, with the 1.1.0 data that has no noise stage.
+  - (1) Manta Ray's -1 semitone shift. The two-tap shifter crossed its copies every 357 ms. "sh", "h" and breath
+    dipped 3.3 dB at 5.6 Hz. A "k", "t" or "s" could come twice, 10 ms apart, the copy as loud as the sound.
+  - (2) The shifter treated "s" sounds too, so on Templar they fluttered into hiss.
+  - (3) Urban Tracker's squelch put a noise burst after every phrase, 18.5 dB under the voice.
+- **Fixes:**
+  - Manta Ray has no pitch stage: its sound is the low-pass, the EQ and the comb, and it has no delay now.
+  - The host splits the voice at `sibilantHz` (default 4500 Hz). Only the band below goes through the shifter; the
+    band above goes round it through a matched delay.
+  - Urban Tracker has no squelch. `voices.json` is 1.2.0.
+  - New data rule: no pitch shift under 2 semitones.
+  - New bench numbers with test limits: pumpDb, clickEchoDb, gapDb.
+  - A shorter shifter crossfade was tried and dropped: it cost Templar 4 dB of clean vowel.
+- **Roleplay model:** one choice, Character (None or a character). The future live avatar (F-M2) reads the same
+  choice. The voice follows it only while Face AI on the camera (flag `face-ai`) is on. No character means plain.
+  The override sits in the same popup: "Voice: follows the character" (default), "Voice: always plain" or
+  "Voice: always <character>". "From the game" stays hidden unless already chosen; the game reading is not built.
+  The UI server makes the host match every 5 s. The old D458 state file is migrated on read.
+- **UI and help:**
+  - Audio mixer: the button "Character" becomes the chip "Voice: <character>" while a voice is on.
+  - Its popup "Character and voice" has:
+    - how it works;
+    - "Hear myself (CUE)" for a private headphone test;
+    - "Open Face AI setting";
+    - "Help";
+    - one line per voice saying what it sounds like.
+  - Settings > Editing: a "CHARACTER VOICE (ROLEPLAY)" card.
+  - Help: "Character voices (roleplay)" is rewritten; "Troubleshooting: character voice sounds wrong" is new.
+- **Open (UNVERIFIED):**
+  - The host must be rebuilt with the studio closed before the DSP change is heard.
+  - Not heard on a real mic. The stream's hiss was not compared with the recording.
+  - The QML was syntax-checked only.
+  - Templar keeps a fast 20 Hz roughness and an occasional doubled click from its 4-semitone shift. A
+    transient-aware shifter is a follow-up.
+
+## D534 BeatDrop speed plan: cached brightness checks on the graphics card, one Blender run and a shared 3D cache, RIFE slow motion and the beat model as options (user 2026-12-14)
+
+- **Asked:** make BeatDrop montages faster without losing quality, creativity or the flash-safety guarantee (research:
+  `docs/plan/2026-12-14-beatdrop-speed-research.md`). User answers 2026-12-14: the plan approved; RIFE "Yes, test off
+  air"; Beat This! "Yes, as an option". Evidence: `docs/evidence/2026-12-14-beatdrop-speed.md`.
+- **A. Brightness checks:** the probes and the footage flash scans decode with CUDA first (`-hwaccel cuda`, the D-GPU
+  precedent: bit-identical values) and fall back to the CPU; the H and V scans run side by side; scanned spans and
+  probes are kept in the job folder (`beatdrop-scan-cache`), so the flash replan and the guard's swaps never decode a
+  span twice. The checker windows and values are unchanged (the CPU argv is the old one; old against new compared
+  exactly on a synthetic clip, CUDA against CPU too).
+- **B. 3D titles and kill effects:** one cache for every run at `<data>/clips/cache/` (`sharedCacheDir`, set by
+  `beatdrop.make`), keyed by a content hash (job, font bytes, Blender script, module), shared by H and V, size-capped
+  (`cacheMaxMB`: titles 1024, kill effects 256; oldest first; the storage cleaner's "Caches" sweep already covers the
+  folder). All missing title lines of a run, the V cut's included, render in one Blender process; all missing kill
+  effects in another. A crash costs only the unfinished items (retried alone); a timeout or stop is not retried.
+  Blender reports its drawing card (`ujwalam-gpu:` line): it already used the NVIDIA card (Vulkan), so nothing is forced
+  and no Windows graphics setting is changed (that would be a settings change on the ask-list).
+- **C. RIFE:** rife-ncnn-vulkan release 20221029 (MIT; URL, size, SHA-256 in `data/downloads/rife-slowmo.json`,
+  Settings > Downloads item `rife-slowmo`, unpacked to `<data root>/models/rife-ncnn-vulkan/`; a checkout may use
+  `.vendor/`, gitignored) as a second smooth slow-motion backend in `clip_slowmo` (`rife_span`, behind
+  `interpolate_span`), chosen at run time by `with_rife` only when Settings > Clips "Slow motion on graphics
+  card" (`beatdrop-rife-slowmo`, off by default) is on and the program and model (`smooth.rife.model`, rife-v4.6) are
+  there. Same contract as minterpolate: the same frame times (RIFE's `-n` mapping, output frame j at input position
+  j x N / n, was measured), the same shutter blend and frame count, the source's own colour matrix both ways with
+  exact scaler rounding (a fixed BT.709 matrix shifted the colour by up to 1.7 of 255 levels). Off-air bench: 17.6 s
+  against 106.7 s per 1080p span, made frames as good (32.4 against 32.1 dB), the flash check passes for both. Never on
+  air (stop checked before each step, run_tool stops a running one). A failing RIFE step makes that span with
+  minterpolate. Finding: one interpolation for H and V is not possible (H and V come from different recordings with
+  different framing); instead a span cache in the job folder lets the flash replan of the same job reuse its spans; it
+  is cleared at the job's end.
+- **D. Beat This!:** the community ONNX export (Hugging Face musetric/beat-this-onnx, pinned revision, MIT; sizes and
+  SHA-256 in `data/downloads/beat-this.json`, item `beat-this-model`, `<data root>/models/beat-this/`; a checkout may
+  use `data/models/beat-this/`, gitignored) run by onnxruntime (DirectML, else CPU) in `services/clip/beat_this.py`,
+  no PyTorch. Optional (`beatdrop-beat-this`, Settings > Clips "Beats from the beat model", off by default).
+  `song_map` uses its beats and downbeats only when they pass today's tempo checks (`model_beats_problem`: enough beats,
+  the library's tempo range, steady gaps, beatsPerBar beats a bar) and the grid's own off-beat (kick) check; otherwise
+  today's grid, with the reason in `beatSource` (new optional field in the song-map schema). The model failing never
+  stops the song map; the guard's stop is never caught. It is a quality option, not a speed gain (it adds 5 to 20 s per
+  song on DirectML). On five free-pack songs its downbeats sat on the kick far more than the grid's; on three songs its
+  beats were not steady, so the grid stays there.
+- **Tests:** the 15 RenderedMontageTests failures were the test children sharing the system temp folder's heavy-job
+  lock with the studio's own running BeatDrop job; the tests now give their children a private TEMP.
+- **Not durable:** copies of the downloads inside a worktree (`.vendor/`, `data/models/`) go with the worktree; the
+  installed app gets them from Settings > Downloads.
+- **Open (UNVERIFIED):** a real BeatDrop run with the new code; RIFE and the beat model on real game footage and the
+  user's own music; RIFE on a PC without Vulkan.
+
+## D537 One shared "which one plays" menu on every looks page (user 2026-12-14)
+
+- **Asked:** "this menu is not clear. what does this mean by always this one ... implement a proper menu explanation like a
+  normal software like randomise all, random from the selected, selected one only ... check everywhere".
+- **Changed:** one component, `PlayModePicker.qml`, replaces the eight copies of the mode buttons (transition, camera pop,
+  game effect, chat, mission and mascot, overlay, reel and music, scene looks pages). Same words everywhere: "Only the
+  selected one", "Random from the ticked", "Random from all", and where a page has them "Follow the on/off switches"
+  (the pages' own wording for it stays: "As set on each element", "Ask me each time", "Follow the Mascots page"). "Use this
+  one" / "In use" became "Select" / "Selected". One sentence under the buttons says what plays and where, with the
+  selected look's name and the counts. Each button has a tooltip. "Tick all" / "Untick all" show in random mode
+  ("Untick all" keeps one ticked: random needs at least one).
+- **"Random from all" decision:** no new stored value and no route change. It is the stored choice "random" with every
+  look that can be in the mix ticked, shown as "Random from all" while all are ticked. A look added later is not ticked,
+  so the page then reads "Random from the ticked" until Tick all is clicked again (new looks never start playing by
+  surprise; the user decides). Probe actions accept `all` next to `fixed` and `random`.
+- **Clips settings wording:** "Always use" / "Any ticked style" became "Only this style" / "Random from the ticked";
+  the realism mode "Random from the looks I tick" became "Random from the ticked looks"; the montage song choice
+  became "Random from all songs" / "Only the song I pick".
+
+## D529 Linux port for Arch Linux / Omarchy, stream studio first (user 2026-12-13)
+
+- **Asked:** a first Linux release for an Arch / Omarchy laptop (Hyprland, Wayland, PipeWire; GTX 1650 Ti, 8 GB).
+  Plan: `docs/plan/2026-12-13-linux-arch-port.md`.
+- **User decisions:** build in an Arch WSL distro (`ujwalam-arch`, pacman installs inside it only, nothing on
+  Windows); scope "stream studio first" (studio, scenes, overlays, NVENC streaming and recording, PipeWire sound);
+  stream keys in the Linux keyring (libsecret), never in files; deliver a PKGBUILD and a built `.pkg.tar.zst`; AI
+  clipping only with small CPU models, GPU AI off on Linux; anything that cannot work shows a plain message; the user
+  installs the package and sends back the log; no live streams.
+- **Agent decisions:** link the system libobs (Arch obs-studio 33.0.3) instead of building OBS; X11 + EGL through
+  XWayland with the studio forced to Qt xcb so host previews embed as X children; one shim header
+  (`compat_win32.h`) plus Linux-only files (discovery, stream keys, crash) and one `#ifdef` per concern elsewhere;
+  keyring items carry `app=ujwalam` and `target=<name>` (host: libsecret; Node: `/usr/bin/secret-tool`); data in
+  `~/.local/share/ujwalam`; program in `/opt/ujwalam`; NVIDIA PRIME offload set by the launcher script; laptop
+  defaults H 1080p60 9000 kbps, V 1080x1920 30 fps 6000 kbps when both run.
+- **Deferred:** global hotkeys, per-app sound, face AI, GPU clip models, in-app updates and service swap, plugin
+  installs, panic pipe, early studio start, bot management (see the plan's list).
+
+## D539 CI that holds on the user's laptop: rework of tests and test runner (user 2026-12-14; renumbered from D530 at merge with integrate/2026-12-13)
 
 - **Cause (user 2026-12-14: "failures correspond to the flawed design and approach taken without considering the exact
   resource requirements the software will be run on"):** 13 full CI runs (2026-12-09..12) failed ~17 different tests,

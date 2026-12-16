@@ -123,13 +123,21 @@ def for_type(data_dir, t):
 #   slowMotion.smooth in data/clip/reel-edit-defaults.json:
 #     on                    false = today's path (frames repeated)
 #     backend               "minterpolate" (ffmpeg, CPU). interpolate_span is the one place a later backend goes.
+#                           D534: "rife-ncnn-vulkan" (RIFE motion interpolation on the graphics card, Vulkan), chosen
+#                           at run time by with_rife() when the Settings > Clips switch beatdrop-rife-slowmo is on and
+#                           the program is there (Settings > Downloads, or the checkout's .vendor); else minterpolate.
+#     rife                  {"model", "gpu" ("auto" | a device number), "timeoutSec"}: the RIFE backend's options
 #     minterpolate          the minterpolate options after fps=
 #     oversample            1..4: frames made per output frame (1 = no blur)
 #     blur                  0..1: the share of those frames blended into one (shutter: 0 none, 0.5 = 180 deg, 1 = 360)
 #     maxSourceSecPerClip   the slowed source seconds made smooth per render (render time; key moments first)
 #     timeoutSec            one span's pre-pass time limit; over it the span keeps today's path (recorded)
 SMOOTH_PREFIX = "slowmo-smooth-"
-SMOOTH_BACKENDS = ("minterpolate",)
+RIFE = "rife-ncnn-vulkan"
+SMOOTH_BACKENDS = ("minterpolate", RIFE)
+RIFE_FLAG = "beatdrop-rife-slowmo"  # data/flags.json: a Settings > Clips switch, off by default (D534)
+RIFE_ITEM = "rife-slowmo"  # data/downloads/rife-slowmo.json: where the program is unpacked
+SPAN_CACHE = "slowmo-span-cache"  # D534: smooth spans kept in the job folder for the flash replan of the same job
 
 
 def smooth_settings(d=None):
@@ -218,10 +226,19 @@ def span_argv(ffmpeg, src, piece, span, frame, s, out_name, layout=None, threads
 
 def interpolate_span(ffmpeg, src, piece, span, frame, wd, s, out_name, layout=None, run=None, stop=None, threads=4):
     """THE backend step (D476): one slowed span -> wd/out_name with exactly n1 - n0 smooth frames at 60 fps, framed like
-    the piece. -> (ok, reason or None). Only "minterpolate" today; a later backend (a RIFE model through onnxruntime,
-    if the user approves its download) replaces only this function's body with the same contract."""
+    the piece. -> (ok, reason or None). "minterpolate" (ffmpeg, CPU) or, D534, "rife-ncnn-vulkan" (rife_span: the same
+    contract, the in-between frames made by RIFE on the graphics card)."""
     import subprocess  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    if s["backend"] == RIFE:
+        ok, why = rife_span(ffmpeg, src, piece, span, frame, wd, s, out_name, layout=layout, run=run, stop=stop,
+                            threads=threads)
+        if ok or why == "stopped: on air":
+            return ok, why
+        # RIFE failing (graphics card, driver, program): this span the processor way, as before D534
+        print(f"slow motion: {why}; this span with minterpolate", file=sys.stderr)
+        s["rifeFailed"] = str(why)[:200]
+        s = dict(s, backend="minterpolate")
     if s["backend"] != "minterpolate":
         return False, f"unknown smooth backend {s['backend']}"
     run = run or run_tool
@@ -235,6 +252,203 @@ def interpolate_span(ffmpeg, src, piece, span, frame, wd, s, out_name, layout=No
     if r.returncode != 0 or not os.path.isfile(os.path.join(wd, out_name)):
         return False, f"the smooth pre-pass failed (exit {r.returncode}): {(r.stderr or '').strip()[-160:]}"
     return True, None
+
+
+# ---------------------------------------------------------------- D534 the RIFE backend
+# rife-ncnn-vulkan (MIT, nihui/rife-ncnn-vulkan release 20221029; data/downloads/rife-slowmo.json has the URL, size and
+# SHA-256): a program that reads a folder of frames and writes -n frames spread evenly over them (output frame i sits at
+# input position i x N / n), each in-between frame made by the RIFE model on the graphics card through Vulkan.
+# rife_span: the span's source frames, framed like the piece, as PNG (ffmpeg, the source's own colour matrix and range
+# both ways, source_color, so the YUV values come back as they went in); RIFE makes round(N x oversample / factor) frames, so frame j sits at source
+# frame j x factor / oversample, the same times minterpolate's frames have (setpts=PTS/factor, fps=60 x oversample);
+# then the same shutter blend (tmix), fps=60 and exactly n1 - n0 frames into FFV1/NUT as the minterpolate pre-pass.
+
+def rife_exe(models_dir=None, repo=None):
+    """The RIFE program: the copy Settings > Downloads unpacked (<UJWALAM_MODELS_DIR>/<dest>/<root>/<exe>), else the
+    checkout's .vendor/<root>/<exe> -> absolute path or None. Folder names from data/downloads/rife-slowmo.json."""
+    from clip_common import REPO_ROOT  # noqa: PLC0415
+    repo = repo or REPO_ROOT
+    try:
+        item = next(x for x in load_json(os.path.join(repo, "data", "downloads", RIFE_ITEM + ".json"))["items"]
+                    if x["id"] == RIFE_ITEM)
+        root, exe = item["unpack"]["root"], item["unpack"]["exe"]
+        dest = item["dest"].split("/", 1)[1]  # "models/<x>": <x> under the models folder
+    except (OSError, ClipError, ValueError, KeyError, IndexError, StopIteration):
+        return None
+    models_dir = models_dir if models_dir is not None else os.environ.get("UJWALAM_MODELS_DIR")
+    for d in ([os.path.join(models_dir, dest, root)] if models_dir else []) + [os.path.join(repo, ".vendor", root)]:
+        f = os.path.join(d, exe)
+        if os.path.isfile(f):
+            return os.path.abspath(f)
+    return None
+
+
+def with_rife(s, data_dir, exe=None):
+    """D534: the smooth settings with backend rife-ncnn-vulkan when the Settings > Clips switch is on and the program
+    and its model are there; else s unchanged, with "rifeNote" saying why when the switch is on (minterpolate)."""
+    if not s.get("on"):
+        return s
+    from clip_common import flag_on  # noqa: PLC0415
+    try:
+        on = bool(flag_on(data_dir, RIFE_FLAG)) if data_dir else False
+    except (OSError, ValueError, KeyError, TypeError, ClipError):
+        on = False
+    if not on:
+        return s
+    exe = exe or rife_exe()
+    r = s.get("rife") or {}
+    if not exe:
+        return dict(s, rifeNote="RIFE is on but not downloaded (Settings > Downloads): minterpolate")
+    if not os.path.isdir(os.path.join(os.path.dirname(exe), str(r.get("model") or ""))):
+        return dict(s, rifeNote=f"RIFE model {r.get('model')} not found next to the program: minterpolate")
+    return dict(s, backend=RIFE, rifeExe=exe)
+
+
+def rife_frames_needed(n_in, factor, oversample):
+    """RIFE's -n: output frame j at input position j x n_in / n, wanted at j x factor / oversample."""
+    return max(1, int(round(n_in * int(oversample) / float(factor))))
+
+
+# the RIFE frames' trip through RGB: exact rounding and full chroma (a BT.709 1920x1080 test pattern there and back:
+# luma PSNR 56.5 dB against 50.6 dB with the default flags, mean colour within 0.7 of 255 levels; 2026-12-14)
+RGB_FLAGS = "accurate_rnd+full_chroma_int"
+
+
+def source_color(src):
+    """The source's colour matrix and range as the scale filter names them -> (matrix, range). The RIFE frames go
+    through RGB: the same matrix both ways keeps the picture's values; the source's own one clips the fewest colours.
+    Untagged: bt601, ffmpeg's own default for untagged video. Measured 2026-12-14 (synthetic testsrc2, untagged): a
+    fixed bt709 shifted the mean colour by up to 1.7 of 255 levels, the source's own matrix by at most 0.6."""
+    try:
+        import av  # noqa: PLC0415
+        with av.open(src) as c:
+            st = c.streams.video[0]
+            fr = next(c.decode(st))
+            cs, cr = int(getattr(fr, "colorspace", 2) or 2), int(getattr(fr, "color_range", 0) or 0)
+    except Exception:  # noqa: BLE001 - unreadable here: ffmpeg's defaults
+        cs, cr = 2, 0
+    matrix = {1: "bt709", 9: "bt2020", 10: "bt2020", 7: "smpte240m", 4: "fcc"}.get(cs, "bt601")
+    return matrix, "pc" if cr == 2 else "tv"
+
+
+def rife_extract_argv(ffmpeg, src, piece, span, frame, layout, in_dir, threads=4, fps=60, color=("bt601", "tv")):
+    import clip_montage as mont  # noqa: PLC0415
+    ow, oh = int(frame["width"]), int(frame["height"])
+    pre, fit = mont.fit_chain("[0:v]", ow, oh, layout, 0)
+    if span["kind"] == "speed":
+        dur = float(piece["end"]) - float(piece["start"])
+    else:
+        dur = float(span["srcSec"]) + 3.0 / fps
+    graph = ";".join(pre + [f"{fit}setpts=PTS-STARTPTS,fps={fps},scale=in_color_matrix={color[0]}:"
+                            f"in_range={color[1]}:flags={RGB_FLAGS},format=rgb24[o]"])
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", str(threads),
+            "-ss", f"{float(piece['start']) + float(span['srcAt']):.3f}", "-t", f"{dur:.3f}", "-an", "-sn", "-i", src,
+            "-filter_complex", graph, "-map", "[o]", "-start_number", "1", os.path.join(in_dir, "%08d.png")]
+
+
+def rife_argv(exe, in_dir, out_dir, n_out, r):
+    g = str(r.get("gpu", "auto"))
+    return ([exe, "-i", in_dir, "-o", out_dir, "-n", str(int(n_out)), "-m",
+             os.path.join(os.path.dirname(exe), str(r["model"])), "-f", "%08d.png"]
+            + ([] if g == "auto" else ["-g", g]))
+
+
+def rife_assemble_argv(ffmpeg, out_dir, s, n, out_name, threads=4, fps=60, color=("bt601", "tv")):
+    m = int(s["oversample"])
+    k = max(1, round(m * float(s["blur"])))
+    blend = ((f"tmix=frames={k}," if k > 1 else "") + f"fps={fps},") if m > 1 else ""
+    graph = (f"[0:v]{blend}scale=out_color_matrix={color[0]}:out_range={color[1]}:flags={RGB_FLAGS},format=yuv420p,"
+             f"tpad=stop_mode=clone:stop={fps},trim=end_frame={n},setpts=PTS-STARTPTS,setsar=1[o]")
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", str(threads), "-framerate", str(fps * m),
+            "-start_number", "1", "-i", os.path.join(out_dir, "%08d.png"), "-filter_complex", graph, "-map", "[o]",
+            "-c:v", "ffv1", "-f", "nut", out_name]
+
+
+def rife_span(ffmpeg, src, piece, span, frame, wd, s, out_name, layout=None, run=None, stop=None, threads=4, fps=60):
+    """The RIFE backend of interpolate_span (same contract). The frames go in a folder next to out_name (removed here,
+    and by smooth_cleanup on any path). Never on air: nothing starts when stop() says so and a running step is stopped
+    (run_tool). -> (ok, reason or None); s["rifeGpu"] gets the graphics card RIFE named (evidence)."""
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    run = run or run_tool
+    r = s.get("rife") or {}
+    exe = s.get("rifeExe")
+    if not exe or not os.path.isfile(exe):
+        return False, "the RIFE program is not there"
+    if stop is not None and stop():
+        return False, "stopped: on air"
+    n = int(span["n1"]) - int(span["n0"])
+    tmp = os.path.join(wd, out_name + ".frames")
+    in_dir, out_dir = os.path.join(tmp, "in"), os.path.join(tmp, "out")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(in_dir)
+    os.makedirs(out_dir)
+    limit = float(r.get("timeoutSec") or s["timeoutSec"])
+    t_end = time.monotonic() + limit
+    color = source_color(src)
+    steps = [("frame extract", lambda: rife_extract_argv(ffmpeg, src, piece, span, frame, layout, in_dir,
+                                                          threads=threads, fps=fps, color=color)),
+             ("RIFE", lambda: rife_argv(exe, in_dir, out_dir, rife_frames_needed(
+                 len(os.listdir(in_dir)), span["factor"], s["oversample"]), r)),
+             ("assemble", lambda: rife_assemble_argv(ffmpeg, out_dir, s, n, out_name, threads=threads, fps=fps,
+                                                     color=color))]
+    try:
+        for what, argv in steps:
+            if what == "RIFE" and len(os.listdir(in_dir)) < 2:
+                return False, "RIFE: fewer than two source frames"
+            left = t_end - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(what, 0)
+            res = run(argv(), cwd=wd, timeout=left, stop=stop)
+            if res.returncode == STOPPED_RC:
+                return False, "stopped: on air"
+            if res.returncode != 0:
+                return False, (f"RIFE pre-pass: {what} step failed (exit {res.returncode}): "
+                               f"{(res.stderr or '').strip()[-160:]}")
+            if what == "RIFE":
+                gpu = [x.strip() for x in (res.stderr or "").splitlines() if x.strip().startswith("[0 ")]
+                s["rifeGpu"] = gpu[0][1:].split("]")[0].split(" ", 1)[-1][:80] if gpu else None  # "[0 <name>]  queue.."
+        if not os.path.isfile(os.path.join(wd, out_name)):
+            return False, "RIFE assemble wrote nothing"
+        return True, None
+    except subprocess.TimeoutExpired:
+        return False, f"the RIFE pre-pass took longer than {limit:g} s"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _span_key(src, piece, span, frame, layout, s):
+    """D534: what makes a smooth span file: the source file (name, size, mtime), the piece's source times, the span,
+    the frame, the layout and the smooth settings with the backend."""
+    import hashlib  # noqa: PLC0415
+    import json  # noqa: PLC0415
+    try:
+        st = os.stat(src)
+        ident = [os.path.basename(src), st.st_size, int(st.st_mtime)]
+    except OSError:
+        return None
+    keep = {k: s.get(k) for k in ("backend", "minterpolate", "oversample", "blur", "rife")}
+    raw = json.dumps([ident, [piece.get("start"), piece.get("end")],
+                      {k: span.get(k) for k in ("kind", "srcAt", "srcSec", "factor", "n0", "n1", "tail")},
+                      frame, layout, keep], sort_keys=True, default=str)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _link(a, b):
+    import shutil  # noqa: PLC0415
+    _drop(b)
+    try:
+        os.link(a, b)
+    except OSError:
+        shutil.copyfile(a, b)
+
+
+def span_cache_clear(wd):
+    """D534: the smooth spans kept for the flash replan of this job go when the job ends."""
+    import shutil  # noqa: PLC0415
+    shutil.rmtree(os.path.join(wd, SPAN_CACHE), ignore_errors=True)
 
 
 def smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=None, run=None, stop=None, threads=4, tag="", s=None):
@@ -255,6 +469,8 @@ def smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=None, run=None, stop=N
         return [], None
     from clip_common import doing  # noqa: PLC0415  (D502 review 3: the heartbeat says which span runs)
     rec = {"on": True, "backend": s["backend"], "oversample": s["oversample"], "blur": s["blur"], "spans": []}
+    if s.get("rifeNote"):
+        rec["note"] = s["rifeNote"]
     out = []
     n_planned = sum(1 for x in spans if x["status"] == "planned")
     k = 0
@@ -266,16 +482,30 @@ def smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=None, run=None, stop=N
         name = f"{SMOOTH_PREFIX}{tag}{x['piece']:03d}.nut"
         t0 = time.monotonic()
         k += 1
+        key = _span_key(src, pieces[x["piece"]], x, frame, layout, s)
+        kept = os.path.join(wd, SPAN_CACHE, key + ".nut") if key else None
+        cached = False
         try:
-            with doing(f"Smoothing slow motion: span {k} of {n_planned}"):
-                ok, why = interpolate_span(ffmpeg, src, pieces[x["piece"]], x, frame, wd, s, name, layout=layout,
-                                           run=run, stop=stop, threads=threads)
+            if kept and os.path.isfile(kept):  # D534: made earlier in this job (the flash replan): the same file
+                _link(kept, os.path.join(wd, name))
+                ok, why, cached = True, None, True
+            else:
+                with doing(f"Smoothing slow motion: span {k} of {n_planned}"):
+                    ok, why = interpolate_span(ffmpeg, src, pieces[x["piece"]], x, frame, wd, s, name,
+                                               layout=layout, run=run, stop=stop, threads=threads)
+                if ok and kept and os.path.isfile(os.path.join(wd, name)):
+                    os.makedirs(os.path.dirname(kept), exist_ok=True)
+                    _link(os.path.join(wd, name), kept)
         except Exception as e:  # noqa: BLE001  (never stops the render: the span keeps today's path)
             ok, why = False, f"{type(e).__name__}: {str(e)[-160:]}"
         sec = round(time.monotonic() - t0, 1)
         if ok:
             out.append({"piece": x["piece"], "file": name, "n0": x["n0"], "n1": x["n1"], "tail": x["tail"]})
-            rec["spans"].append(dict(row, status="smooth", sec=sec))
+            rec["spans"].append(dict(row, status="smooth", sec=sec, **({"cached": True} if cached else {})))
+            if s.get("rifeGpu"):
+                rec["gpu"] = s["rifeGpu"]
+            if s.get("rifeFailed"):
+                rec["rifeFailed"] = s["rifeFailed"]
         else:
             _drop(os.path.join(wd, name))
             rec["spans"].append(dict(row, status="fallback", reason=why, sec=sec))
@@ -299,9 +529,14 @@ def smooth_cleanup(wd):
         names = os.listdir(wd)
     except OSError:
         return
+    import shutil  # noqa: PLC0415
     for n in names:
         if n.startswith(SMOOTH_PREFIX):
-            _drop(os.path.join(wd, n))
+            p = os.path.join(wd, n)
+            if os.path.isdir(p):  # D534: a RIFE span's frame folder left by a crash
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                _drop(p)
 
 
 def _drop(path):

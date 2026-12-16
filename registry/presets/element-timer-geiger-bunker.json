@@ -1,0 +1,52 @@
+{
+  "id": "element-timer-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-timer",
+  "functionVersion": "^0.1.0",
+  "name": "Countdown: Geiger Bunker",
+  "params": {
+    "mode": "countdown",
+    "label": "Starting in",
+    "target": "20:00",
+    "endText": "Starting now",
+    "style": {
+      "sizePx": 96,
+      "weight": 900,
+      "glowPx": 4,
+      "enter": "wipe",
+      "colourMode": "theme",
+      "font": "display",
+      "upper": true,
+      "outlinePx": 3,
+      "shadowX": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "shape": "tag",
+      "background": "solid",
+      "radiusPx": 0,
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-timer-countdown-big",
+    "element-timer-solar-obsidian"
+  ]
+}

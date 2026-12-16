@@ -3,8 +3,9 @@
 //   explicit option > environment > app/host/host.local.json (gitignored; template host.example.json) > default.
 //   buildDir   UJWALAM_HOST_BUILD     "buildDir"   default <repo>/out/host/build (a second dir lets you build while
 //                                                 another host from the first dir is running)
-//   exe        UJWALAM_HOST_EXE       "exe"        default <buildDir>/ujwalam-host.exe
-//   runtime    UJWALAM_OBS_RUNTIME    "obsRuntime" required (vendored OBS runtime dir)
+//   exe        UJWALAM_HOST_EXE       "exe"        default <buildDir>/ujwalam-host.exe (Linux: <buildDir>/ujwalam-host)
+//   runtime    UJWALAM_OBS_RUNTIME    "obsRuntime" required on Windows (vendored OBS runtime dir); Linux default /usr,
+//                                                 the system libobs prefix (Arch obs-studio package; D529)
 //   obsSource  UJWALAM_OBS_SOURCE     "obsSource"  needed only to build
 //   dataDir    UJWALAM_HOST_DATA      "dataDir"    default <repo>/out/host/data (dev; gitignored)
 //   discovery  UJWALAM_HOST_DISCOVERY "discovery"  default <dataDir>/host.json
@@ -35,6 +36,11 @@ function local() {
   return JSON.parse(readFileSync(f, 'utf8'));
 }
 
+/** The host exe's file name on this platform (D529: no .exe on Linux). */
+export const hostExeName = (platform = process.platform) => (platform === 'win32' ? 'ujwalam-host.exe' : 'ujwalam-host');
+/** The OBS runtime used when none is configured: none on Windows (a vendored runtime is required), /usr on Linux. */
+export const defaultRuntime = (platform = process.platform) => (platform === 'linux' ? '/usr' : undefined);
+
 export function resolveConfig(opts = {}) {
   const l = local();
   const pick = (opt, envName, key, def) => {
@@ -42,8 +48,8 @@ export function resolveConfig(opts = {}) {
     return v == null ? undefined : path.resolve(REPO_ROOT, v);
   };
   const buildDir = pick(opts.buildDir, 'UJWALAM_HOST_BUILD', 'buildDir', path.join('out', 'host', 'build'));
-  const exe = pick(opts.exe, 'UJWALAM_HOST_EXE', 'exe', path.join(buildDir, 'ujwalam-host.exe'));
-  const runtime = pick(opts.runtime, 'UJWALAM_OBS_RUNTIME', 'obsRuntime', undefined);
+  const exe = pick(opts.exe, 'UJWALAM_HOST_EXE', 'exe', path.join(buildDir, hostExeName()));
+  const runtime = pick(opts.runtime, 'UJWALAM_OBS_RUNTIME', 'obsRuntime', defaultRuntime());
   const obsSource = pick(opts.obsSource, 'UJWALAM_OBS_SOURCE', 'obsSource', undefined);
   const dataDir = pick(opts.dataDir, 'UJWALAM_HOST_DATA', 'dataDir', path.join('out', 'host', 'data'));
   const discovery = pick(opts.discovery, 'UJWALAM_HOST_DISCOVERY', 'discovery', path.join(dataDir, 'host.json'));

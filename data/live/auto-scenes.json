@@ -1,6 +1,6 @@
 {
   "$comment": "Automatic scenes (D511, show presets S1+S2; docs/plan/2026-12-06-show-presets-auto-scenes.md). The pure state machine (services/event-core/auto-scenes.mjs) works out the game state (off-air, starting, lobby, match, post-match, brb, ending) and the studio UI server (services/studio-ui/auto-scenes.mjs) switches to the scene that has the state's role, through the same path as a user click (the scene's transition plays). Every value here is data: hold times, pause minutes, which game events move the state, the role guess words. Signals marked available false are hooks with no detector yet: they never fire until a detector with evidence is added (S4). Each move has its own switch in Settings > Show (flags auto-scenes-*).",
-  "source": "user plan 2026-12-06 approved 2026-12-10 as D511 ('Build it, auto-switch on'); event names from data/games/codm/live-events.json (D494); killChainSec from data/effects/live-fx.json game.chainMs (15000) on 2026-12-10; every hold time is an agent default to be tuned on the user's streams",
+  "source": "user plan 2026-12-06 approved 2026-12-10 as D511 ('Build it, auto-switch on'); event names from data/games/codm/live-events.json (D494); killChainSec from data/effects/live-fx.json game.chainMs (15000) on 2026-12-10; every hold time is an agent default to be tuned on the user's streams; theme packs TP2 (D523, user 2026-12-13): post-match role (Post-Match Debrief), Gameplay Minimal joins the rotation (tag minimal), Just Chatting / Co-op Dual Cam / Watch Party are manual only (templateRoles null)",
   "status": "unverified",
   "checked": "2026-12-10",
   "version": "0.1.0",
@@ -8,7 +8,7 @@
     "starting": "starting",
     "lobby": "lobby",
     "match": "gameplay",
-    "post-match": "gameplay",
+    "post-match": "post-match",
     "brb": "brb",
     "ending": "ending"
   },
@@ -83,7 +83,12 @@
     "rot-face-focus": "gameplay",
     "rot-camera-big": "gameplay",
     "rot-pip": "gameplay",
-    "rot-cinematic": "gameplay"
+    "rot-cinematic": "gameplay",
+    "gameplay-minimal": "gameplay",
+    "post-match-debrief": "post-match",
+    "just-chatting": null,
+    "co-op-dual-cam": null,
+    "watch-party": null
   },
   "rotation": {
     "$comment": "Gameplay rotation (D519, user 2026-12-11). In a match the scene switches at a random time between minSec and maxSec to a random ticked scene (never the same one twice in a row), plus the user's fixed timers and these action rules. The user changes the range, ticks, timers and rules in Settings > Show (saved in <data>/auto-scenes.json); these are the defaults. templates: the rotation tag of each gameplay-rotation pack template (data/scene-templates/packs/gameplay-rotation); a scene with a tag is ticked by default and an action rule picks the scene with its tag unless the user picked one. Event names are D494 live events (data/games/codm/live-events.json), no new names.",
@@ -100,7 +105,8 @@
       "rot-face-focus": "face",
       "rot-camera-big": "camera-big",
       "rot-pip": "pip",
-      "rot-cinematic": "cinematic"
+      "rot-cinematic": "cinematic",
+      "gameplay-minimal": "minimal"
     },
     "actions": [
       { "id": "kill-streak", "label": "Kill streak", "events": ["kill", "multikill"], "weights": { "multikill": 2 }, "minCount": 3, "tag": "cinematic", "holdSec": 6, "on": true },
@@ -121,6 +127,7 @@
     { "role": "starting", "words": ["starting soon", "starting", "start", "intro", "countdown"] },
     { "role": "ending", "words": ["ending", "end", "outro", "goodbye", "thanks for watching"] },
     { "role": "lobby", "words": ["lobby", "just chatting", "chatting", "menu"] },
+    { "role": "post-match", "words": ["post match", "debrief", "match results"] },
     { "role": "gameplay", "words": ["gameplay", "game", "in game", "playing", "match"] }
   ]
 }

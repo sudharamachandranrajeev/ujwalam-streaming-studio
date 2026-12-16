@@ -1,0 +1,55 @@
+{
+  "id": "element-goal-bar-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-goal-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Goal (follow): Solar Obsidian",
+  "params": {
+    "platform": "twitch",
+    "counter": "followers",
+    "goal": 500,
+    "label": "Follower goal",
+    "bar": "chunky",
+    "style": {
+      "sizePx": 30,
+      "weight": 700,
+      "shape": "box",
+      "background": "glass",
+      "padX": 16,
+      "padY": 10,
+      "colourMode": "theme",
+      "font": "display",
+      "upper": true,
+      "outlinePx": 1,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "radiusPx": 6,
+      "enter": "slide",
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-goal-follow-chunky",
+    "element-goal-bar-geiger-bunker"
+  ]
+}

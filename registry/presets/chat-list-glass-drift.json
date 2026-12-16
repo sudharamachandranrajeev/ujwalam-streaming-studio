@@ -1,0 +1,34 @@
+{
+  "id": "chat-list-glass-drift",
+  "version": "1.0.0",
+  "function": "chat-list-rail",
+  "functionVersion": "^1.0.0",
+  "name": "Chat List: glass drift",
+  "params": {
+    "style": "glass-drift"
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "chat-list",
+    "chat-list-neon-flicker",
+    "chat-list-terminal-type",
+    "chat-list-comic-pop",
+    "chat-list-tactical-hud",
+    "chat-list-card-stack",
+    "chat-list-holo-scan"
+  ]
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ujwalam-host: scene model on libobs. See studio.h.
 #include "studio.h"
+#include "platform_ids.h"
 #include "audio_tools.h"
 #include "checks.h"
 #include "effects.h"
@@ -1257,8 +1258,8 @@ obs_source_t *Studio::create_source(const Scene &s, const std::string &layer_id,
 				throw Error(rpc::FORBIDDEN, "devices are disabled (start the host with --allow-devices after the user says devices ready)");
 			if (type == "dshow_video") {
 				only_keys(st, {"deviceId", "audioDeviceId", "resolution", "fps"}, what);
-				id = "dshow_input";
-				obs_data_set_string(d, "video_device_id", get_str(st, "deviceId", "", 1024, what).c_str());
+				id = platids::kCamera;
+				obs_data_set_string(d, platids::kCameraDeviceKey, get_str(st, "deviceId", "", 1024, what).c_str());
 				std::string res = get_str(st, "resolution", "", 16, what);
 				if (res.empty()) {
 					obs_data_set_int(d, "res_type", 0); // device default format
@@ -1279,7 +1280,7 @@ obs_source_t *Studio::create_source(const Scene &s, const std::string &layer_id,
 				}
 			} else {
 				only_keys(st, {"deviceId"}, what);
-				id = "wasapi_input_capture";
+				id = platids::kMic;
 				obs_data_set_string(d, "device_id", get_str(st, "deviceId", "", 1024, what).c_str());
 				obs_data_set_bool(d, "use_device_timing", false);
 			}
@@ -1772,7 +1773,7 @@ bool Studio::device_loss_pending(const devices::List &l)
 static bool capture_type(obs_source_t *src)
 {
 	const char *id = obs_source_get_unversioned_id(src);
-	return id && (!strcmp(id, "dshow_input") || !strcmp(id, "ujw_test_capture"));
+	return id && (!strcmp(id, platids::kCamera) || !strcmp(id, "ujw_test_capture"));
 }
 
 static bool capture_audio_on(obs_source_t *src)
@@ -1824,7 +1825,7 @@ void Studio::connect_attempt(Src &s, const std::string &obs_id, bool update)
 		// and every other source are untouched.
 		obs_source_output_video(s.src, nullptr);
 		obs_data_t *d = obs_data_create();
-		obs_data_set_string(d, "video_device_id", obs_id.c_str());
+		obs_data_set_string(d, platids::kCameraDeviceKey, obs_id.c_str());
 		obs_source_update(s.src, d);
 		obs_data_release(d);
 	}
@@ -2339,7 +2340,7 @@ std::shared_ptr<Studio::Src> Studio::make_src(const model::Source &spec, const s
 	w->overlay_rel = spec.overlay_rel;
 	if (spec.type == "capture") { // D329: the watcher binds / rebinds it
 		w->device = spec.device;
-		const json::Value *id = spec.settings.find("video_device_id");
+		const json::Value *id = spec.settings.find(platids::kCameraDeviceKey);
 		w->bound_id = id && id->is_string() ? id->as_string() : "";
 		w->waiting = spec.waiting;
 		w->problem = spec.wait_problem;
@@ -3890,7 +3891,7 @@ constexpr size_t kAudioEvents = 32;
 bool device_global(obs_source_t *s)
 {
 	const char *id = obs_source_get_id(s);
-	return id && (!strcmp(id, "wasapi_input_capture") || !strcmp(id, "wasapi_output_capture") || !strcmp(id, "ujw_test_audio"));
+	return id && (!strcmp(id, platids::kMic) || !strcmp(id, platids::kSpeaker) || !strcmp(id, "ujw_test_audio"));
 }
 
 int64_t ms_since(uint64_t now, uint64_t then)
