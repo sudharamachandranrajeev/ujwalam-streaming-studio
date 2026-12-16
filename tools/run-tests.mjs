@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `npm test`: the node test files in two lanes that run at the same time (D383, D530).
+// `npm test`: the node test files in two lanes, light first then heavy (D383, D530).
 //  - heavy: a file that starts a process (child_process, node as a stand-in program, the repo's Python) or the studio
 //    exe (Qt windows), itself or through a tests/helpers file it imports. HEAVY_AT_ONCE at a time.
 //  - light: every other file (pure logic, in-process servers, temp files). LIGHT_AT_ONCE at a time.
@@ -14,10 +14,11 @@
 // slowest files at the end (D530: the CI test step went from ~1450-1820 s to ~4600 s after the lane rework).
 // Usage: node tools/run-tests.mjs [--host] [test files] [node --test options]
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installedUjwalamProcesses } from './ci.mjs';
+import { killChildTree } from '../services/common/kill-tree.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,18 +28,21 @@ export const TIMES_DIR = path.join(ROOT, 'out', 'test-times');
 const TIMES_REPORTER = pathToFileURL(path.join(ROOT, 'tools', 'test-times-reporter.mjs')).href;
 export const SLOWEST_SHOWN = 15;
 
-// Test budget (D530): about half of the i7-12650H (10 cores, 16 threads), the user's daily PC. See
-// docs/procedures/test-rules.md; change the numbers there and here together.
+// Test budget (D530, hardened 2026-12-16): light runs first (4 at once), then heavy runs 1 at a time with a per-file
+// stall watchdog so no test run can overload or hang the laptop. See docs/procedures/test-rules.md; keep in sync.
 export const LIGHT_AT_ONCE = 4;
-export const HEAVY_AT_ONCE = 2;
+export const HEAVY_AT_ONCE = 1;
 export const HOST_AT_ONCE = 2;
+export const TEST_TIMEOUT_MS = 180_000;
+export const HEAVY_FILE_TIMEOUT_MS = 600_000;
 
 /** Text that marks a file as one that starts a process (heavy). The studio build tool is how a test finds the studio
  *  exe; process.execPath is node passed as the program a product module starts (a fake ffmpeg, a CLI); pythonIn( is
- *  the repo's real Python. The last three are product calls that start a process with no fake in between, found by
- *  hand on 2026-12-14 (D530): the soak harness's children are tracked in tools/proc-registry.mjs, runPowerShell runs
- *  PowerShell, runCollectorChild starts the feedback collector. A product module merely imported (the studio-ui
- *  server, posting) does not count: its process calls are faked in the tests, and it would make most files heavy. */
+ *  the repo's real Python. The last four are product calls that start a process with no fake in between: the soak
+ *  harness's children are tracked in tools/proc-registry.mjs, runPowerShell runs PowerShell, runCollectorChild starts
+ *  the feedback collector, and runTar/createDownloads/installPlugin spawn Windows tar.exe. A product module merely
+ *  imported (the studio-ui server, posting) does not count: its process calls are faked in the tests, and it would
+ *  make most files heavy. */
 export const HEAVY_MARKS = [
   /\bnode:child_process\b|['"]child_process['"]/,
   /\bprocess\.execPath\b/,
@@ -47,6 +51,8 @@ export const HEAVY_MARKS = [
   /\btools\/proc-registry\.mjs\b/,
   /\brunPowerShell\(/,
   /\brunCollectorChild\(/,
+  /\b(?:runTar|createDownloads|installPlugin)\(/,
+  /\brunCrashRounds\(/,
 ];
 const marked = (text) => HEAVY_MARKS.some((re) => re.test(text));
 
@@ -160,15 +166,61 @@ function recordTimes(name, report) {
   return [...slowestLines(files), ...(notRun ? [`  ${notRun} file(s) have no time (not run)`] : []), where];
 }
 
-function run(args) {
+/** Whether to arm the per-file stall watchdog for a lane: only when our timing reporter is active and isolation is on. */
+export function watchdogProgressFile(extra, dest) {
+  if (!dest || !timedArgs(extra, dest).length) return null;
+  if (extra.some((a) => a === '--test-isolation=none')) return null;
+  return dest;
+}
+
+export function runLane(args, {
+  fileTimeoutMs = 0,
+  progressFile = null,
+  pollMs = 5000,
+  spawnFn = spawn,
+  killFn = killChildTree,
+  now = () => performance.now(),
+  statSize = (p) => { try { return statSync(p).size; } catch { return 0; } },
+} = {}) {
   return new Promise((resolve) => {
-    const t0 = performance.now();
-    const child = spawn(process.execPath, args, { cwd: ROOT, windowsHide: true });
+    const t0 = now();
+    const child = spawnFn(process.execPath, args, { cwd: ROOT, windowsHide: true, detached: process.platform !== 'win32' });
     let out = '';
-    const done = (code, extraOut = '') => resolve({ code, out: out + extraOut, seconds: Math.round(performance.now() - t0) / 1000 });
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('close', (code) => done(code));
+    let settled = false;
+    let aborted = false;
+    let abortNote = '';
+    let lastProgress = t0;
+    let lastSize = 0;
+    let lastOutLen = 0;
+    let closeGrace = null;
+    const done = (code, extraOut = '') => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
+      if (closeGrace) clearTimeout(closeGrace);
+      resolve({ code, out: out + abortNote + extraOut, seconds: Math.round(now() - t0) / 1000 });
+    };
+    const timer = fileTimeoutMs > 0 && progressFile ? setInterval(() => {
+      const size = statSize(progressFile);
+      if (size !== lastSize || out.length !== lastOutLen) {
+        lastSize = size;
+        lastOutLen = out.length;
+        lastProgress = now();
+        return;
+      }
+      if (now() - lastProgress >= fileTimeoutMs) {
+        clearInterval(timer);
+        aborted = true;
+        abortNote = `\nrun-tests: aborted lane after ${Math.round(fileTimeoutMs / 1000)} s with no test output or file completing (stall timeout)\n`;
+        killFn(child);
+        closeGrace = setTimeout(() => done(1), 5000);
+        closeGrace.unref();
+      }
+    }, pollMs) : null;
+    if (timer) timer.unref();
+    child.stdout.on('data', (d) => { out += d; lastProgress = now(); lastOutLen = out.length; });
+    child.stderr.on('data', (d) => { out += d; lastProgress = now(); lastOutLen = out.length; });
+    child.on('close', (code) => done(aborted ? 1 : code));
     child.on('error', (e) => done(1, `\n${e.message}\n`));
   });
 }
@@ -204,12 +256,13 @@ async function main() {
   const extra = argv.filter((a) => a !== '--host' && !isFile(a));
   const refused = appGuard(undefined, undefined, { host });
   if (refused) { process.stdout.write(`${refused}\n`); process.exitCode = 3; return; }
-  const base = ['--test', '--test-timeout=300000', ...extra];
+  const base = ['--test', `--test-timeout=${TEST_TIMEOUT_MS}`, ...extra];
   mkdirSync(TIMES_DIR, { recursive: true });
   for (const lane of ['light', 'heavy', 'host']) rmSync(laneDest(lane), { force: true }); // a stale lane file from a killed run
   if (host) {
     const files = picked.length ? picked : hostFiles();
-    const h = await run([...base, ...timedArgs(extra, laneDest('host')), `--test-concurrency=${HOST_AT_ONCE}`, ...files]);
+    const h = await runLane([...base, ...timedArgs(extra, laneDest('host')), `--test-concurrency=${HOST_AT_ONCE}`, ...files],
+      { fileTimeoutMs: HEAVY_FILE_TIMEOUT_MS, progressFile: watchdogProgressFile(extra, laneDest('host')) });
     process.stdout.write(h.out);
     process.exitCode = h.code === 0 ? 0 : 1;
     const times = recordTimes(picked.length ? 'last-picked.json' : 'last-host.json', { finished: new Date().toISOString(), exitCode: process.exitCode,
@@ -218,14 +271,18 @@ async function main() {
     return;
   }
   const { heavy, light } = splitFiles(picked.length ? picked : testFiles());
-  process.stdout.write(`run-tests: ${light.length} light files (${LIGHT_AT_ONCE} at once), ${heavy.length} heavy files (${HEAVY_AT_ONCE} at once); `
+  process.stdout.write(`run-tests: ${light.length} light files (${LIGHT_AT_ONCE} at once), then ${heavy.length} heavy files (${HEAVY_AT_ONCE} at once); `
     + 'heavy = starts a process or the studio exe (docs/procedures/test-rules.md)\n');
-  const none = Promise.resolve({ code: 0, out: '', seconds: 0 });
-  const [l, h] = await Promise.all([
-    light.length ? run([...base, ...timedArgs(extra, laneDest('light')), `--test-concurrency=${LIGHT_AT_ONCE}`, ...light]) : none,
-    heavy.length ? run([...base, ...timedArgs(extra, laneDest('heavy')), `--test-concurrency=${HEAVY_AT_ONCE}`, ...heavy]) : none,
-  ]);
+  const none = { code: 0, out: '', seconds: 0 };
+  const l = light.length
+    ? await runLane([...base, ...timedArgs(extra, laneDest('light')), `--test-concurrency=${LIGHT_AT_ONCE}`, ...light],
+      { fileTimeoutMs: HEAVY_FILE_TIMEOUT_MS, progressFile: watchdogProgressFile(extra, laneDest('light')) })
+    : none;
   process.stdout.write(l.out);
+  const h = heavy.length
+    ? await runLane([...base, ...timedArgs(extra, laneDest('heavy')), `--test-concurrency=${HEAVY_AT_ONCE}`, ...heavy],
+      { fileTimeoutMs: HEAVY_FILE_TIMEOUT_MS, progressFile: watchdogProgressFile(extra, laneDest('heavy')) })
+    : none;
   process.stdout.write(h.out);
   process.exitCode = l.code === 0 && h.code === 0 ? 0 : 1;
   const times = recordTimes(picked.length ? 'last-picked.json' : 'last.json', { finished: new Date().toISOString(), exitCode: process.exitCode,

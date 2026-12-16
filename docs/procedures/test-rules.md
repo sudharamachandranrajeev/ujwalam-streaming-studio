@@ -15,21 +15,22 @@ software runs on. This file is the replacement approach.
 - i7-12650H: 10 cores (6 performance + 4 efficiency), 16 threads. 32 GB RAM. RTX 4050 Laptop, 6 GB VRAM.
 - It is the user's daily PC: games, capture card, VLC, music, the browser and the installed Ujwalam run beside the CI.
   Treat any run as sharing the machine with them. CI passes in normal use, not only on an idle PC.
-- Test budget: about half the machine. At most 4 light test files at once plus at most 2 heavy ones (below). One GPU
-  job at a time. ffmpeg in tests: `-threads 2`. No synthetic CPU, memory or disk load to "test under load", ever.
+- Test budget: about half the machine. At most 4 light test files at once, then at most 1 heavy one at a time (below),
+  with a 10-minute per-file stall watchdog. One GPU job at a time. ffmpeg in tests: `-threads 2`. No synthetic CPU,
+  memory or disk load to "test under load", ever.
 
 ## File classes (tools/run-tests.mjs sorts files by what they start)
 
-- **light:** runs only inside Node: pure logic, in-process HTTP servers, temp files. Up to 4 at once.
-- **heavy:** starts a process (child_process, ffmpeg, python, PowerShell, an installer) or the studio exe (Qt windows).
-  Up to 2 at once, beside the light lane.
+- **light:** runs only inside Node: pure logic, in-process HTTP servers, temp files. Up to 4 at once (runs first).
+- **heavy:** starts a process (child_process, ffmpeg, python, PowerShell, tar.exe, an installer) or the studio exe (Qt windows).
+  1 at a time, after the light lane finishes.
 - **host:** app/host/tests (libobs, NVENC). Runs alone in its own CI step; only the validate and scan checks run
   beside it.
 
 A test file is classified automatically by its own text and the tests/helpers files it imports (`HEAVY_MARKS` in
 `tools/run-tests.mjs`): `node:child_process`, `process.execPath` (node passed as a program a product module starts),
-the studio build tool, `pythonIn(`, and three product calls that start a process with no fake in between
-(`tools/proc-registry.mjs`, `runPowerShell(`, `runCollectorChild(`). Merely importing a product module that can start
+the studio build tool, `pythonIn(`, and product calls that start a process with no fake in between
+(`tools/proc-registry.mjs`, `runPowerShell(`, `runCollectorChild(`, `runTar(`, `createDownloads(`, `installPlugin(`, `runCrashRounds(`). Merely importing a product module that can start
 processes (the studio-ui server, posting) does not make a file heavy: those calls are faked in the tests, and counting
 them would make most files heavy. A test that calls a new product function which really starts a process (no fake)
 imports `node:child_process` or gets a mark added there. `npm test` prints the class counts when it starts.

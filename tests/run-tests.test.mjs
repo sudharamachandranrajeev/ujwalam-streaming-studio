@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HEAVY_AT_ONCE, HOST_AT_ONCE, LIGHT_AT_ONCE, SLOWEST_SHOWN, appGuard, classOf, heavyHelpers, hostFiles, laneTimes, slowestLines, splitFiles, summaryOf, testFiles } from '../tools/run-tests.mjs';
+import { EventEmitter } from 'node:events';
+import { HEAVY_AT_ONCE, HEAVY_FILE_TIMEOUT_MS, HOST_AT_ONCE, LIGHT_AT_ONCE, SLOWEST_SHOWN, TEST_TIMEOUT_MS, appGuard, classOf, heavyHelpers, hostFiles, laneTimes, runLane, slowestLines, splitFiles, summaryOf, testFiles, watchdogProgressFile } from '../tools/run-tests.mjs';
 import { fileLine } from '../tools/test-times-reporter.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,8 +39,10 @@ test('every test file is in exactly one class; known heavy and light files class
   // heavy: starts the studio exe (directly or through the QML probe helper), spawns node or ffmpeg, runs a helper that does
   for (const f of ['tests/studio-early-start.test.mjs', 'tests/posting-kill-snaps.test.mjs', 'tests/studio-qml-themes.test.mjs',
     'tests/studio-qml-layout.test.mjs', 'tests/scene-builder-build.test.mjs', 'tests/montage-music.test.mjs',
-    // product calls that start a process with no fake: the soak harness, PowerShell, the feedback collector
-    'tests/soak-system.test.mjs', 'tests/install-root.test.mjs', 'tests/live-test-kit.test.mjs']) assert.ok(heavy.includes(f), `heavy: ${f}`);
+    // product calls that start a process with no fake: the soak harness, PowerShell, the feedback collector, tar.exe, audit-crash
+    'tests/soak-system.test.mjs', 'tests/install-root.test.mjs', 'tests/live-test-kit.test.mjs',
+    'tests/downloads-unpack.test.mjs', 'tests/downloads.test.mjs', 'tests/plugins-download.test.mjs',
+    'tests/event-core-audit-crash.test.mjs']) assert.ok(heavy.includes(f), `heavy: ${f}`);
   // light: pure logic, fakes injected, in-process servers
   for (const f of ['tests/run-tests.test.mjs', 'tests/posting-ai-cover.test.mjs', 'tests/perf-idle.test.mjs', 'tests/studio-ui-server.test.mjs',
     'tests/live-soak.test.mjs']) assert.ok(light.includes(f), `light: ${f}`);
@@ -72,14 +75,16 @@ test('the split reads each file: a stub tree splits by what each file (or a help
   } finally { rmSync(root, { recursive: true, force: true }); }
   // each product process starter on its own; a fake passed in is no mark
   for (const t of [`await ${'runPower'}Shell('x')`, `${'runCollector'}Child({}, {})`, `import { openChildren } from '../tools/${'proc'}-registry.mjs'`,
-    `const py = ${'python'}In(ROOT)`]) assert.equal(classOf(t, []), 'heavy', t);
+    `const py = ${'python'}In(ROOT)`, `${'run'}Tar(['-xf'])`, `${'create'}Downloads({})`, `${'install'}Plugin({})`, `${'runCrash'}Rounds({})`]) assert.equal(classOf(t, []), 'heavy', t);
   for (const t of ["probeMedia('x.mp4', { spawn: fake })", "createUserLooks({ python: 'python' })", "// ffmpeg is faked here"]) assert.equal(classOf(t, []), 'light', t);
 });
 
-test('the lane budgets are the fixed numbers of docs/procedures/test-rules.md (D530): 4 light, 2 heavy, 2 host', () => {
-  assert.deepEqual([LIGHT_AT_ONCE, HEAVY_AT_ONCE, HOST_AT_ONCE], [4, 2, 2]);
+test('the lane budgets are the fixed numbers of docs/procedures/test-rules.md (D530): 4 light, 1 heavy, 2 host', () => {
+  assert.deepEqual([LIGHT_AT_ONCE, HEAVY_AT_ONCE, HOST_AT_ONCE], [4, 1, 2]);
+  assert.equal(TEST_TIMEOUT_MS, 180_000);
+  assert.equal(HEAVY_FILE_TIMEOUT_MS, 600_000);
   const rules = readFileSync(path.join(ROOT, 'docs', 'procedures', 'test-rules.md'), 'utf8');
-  assert.match(rules, /At most 4 light test files at once plus at most 2 heavy ones/);
+  assert.match(rules, /At most 4 light test files at once, then at most 1 heavy one at a time/);
 });
 
 test('the summary repeats the counts, the failing tests\' names, their files and first error lines', () => {
@@ -137,4 +142,59 @@ test('--host runs every app/host/tests file (the old npm glob)', () => {
   const files = hostFiles();
   assert.ok(files.length > 10, String(files.length));
   assert.ok(files.every((f) => /^app\/host\/tests\/[^/]+\.test\.mjs$/.test(f)));
+});
+
+test('watchdogProgressFile disables the stall watchdog when the caller overrides the reporter or isolation', () => {
+  assert.equal(watchdogProgressFile([], '/tmp/heavy.jsonl'), '/tmp/heavy.jsonl');
+  assert.equal(watchdogProgressFile(['--test-reporter=dot'], '/tmp/heavy.jsonl'), null);
+  assert.equal(watchdogProgressFile(['--test-isolation=none'], '/tmp/heavy.jsonl'), null);
+  assert.equal(watchdogProgressFile([], null), null);
+});
+
+test('runLane stall watchdog kills a hung lane once quiet past fileTimeoutMs and resets on stdout progress', async () => {
+  const fakeChild = () => {
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter();
+    c.stderr = new EventEmitter();
+    c.pid = 4242;
+    return c;
+  };
+  let t = 0;
+  let killed = 0;
+  const c1 = fakeChild();
+  const p1 = runLane(['--test'], {
+    fileTimeoutMs: 100,
+    progressFile: '/tmp/heavy.jsonl',
+    pollMs: 10,
+    now: () => { t += 60; return t; },
+    statSize: () => 0,
+    spawnFn: () => c1,
+    killFn: (ch) => { killed++; ch.emit('close', null); },
+  });
+  const r1 = await p1;
+  assert.equal(killed, 1);
+  assert.equal(r1.code, 1);
+  assert.match(r1.out, /aborted lane after 0 s with no test output or file completing/);
+
+  // active stdout output keeps resetting the watchdog so steady long files finish cleanly
+  let t2 = 0;
+  let killed2 = 0;
+  const c2 = fakeChild();
+  const p2 = runLane(['--test'], {
+    fileTimeoutMs: 100,
+    progressFile: '/tmp/heavy.jsonl',
+    pollMs: 10,
+    now: () => t2,
+    statSize: () => 0,
+    spawnFn: () => c2,
+    killFn: () => { killed2++; },
+  });
+  c2.stdout.emit('data', '✔ step 1\n');
+  t2 = 80;
+  c2.stdout.emit('data', '✔ step 2\n');
+  t2 = 140;
+  c2.emit('close', 0);
+  const r2 = await p2;
+  assert.equal(killed2, 0);
+  assert.equal(r2.code, 0);
 });
