@@ -24,6 +24,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { liveBlock } from './auto-post.mjs';
 import { pacificDay } from './quota-budget.mjs';
+import { growthView } from './analytics-growth.mjs';
 
 export const DB_NAME = 'analytics-monitor.sqlite';
 export const PLATFORMS = Object.freeze(['youtube', 'instagram', 'facebook', 'twitch', 'kick', 'tiktok']);
@@ -272,5 +273,6 @@ export function createAnalyticsCollector({ dataDir, fetchers, liveStatus, nowMs 
       if (!given) { try { store.close(); } catch { /* closed */ } }
     },
     view: () => ({ ...analyticsView(store.db), startedAt: startedAt === null ? null : iso(startedAt), everyHours: everyMs / 3_600_000 }),
+    growth: (opts) => growthView(store.db, { nowMs: nowMs(), ...opts }),
   };
 }

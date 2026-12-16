@@ -145,13 +145,130 @@
     v.appendChild(c);
   }
 
-  // D540 M3: the analytics collector's status per platform (last read, state, latest totals); growth charts come in M4.
+  // D540 M3 + M4: growth charts, rule-based insights, top posts and per-platform status.
   var A_NAME = { youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook', twitch: 'Twitch', kick: 'Kick', tiktok: 'TikTok' };
   var M_NAME = { subscribers: 'Subscribers', followers: 'Followers', views: 'Channel views', videos: 'Videos', views28d: 'Views, last 28 days',
     watchMinutes28d: 'Watch minutes, last 28 days', subscribersGained28d: 'New subscribers, last 28 days', reachDay: 'Reach, one day' };
-  function renderAnalytics(a) {
+  var RANGES = [
+    { days: 7, label: '7d' },
+    { days: 30, label: '30d' },
+    { days: 90, label: '90d' },
+    { days: 365, label: '1y' },
+    { days: 0, label: 'All' },
+  ];
+  var growthDays = 30;
+  var lastAnalytics = null;
+  var lastGrowth = null;
+
+  function kpiCard(label, valueText, subText, subCls) {
+    var k = el('div', 'kpi');
+    k.appendChild(el('p', 'kpi-label', label));
+    k.appendChild(el('p', 'kpi-val', valueText));
+    if (subText) k.appendChild(el('p', 'kpi-sub' + (subCls ? ' ' + subCls : ''), subText));
+    return k;
+  }
+
+  function renderAnalytics(a, g) {
+    lastAnalytics = a;
+    if (g !== undefined) lastGrowth = g;
     var v = document.getElementById('view-analytics'); clear(v);
     if (!a) { empty(v, 'Analytics is not running in the posting monitor.'); return; }
+
+    // Range bar
+    var bar = el('div', 'growth-bar');
+    bar.appendChild(el('h2', null, 'Growth & insights'));
+    var rg = el('div', 'range-group');
+    rg.setAttribute('role', 'group');
+    rg.setAttribute('aria-label', 'Date range');
+    RANGES.forEach(function (opt) {
+      var b = el('button', opt.days === growthDays ? 'on' : '', opt.label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', opt.days === growthDays ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        if (growthDays === opt.days) return;
+        growthDays = opt.days;
+        loadGrowth();
+      });
+      rg.appendChild(b);
+    });
+    bar.appendChild(rg);
+    v.appendChild(bar);
+
+    var charts = window.UjwalamCharts;
+    if (lastGrowth) {
+      var sum = lastGrowth.summary || {};
+      var kpis = el('div', 'kpi-grid');
+      var audText = typeof sum.totalAudience === 'number' ? sum.totalAudience.toLocaleString() : '—';
+      var deltaSub = 'Waiting for 2+ days';
+      var deltaCls = '';
+      if (typeof sum.totalDelta === 'number') {
+        deltaSub = (sum.totalDelta > 0 ? '+' : '') + sum.totalDelta.toLocaleString() + (lastGrowth.days ? ' in last ' + lastGrowth.days + 'd' : ' all time');
+        deltaCls = sum.totalDelta > 0 ? 'up' : sum.totalDelta < 0 ? 'down' : '';
+      }
+      kpis.appendChild(kpiCard('Combined audience', audText, deltaSub, deltaCls));
+      kpis.appendChild(kpiCard('YouTube views (28d)', typeof sum.youtubeViews28d === 'number' ? sum.youtubeViews28d.toLocaleString() : '—', 'Last 28 days'));
+      kpis.appendChild(kpiCard('YouTube watch min (28d)', typeof sum.youtubeWatchMinutes28d === 'number' ? Math.round(sum.youtubeWatchMinutes28d).toLocaleString() : '—', 'Last 28 days'));
+      kpis.appendChild(kpiCard('Instagram daily reach', typeof sum.instagramReachDay === 'number' ? sum.instagramReachDay.toLocaleString() : '—', sum.postsTracked ? sum.postsTracked + ' post(s) tracked' : 'Latest reading'));
+      v.appendChild(kpis);
+
+      // Rule-based insights
+      var insCard = card('Insights');
+      var insList = Array.isArray(lastGrowth.insights) ? lastGrowth.insights : [];
+      if (!insList.length) {
+        empty(insCard, 'No insights yet.');
+      } else {
+        var ulIns = el('ul', 'insights');
+        insList.forEach(function (it) {
+          var li = el('li', 'insight');
+          li.appendChild(el('span', 'insight-dot ' + (it.kind || 'info')));
+          li.appendChild(el('span', null, it.text));
+          ulIns.appendChild(li);
+        });
+        insCard.appendChild(ulIns);
+      }
+      v.appendChild(insCard);
+
+      // Charts
+      if (charts) {
+        var audCard = card('Audience over time');
+        charts.renderLineChart(audCard, {
+          title: 'Audience over time',
+          series: lastGrowth.audienceSeries || [],
+          emptyText: 'No daily audience history in this range yet.',
+        });
+        v.appendChild(audCard);
+
+        if (Array.isArray(lastGrowth.engagementSeries) && lastGrowth.engagementSeries.length) {
+          var engCard = card('Views & reach trend');
+          charts.renderLineChart(engCard, {
+            title: 'Views and reach trend',
+            series: lastGrowth.engagementSeries,
+            emptyText: 'No engagement history in this range yet.',
+          });
+          v.appendChild(engCard);
+        }
+
+        var topCard = card('Top posts');
+        var posts = (lastGrowth.topPosts || []).map(function (pt) {
+          var parts = [];
+          if (typeof pt.views === 'number') parts.push(pt.views.toLocaleString() + ' views');
+          if (typeof pt.likes === 'number') parts.push(pt.likes.toLocaleString() + ' likes');
+          if (typeof pt.engagementPct === 'number' && pt.views >= 10) parts.push(pt.engagementPct + '% eng');
+          return {
+            title: pt.title,
+            platform: pt.platform,
+            platformLabel: A_NAME[pt.platform] || pt.platform,
+            value: typeof pt.views === 'number' ? pt.views : 0,
+            meta: parts.join(' · ') || 'no views yet',
+            url: pt.url,
+          };
+        });
+        charts.renderBarChart(topCard, { items: posts, emptyText: 'No post statistics recorded in this range yet.' });
+        v.appendChild(topCard);
+      }
+    }
+
+    // M3 per-platform status cards
     var grid = el('div', 'grid');
     a.platforms.forEach(function (p) {
       var c = card(A_NAME[p.platform] || p.platform);
@@ -173,7 +290,13 @@
       grid.appendChild(c);
     });
     v.appendChild(grid);
-    line(v, 'Read every ' + a.everyHours + ' hours, never while a stream is live. Growth charts come later.', 'line');
+    line(v, 'Read every ' + a.everyHours + ' hours, never while a stream is live. Numbers come from your local analytics database.', 'line');
+  }
+
+  function loadGrowth() {
+    return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(growthDays)), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (g) { renderAnalytics(lastAnalytics, g); }, function () { renderAnalytics(lastAnalytics, null); });
   }
 
   function render(s) {
@@ -207,7 +330,13 @@
       if (!s) return null;
       render(s);
       return fetch('/api/analytics', { credentials: 'same-origin', cache: 'no-store' })
-        .then(function (r) { return r.ok ? r.json() : null; }).then(renderAnalytics, function () { renderAnalytics(null); });
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (a) {
+          if (!a) { renderAnalytics(null, null); return null; }
+          return fetch('/api/analytics/growth?days=' + encodeURIComponent(String(growthDays)), { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (g) { renderAnalytics(a, g); }, function () { renderAnalytics(a, null); });
+        }, function () { renderAnalytics(null, null); });
     }).catch(function () {
       document.getElementById('updated').textContent = 'Could not reach the posting monitor; trying again.';
     });

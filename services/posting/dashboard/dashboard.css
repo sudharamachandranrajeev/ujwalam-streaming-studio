@@ -66,6 +66,37 @@ main { padding: 24px 40px; max-width: 1200px; }
 .fill { height: 100%; background: var(--d-accent); transition: width 300ms ease-out; }
 .foot { padding: 0 40px 32px; color: var(--d-dim); font-size: 13px; }
 .top, .result, .foot { max-width: 1200px; }
+/* D540 M4 growth dashboard: range pills, KPI strip, insights, responsive SVG charts and top-post bars. */
+.growth-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.range-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.range-group button { min-width: 54px; padding: 6px 12px; font-size: 13px; }
+.range-group button.on { background: var(--d-accent); color: var(--d-on-accent); border-color: var(--d-accent); }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 16px; margin-bottom: 20px; }
+.kpi { background: var(--d-surface); border: 1px solid var(--d-border); border-radius: var(--d-radius); padding: 16px 20px; }
+.kpi-label { margin: 0 0 6px; font-size: 13px; color: var(--d-dim); }
+.kpi-val { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.2; }
+.kpi-sub { margin: 4px 0 0; font-size: 13px; color: var(--d-dim); }
+.kpi-sub.up { color: var(--d-ok); }
+.kpi-sub.down { color: var(--d-bad); }
+.insights { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.insight { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; }
+.insight-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; background: var(--d-accent); }
+.insight-dot.ok { background: var(--d-ok); }
+.insight-dot.warn { background: var(--d-warn); }
+.insight-dot.info { background: var(--d-accent); }
+.chart-svg { display: block; width: 100%; height: auto; max-height: 240px; }
+.chart-grid { stroke: var(--d-border); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.7; }
+.chart-axis { fill: var(--d-dim); font-size: 11px; font-family: var(--d-font); }
+.chart-dot { cursor: pointer; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 12px; font-size: 13px; color: var(--d-dim); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.bar-list { list-style: none; margin: 0; padding: 0; }
+.bar-row { padding: 10px 0; border-top: 1px solid var(--d-border); }
+.bar-row:first-child { border-top: none; padding-top: 0; }
+.bar-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 6px; }
+.bar-left { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0; }
+.bar-right { display: flex; align-items: center; gap: 10px; flex: none; }
 /* Narrow windows: less side padding, so the cards keep their full width and nothing runs off the right edge. */
 @media (max-width: 640px) {
   .top { padding: 20px 16px 8px; }
@@ -77,4 +108,5 @@ main { padding: 24px 40px; max-width: 1200px; }
   .foot { padding: 0 16px 24px; }
   .actions { width: 100%; }
   .actions button { flex: 1 1 0; min-width: 0; }
+  .kpi-grid { grid-template-columns: 1fr; }
 }

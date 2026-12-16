@@ -34,6 +34,7 @@ import { LEDGER_NAME, POSTING_FLAG, postId } from './index.mjs';
 import { postingStatus } from './posting-status.mjs';
 import { pidAliveOs, readOwner } from './monitor-owner.mjs';
 import { PRUNE_MS, cleanTask, reconcileTask } from '../studio-ui/tasks.mjs';
+import { parseDays } from './analytics-growth.mjs';
 
 export const DASH_NAME = 'dashboard.json';
 export const TOKEN_HEADER = 'x-ujwalam-token';
@@ -60,6 +61,7 @@ const STATIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dash
 const STATIC = Object.freeze({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
+  '/charts.js': ['charts.js', 'text/javascript; charset=utf-8'],
   '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
   '/poller.js': ['poller.js', 'text/javascript; charset=utf-8'],
 });
@@ -252,7 +254,7 @@ export function dashboardState(dataDir, { nowMs = Date.now(), view = {}, flagOn 
  * -> { start() -> Promise<{ port }>, stop() -> Promise, handler(req, res), link() (a fresh one-time link), token, port,
  *      refreshCode() (what the timer runs) }
  */
-export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, analytics = null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
+export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn = () => true, rules = () => null, analytics = null, growth = null, nowMs = Date.now, log = () => {}, random = (n) => randomBytes(n), staticDir = STATIC_DIR,
   timers = globalThis, alive = pidAliveOs }) {
   const token = random(32).toString('hex');
   // link codes, newest last: { code, at }; each valid until its own at + CODE_TTL_MS, removed when used
@@ -398,6 +400,12 @@ export function createDashboard({ dataDir, view = () => ({}), liveStatus, flagOn
         // D540 M3: the analytics collector's status per platform (state, last read, latest totals). Read only.
         if (typeof analytics !== 'function') return json(res, 404, { error: 'analytics-off' });
         try { return json(res, 200, analytics()); } catch { return json(res, 500, { error: 'analytics-unavailable' }); }
+      }
+      if (req.method === 'GET' && route === '/api/analytics/growth') {
+        // D540 M4: windowed growth series, top posts and rule-based insights from analytics-monitor.sqlite. Read only.
+        if (typeof growth !== 'function') return json(res, 404, { error: 'analytics-off' });
+        const days = parseDays(url.searchParams.get('days'));
+        try { return json(res, 200, growth({ days, nowMs: nowMs(), titleOf: title })); } catch { return json(res, 500, { error: 'growth-unavailable' }); }
       }
       if (req.method === 'POST' && route.startsWith('/api/')) {
         const origin = req.headers.origin;

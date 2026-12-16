@@ -355,7 +355,9 @@ export async function main(argv = process.argv.slice(2)) {
   const { createRulesSource } = await import('./auto-post.mjs');
   const rulesSrc = createRulesSource({ dataDir });
   dash = createDashboard({ dataDir, log, view: monitor.view, liveStatus: monitor.liveStatus, flagOn: (n) => { try { return flags.isOn(n); } catch { return false; } },
-    rules: () => { try { return rulesSrc.get(); } catch { return null; } }, analytics: collector ? () => collector.view() : null });
+    rules: () => { try { return rulesSrc.get(); } catch { return null; } },
+    analytics: collector ? () => collector.view() : null,
+    growth: collector ? (opts) => collector.growth(opts) : null });
   try { await dash.start(); dashUp = true; } catch (e) { log(`posting monitor: the dashboard did not start (${String(e?.code ?? 'error')}); Open dashboard opens Ujwalam`); }
   void monitor.done.then(() => { dashUp = false; return dash.stop(); });
   if (a.tray) {
