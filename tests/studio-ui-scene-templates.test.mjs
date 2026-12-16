@@ -66,9 +66,10 @@ async function setup({ targets = TARGETS } = {}) {
   const host = { describe: () => ({ kind: 'host', available: true }), call: async (m, p) => {
     if (m === 'host.status') return { live: state.live };
     if (m === 'outputs.status') return {};
+    if (m === 'overlay.status') return {}; // a read the apply makes (overlay layers), not a write
     if (m === 'capture.listTargets') { if (!targets) throw new Error('unknown method'); return targets; }
     if (state.fail) throw new Error('host says no');
-    calls.push([m, p.scene?.id ?? p.scene, p.layer, p.scene?.canvas]);
+    calls.push([m, p?.scene?.id ?? p?.scene, p?.layer, p?.scene?.canvas]);
     return {};
   } };
   const flags = createFlags({ dataDir: dir }); // scene-builder is not switched on here: scenarios need no flag
@@ -116,7 +117,8 @@ test('scenario routes: list, no flag needed, dry run in plain words, live lock, 
     assert.equal((await t.post('/build', { template: 'gameplay' })).body.error, 'live-locked');
     t.state.live = false;
 
-    // dry run: a plan with one new scene (H and V), nothing written, nothing sent
+    // dry run: a plan with one new scene (H and V), nothing written, nothing sent (counted from right before the build)
+    t.calls.length = 0;
     r = await t.post('/build', { template: 'gameplay' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.name, 'Gameplay');
@@ -125,8 +127,7 @@ test('scenario routes: list, no flag needed, dry run in plain words, live lock, 
     assert.match(r.body.words[0], /^Adds one new scene "Gameplay" \(H and V, \d+ layers\)\. Your other scenes, layers, devices and settings stay as they are\.$/);
     assert.equal(r.body.words.filter((w) => /^(H|V): /.test(w)).length, r.body.diff.adds.layers.length);
     assert.deepEqual(t.disk(), JSON.parse(JSON.stringify(t.doc)), 'a build writes nothing');
-    // only scene and layer writes count: the status poll, voice sync and data watcher also call the host (D539 rule 5)
-    assert.equal(t.calls.filter(([m]) => /^(scenes|layers)\./.test(m)).length, 0, 'a build sends nothing to the host');
+    assert.equal(t.calls.length, 0, 'a build sends nothing to the host');
 
     // apply while live: refused; a host refusal saves nothing and keeps the build
     t.state.live = true;
