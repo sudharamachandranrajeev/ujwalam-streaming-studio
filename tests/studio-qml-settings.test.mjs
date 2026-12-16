@@ -905,7 +905,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
       writeFileSync(path.join(dataDir, 'logs', 'studio-now.log'), 'y'.repeat(100));
     };
     const wait = Array(5).fill('settings-page:Storage');
-    const { p, dataDir } = await probe(['settings-open', ...wait, 'click:storageClear:logs', ...wait.slice(0, 3)], 9000, {}, prepare);
+    const { p, dataDir } = await probe(['settings-open', ...wait, 'click:storageClear:logs', ...wait.slice(0, 3)], 9000, { UJWALAM_STUDIO_PROBE_STEP_MS: '700' }, prepare);
     assert.equal(node(p, 'settingsPage:Storage').visible, true);
     for (const id of ['recordings', 'replays', 'clips', 'runs', 'intermediates', 'packages', 'snapwork', 'versions', 'setup', 'logs', 'caches', 'backups', 'models']) assert.equal(node(p, `storageRow:${id}`).visible, true, id);
     assert.equal(node(p, 'storageClear:models').visible, false, 'models are never offered');

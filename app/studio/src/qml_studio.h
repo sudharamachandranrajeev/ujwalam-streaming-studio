@@ -49,6 +49,8 @@ public:
 	bool shot(const QString &png) const;
 	// Tests: no API request of the screens is on the way (QmlApi::inFlight() == 0).
 	bool probeIdle() const;
+	// Tests: initial status + flags bootstrap finished.
+	bool probeStartupDone() const;
 
 private:
 	ApiClient *api_;

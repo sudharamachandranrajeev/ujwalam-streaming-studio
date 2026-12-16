@@ -104,11 +104,12 @@ export function loopbackListener({ timeoutMs = LOOPBACK_TIMEOUT_MS, signal, port
   let server; let server6 = null;
   // alsoV6 (D444): the same handler also on [::1]:<port>, so a browser that resolves `localhost` to ::1 reaches it. Still
   // loopback only; if this PC has no IPv6 loopback the extra listener is skipped.
-  const closeAll = () => { try { server.close(); } catch { /* already closing */ } try { server6?.close(); } catch { /* already closing */ } };
+  let timer = null;
+  const closeAll = () => { if (timer) { clearTimeout(timer); timer = null; } try { server.close(); } catch { /* already closing */ } try { server6?.close(); } catch { /* already closing */ } };
   const result = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { closeAll(); reject(new OAuthError('oauth-timeout', 'no redirect received in time')); }, timeoutMs);
+    timer = setTimeout(() => { closeAll(); reject(new OAuthError('oauth-timeout', 'no redirect received in time')); }, timeoutMs);
     // signal (optional): the caller gave up (a cancelled sign-in); the listener closes at once instead of waiting.
-    signal?.addEventListener('abort', () => { clearTimeout(timer); closeAll(); reject(new OAuthError('oauth-cancelled', 'sign-in cancelled')); }, { once: true });
+    signal?.addEventListener('abort', () => { closeAll(); reject(new OAuthError('oauth-cancelled', 'sign-in cancelled')); }, { once: true });
     server = createServer((req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1');
       if (u.pathname !== '/') { res.writeHead(404).end(); return; }
@@ -116,7 +117,6 @@ export function loopbackListener({ timeoutMs = LOOPBACK_TIMEOUT_MS, signal, port
       const err = u.searchParams.get('error');
       res.end(err ? '<html><body>Sign-in was not completed. You can close this tab.</body></html>'
         : '<html><body>Signed in. You can close this tab and return to Ujwalam.</body></html>');
-      clearTimeout(timer);
       closeAll();
       if (err) { reject(new OAuthError('oauth-denied', err)); return; }
       const code = u.searchParams.get('code');
@@ -124,13 +124,13 @@ export function loopbackListener({ timeoutMs = LOOPBACK_TIMEOUT_MS, signal, port
       if (!code || !state) { reject(new OAuthError('oauth-bad-redirect', 'missing code or state')); return; }
       resolve({ code, state });
     });
-    server.on('error', (e) => { clearTimeout(timer); reject(new OAuthError('oauth-listener-failed', e.message)); });
+    server.on('error', (e) => { closeAll(); reject(new OAuthError('oauth-listener-failed', e.message)); });
   });
   result.catch(() => {}); // a cancel or time-out before the caller awaits it is not an unhandled rejection
   const ready = new Promise((resolve, reject) => {
     server.listen(listenPort, '127.0.0.1', () => {
       const { port } = server.address();
-      const done = () => resolve({ port, redirectUri: `http://127.0.0.1:${port}/`, result });
+      const done = () => resolve({ port, redirectUri: `http://127.0.0.1:${port}/`, result, close: closeAll });
       if (!alsoV6) { done(); return; }
       server6 = createServer(server.listeners('request')[0]);
       server6.once('error', () => { server6 = null; done(); });
@@ -170,12 +170,17 @@ export function createYoutubeAuth(opts = {}) {
   async function signIn({ signal } = {}) {
     const { id: clientId, secret: clientSecret } = await clientCreds();
     if (signal?.aborted) throw new OAuthError('oauth-cancelled', 'sign-in cancelled');
-    const { port, redirectUri, result } = await loopbackListener({ signal });
+    const { port, redirectUri, result, close } = await loopbackListener({ signal });
     const { verifier, challenge, state } = makePkce();
     const scope = scopeNow();
     const url = authUrl({ clientId, redirectUri, challenge, state, scope, base: endpoints.authUrl });
-    if (typeof opts.browserOpen !== 'function') throw new OAuthError('oauth-no-browser-opener', 'opts.browserOpen is required');
-    await opts.browserOpen(url);
+    try {
+      if (typeof opts.browserOpen !== 'function') throw new OAuthError('oauth-no-browser-opener', 'opts.browserOpen is required');
+      await opts.browserOpen(url);
+    } catch (e) {
+      close();
+      throw e;
+    }
     const { code, state: gotState } = await result;
     if (gotState !== state) throw new OAuthError('oauth-state-mismatch', 'the redirect state did not match (possible interference)');
     const tok = await tokenRequest(endpoints.tokenUrl, {

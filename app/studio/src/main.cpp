@@ -283,29 +283,38 @@ static void afterReveal(QApplication &app, QmlStudio &studio, QmlStudio::Mode mo
 {
 	{ // (the body of the old login callback, unchanged)
 		if (mode == QmlStudio::Mode::Probe) {
-			// Actions: the first at 2.5 s (after the first loads and a status poll), then 700 ms apart. Each one also waits
-			// until no API request of the screens is on the way, and the probe is read at UJWALAM_STUDIO_PROBE_MS or later,
-			// once every action ran (700 ms after the last) and the requests settled. Fixed times alone raced under load
-			// (full CI, 2026-11-13): a page's first load or a Save's write was still on the way.
+			// Event-driven probe scheduling: wait until initial status+flags bootstrap completes (or 2.5 s fallback)
+			// and requests settle (3 consecutive idle 50 ms ticks), then run each action once idle settles for 200 ms
+			// (4 consecutive idle ticks, >= 150 ms after the previous action). When actions were given (and
+			// UJWALAM_STUDIO_PROBE_HOLD!=1), read as soon as all actions settle instead of sleeping until probeMs.
 			// Read at the latest 15 s after UJWALAM_STUDIO_PROBE_MS (the tests stop the shell at 40 s), never after 60 s.
 			struct Run {
 				QStringList todo;
 				QJsonArray actions;
-				qint64 nextAt = 2500;
+				bool hadActions = false;
+				bool holdToReadAt = false;
+				qint64 earliestNext = 150;
+				int idleTicks = 0;
 			};
 			auto run = std::make_shared<Run>();
 			for (const QString &a : qEnvironmentVariable("UJWALAM_STUDIO_PROBE_ACTIONS").split(QLatin1Char(','), Qt::SkipEmptyParts).mid(0, 60))
 				run->todo.append(a.trimmed());
+			run->hadActions = !run->todo.isEmpty();
+			run->holdToReadAt = !run->hadActions || qEnvironmentVariable("UJWALAM_STUDIO_PROBE_HOLD") == QLatin1String("1");
+			const int stepMs = std::clamp(qEnvironmentVariableIntValue("UJWALAM_STUDIO_PROBE_STEP_MS") > 0 ? qEnvironmentVariableIntValue("UJWALAM_STUDIO_PROBE_STEP_MS") : 150, 50, 2000);
 			const qint64 readAt = std::min(probeMs, 60000), lastAt = std::min<qint64>(readAt + 15000, 60000);
 			auto clock = std::make_shared<QElapsedTimer>();
 			clock->start();
 			auto *tick = new QTimer(&app);
 			tick->setInterval(50);
-			QObject::connect(tick, &QTimer::timeout, &app, [&app, &studio, run, clock, tick, readAt, lastAt]() {
+			QObject::connect(tick, &QTimer::timeout, &app, [&app, &studio, run, clock, tick, readAt, lastAt, stepMs]() {
 				const qint64 now = clock->elapsed();
 				const bool idle = studio.probeIdle();
+				run->idleTicks = idle ? (run->idleTicks + 1) : 0;
 				if (!run->todo.isEmpty() && now < lastAt) {
-					if (now >= run->nextAt && idle) {
+					const bool readyForFirst = run->actions.isEmpty() ? (studio.probeStartupDone() || now >= 2500) : true;
+					const int needTicks = run->actions.isEmpty() ? 3 : 4;
+					if (readyForFirst && now >= run->earliestNext && run->idleTicks >= needTicks) {
 						const QString a = run->todo.takeFirst();
 						bool ok = false;
 						{
@@ -313,11 +322,14 @@ static void afterReveal(QApplication &app, QmlStudio &studio, QmlStudio::Mode mo
 							ok = studio.probeAction(a);
 						}
 						run->actions.append(QJsonObject{{QStringLiteral("action"), shownProbeAction(a)}, {QStringLiteral("done"), ok}});
-						run->nextAt = clock->elapsed() + 700;
+						run->idleTicks = 0;
+						run->earliestNext = clock->elapsed() + stepMs;
 					}
 					return;
 				}
-				if (now < lastAt && (now < readAt || now < run->nextAt || !idle))
+				const bool settled = now >= run->earliestNext && run->idleTicks >= 4;
+				const bool waitForReadAt = run->holdToReadAt && now < readAt;
+				if (now < lastAt && (waitForReadAt || !settled))
 					return;
 				tick->stop();
 				QJsonObject o = studio.probe();

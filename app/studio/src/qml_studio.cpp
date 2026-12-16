@@ -644,6 +644,7 @@ bool QmlStudio::probeAction(const QString &action)
 }
 
 bool QmlStudio::probeIdle() const { return !qapi_ || qapi_->inFlight() == 0; }
+bool QmlStudio::probeStartupDone() const { return qapi_ && qapi_->startupDone(); }
 
 bool QmlStudio::shot(const QString &png) const
 {

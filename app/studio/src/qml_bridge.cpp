@@ -67,6 +67,10 @@ void QmlApi::get(const QString &route, const QJSValue &done)
 		else if (route == QLatin1String("ui/api/flags"))
 			startupclock::finishOnce("flags");
 		reply(route, done, ok, b, e);
+		if (route == QLatin1String("ui/api/status"))
+			gotStatus_ = true;
+		else if (route == QLatin1String("ui/api/flags"))
+			gotFlags_ = true;
 	});
 }
 

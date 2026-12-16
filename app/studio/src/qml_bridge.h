@@ -62,12 +62,16 @@ public:
 	Q_INVOKABLE int guideHintMs() const;
 	// Requests sent and not answered yet (the headless probe waits for 0 before its next action and before it reads).
 	int inFlight() const { return inFlight_; }
+	// Initial bootstrap completed: both ui/api/status and ui/api/flags have answered at least once.
+	bool startupDone() const { return gotStatus_ && gotFlags_; }
 
 private:
 	void reply(const QString &what, QJSValue done, bool ok, const QJsonObject &body, const QString &err);
 	ApiClient *api_;
 	QJSEngine *engine_;
 	int inFlight_ = 0;
+	bool gotStatus_ = false;
+	bool gotFlags_ = false;
 };
 
 // Theme: the current pack's tokens, read through theme.h (so a pack that leaves a part out falls back the same way).
