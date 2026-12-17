@@ -145,6 +145,7 @@ import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { createAutoTheme } from './auto-theme.mjs';
+import { createPackStinger } from './theme-pack-stinger.mjs'; // D523 TP3 clips
 import { createOverlayPreviewRoutes } from './overlay-preview-routes.mjs';
 import { createWordSlamRoutes } from './word-slam-routes.mjs';
 import { createLuckyDrawRoutes } from './lucky-draw-routes.mjs';
@@ -1694,6 +1695,11 @@ export function createStudioServer(opts) {
       let t = want[hid.toLowerCase()];
       if (tr1 && hid.toLowerCase() === 'v' && t?.mirror === true) t = want.h;
       if (mv && !refused(hid, mv)) t = mv;
+      // D523 TP3 clips (flag theme-pack-clips): the live theme pack's stinger replaces the canvas's transition and Move
+      // while that pack is on air; the random mix and a scene's own transition still win. None ready: as before.
+      let pk = null;
+      if (on && packStinger) { try { pk = packStinger.want(hid.toLowerCase()); } catch { pk = null; } }
+      if (pk && !refused(hid, pk)) t = pk;
       const sid = activeOf(hid);
       // D517 L1: "Random from the ones ticked" (Settings > Transition looks): the pick plays instead of the canvas's own
       // and Move's (the user chose the mix). A pick the engine refuses plays a 500 ms fade at once and is left out of the
@@ -2277,6 +2283,8 @@ export function createStudioServer(opts) {
     host, isLive: () => live === true, json, log, ...(opts.plugins ?? {}) });
   // MV1 (D515): Settings > Scenes Move layers between scenes (move-layers.mjs); transitionSync asks it what to run
   const moveLayers = createMoveLayers({ host, flags, dataDir: opts.dataDir, json, log });
+  const packStinger = typeof opts.dataDir === 'string' && opts.dataDir && opts.packStinger !== false
+    ? createPackStinger({ flags, dataDir: opts.dataDir, looksDir: userLooksDir(opts.dataDir), log, ...(opts.packStinger ?? {}) }) : null;
   // D518 Ask AI: the user's own signed-in AI tools, local model fallback; suggestions only, Apply is the user's click
   const assistantRoutes = typeof opts.dataDir === 'string' ? createAssistantRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, log,
     apiTokens: () => [launchKey, ...sessions.keys(), ...[...sessions.values()].map((v) => v.csrf)],

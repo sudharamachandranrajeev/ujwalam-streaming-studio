@@ -1,0 +1,32 @@
+{
+  "id": "theme-pack-stinger",
+  "version": "0.1.0",
+  "category": "scenes-packages",
+  "family": "transitions",
+  "name": "Theme pack stinger",
+  "description": "D523 TP3 clips: while a theme pack is the live overlay theme and flag theme-pack-clips is on, the pack's stinger is the scene transition on both canvases (a scene's own transition and the random look mix still win). Made on this PC by tools/theme-pack-convert.mjs --prepare from a window [inMs, outMs] of a full-frame pack clip with alpha fades (H 1920x1080, V the centre 9:16 crop); pointMs is checked on the made file to fall where every pixel is opaque. Presets name the pack and clip; the window lives in data/theme-packs/<theme>.json. Only clips with no words, numbers or colour codes drawn in them are bound.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["theme", "clip", "pointMs", "durationMs"],
+      "properties": {
+        "theme": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "clip": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "pointMs": { "type": "integer", "minimum": 100, "maximum": 4000 },
+        "durationMs": { "type": "integer", "minimum": 300, "maximum": 4000 }
+      }
+    },
+    "defaults": { "pointMs": 600, "durationMs": 1000 },
+    "safeRanges": { "pointMs": [200, 1500], "durationMs": [500, 2000] }
+  },
+  "canvases": ["H", "V"],
+  "themeTokens": [],
+  "durationMs": 1000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "native-shader",
+  "planSection": "4.7"
+}

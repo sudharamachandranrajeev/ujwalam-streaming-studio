@@ -17,6 +17,7 @@
   // no limits on hold and max: the legacy page has none and no guard or rule needs one (any finite number, as legacy)
   var LIMITS = {};
   var NAME_MAX = 22;
+  var TAIL_MAX = 24; // the longest closing phrase kept on one line: about 230 px at the card's 22 px body text
   var IMAGE_URL_RE = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
   var PLACES = ['under', 'beside'];
   var LOOK_MAX_AGE = 2000;
@@ -68,6 +69,16 @@
     }
   }
 
+  /** True when a plate colour token (#rgb or #rrggbb) is dark: the sentence then takes the light ink token (a theme pack
+   * with a dark plate, D523), else the plate keeps its dark ink as before. Anything unreadable counts as light. */
+  function plateIsDark(value) {
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value || '').trim());
+    if (!m) return false;
+    var h = m[1].length === 3 ? m[1].replace(/(.)/g, '$1$1') : m[1];
+    var lin = function (i) { var c = parseInt(h.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4) < 0.18;
+  }
+
   /** The looks answer for one page: refresh() at most once per alert, an answer kept for LOOK_MAX_AGE ms. */
   function createLookClient(page, fetchFn, now) {
     var look = null, at = -Infinity, busy = false;
@@ -110,12 +121,22 @@
     }
     function lineOf(parts) {
       var line = el('p', 'rp-alert__line');
-      parts.forEach(function (n) {
-        if (typeof n === 'string') line.appendChild(doc.createTextNode(n));
-        else if (n && typeof n.chip === 'string') line.appendChild(chip(n.chip));
-        else if (n && typeof n.name === 'string') { var s = el('strong'); s.textContent = n.name; line.appendChild(s); }
+      var who = null; // a platform chip and the name after it never break apart
+      parts.forEach(function (n, i) {
+        if (typeof n === 'string' && i === parts.length - 1 && n.length <= TAIL_MAX) {
+          // a short closing phrase ("a Tier 1 subscription!") stays on one line instead of leaving one word behind
+          // the space before it stays outside, so the line may still break between the name and the phrase
+          var lead = n.length - n.replace(/^\s+/, '').length;
+          if (lead) line.appendChild(doc.createTextNode(n.slice(0, lead)));
+          var tail = el('span', 'ujw-tail'); tail.textContent = n.slice(lead); line.appendChild(tail);
+        } else if (typeof n === 'string') (who && n === ' ' ? who : line).appendChild(doc.createTextNode(n));
+        else if (n && typeof n.chip === 'string') { who = el('span', 'ujw-who'); who.appendChild(chip(n.chip)); line.appendChild(who); }
+        else if (n && typeof n.name === 'string') { var s = el('strong'); s.textContent = n.name; (who || line).appendChild(s); who = null; }
       });
       return line;
+    }
+    function plateDark() {
+      try { return plateIsDark(win.getComputedStyle(doc.documentElement).getPropertyValue('--plate-bone')); } catch (e) { return false; }
     }
     function leave(card) {
       if (card.classList.contains('is-leaving')) return;
@@ -131,6 +152,7 @@
       var g = graphicFor(look, type);
       var card = el('div', 'rp-alert' + (g ? ' ujw-alert--graphic ujw-place-' + g.place : ''));
       card.setAttribute('data-type', type);
+      if (plateDark()) card.classList.add('ujw-plate-dark'); // read per alert: the theme may change while live
       if (g) {
         var box = el('div', 'ujw-alert__graphic');
         var img = el('img');
@@ -169,7 +191,7 @@
   }
 
   root.UjwAlerts = { TYPES: TYPES, GRAPHIC_TYPES: GRAPHIC_TYPES, SHIPPED: SHIPPED, LIMITS: LIMITS, NAME_MAX: NAME_MAX, LOOK_MAX_AGE: LOOK_MAX_AGE,
-    optionsFrom: optionsFrom, resolveOptions: resolveOptions, shows: shows, graphicFor: graphicFor, capName: capName, sentence: sentence,
+    optionsFrom: optionsFrom, resolveOptions: resolveOptions, shows: shows, graphicFor: graphicFor, capName: capName, plateIsDark: plateIsDark, sentence: sentence,
     createLookClient: createLookClient, start: start };
   if (root.document && root.document.getElementById && root.document.getElementById('column')) start(root);
 })(this);

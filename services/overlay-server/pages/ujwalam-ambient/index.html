@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam ambient page (D523 TP3 clips). One browser layer per canvas (H or V, the same page): the live theme pack's
+     ambient loops (embers, dust, a slow grid), covering the canvas. Query: scene=<scene template id>; the loops play
+     only in the scenes the pack lists (never one with the game or a shared screen). Shows nothing while flag
+     theme-pack-clips is off, the theme is a colour-only theme, or the scene is not listed. Loops were measured under the flash limit (tools/theme-pack-convert.mjs --check);
+     a theme change cross-fades over 1.2 s. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ambient</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #stage { position: absolute; inset: 0; pointer-events: none; }
+  .set { position: absolute; inset: 0; opacity: 0; transition: opacity 1200ms ease-in-out; }
+  .set.is-in { opacity: 1; }
+  .loop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: var(--loop-opacity, .5); }
+</style>
+</head>
+<body>
+<div id="stage" aria-hidden="true"></div>
+<script src="ambient.js"></script>
+<script>
+  (function () {
+    'use strict';
+    UjwAmbient.run(document.getElementById('stage'), document, window, UjwAmbient.parseScene(location.search));
+  })();
+</script>
+</body>
+</html>

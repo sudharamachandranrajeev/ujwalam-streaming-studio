@@ -205,7 +205,9 @@ describe('each port reads its look at the next play (at most once per play) and 
     const img = card.children[0].children[0];
     assert.equal(img.tagName, 'img');
     assert.equal(img.src, '/_ujwalam/element-images/pic-1.png');
-    const strong = card.children[1].children[0].children.find((c) => c.tagName === 'strong');
+    // the name sits with its platform chip in one span that never breaks (D523)
+    const who = card.children[1].children[0].children.find((c) => c.className === 'ujw-who');
+    const strong = who.children.find((c) => c.tagName === 'strong');
     assert.equal(strong.textContent.length, 22);
     assert.ok(strong.textContent.startsWith('<b>'), 'the name is plain text');
     assert.equal(card.children[1].children[0].children.some((c) => c.tagName === 'b'), false, 'no element made from a name');

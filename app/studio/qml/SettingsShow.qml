@@ -217,6 +217,11 @@ Column {
             text: "Geiger Bunker theme"
             hint: "Rusted riveted steel, hazard amber, radioactive green and cyan edge light. Off: not offered and never picked."
         }
+        FeatureSwitch {
+            box: show.box; fid: "theme-pack-clips"
+            text: "Theme pack clips"
+            hint: "With a pack theme on stream, elements also play the pack's animated plates, scene switches use the pack's stinger and the Ambient page shows its background motion. Needs the pack clips made on this PC; anything missing keeps the shared look."
+        }
         PickBox {
             objectName: "streamThemePick"
             width: Math.min(parent.width, 480)

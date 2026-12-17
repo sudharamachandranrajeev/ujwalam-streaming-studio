@@ -1,0 +1,15 @@
+{
+  "id": "theme-pack-stinger-solar-panels",
+  "version": "0.1.0",
+  "function": "theme-pack-stinger",
+  "functionVersion": "^0.1.0",
+  "name": "Stinger: Solar Obsidian panels",
+  "params": { "theme": "solar-obsidian", "clip": "obsidian-panels-closing-transition", "pointMs": 600, "durationMs": 1250 },
+  "themeOverrides": {},
+  "family": "transitions",
+  "tags": { "motion": "slide", "intensity": "medium", "mood": "tactical", "colourUse": "multi", "flashes": "low" },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": ["stinger-synthwave-sweep"]
+}

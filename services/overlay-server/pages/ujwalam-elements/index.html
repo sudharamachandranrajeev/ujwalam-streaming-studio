@@ -4,7 +4,10 @@
      Draws every element the user added for that canvas from /_ujwalam/elements.json (polled every 500 ms; a change in
      the studio shows on the next poll). Shows nothing while flag `elements` is off.
      Colours: theme tokens only (brand/tokens.css). Entrance <= 550 ms, exit <= 350 ms; loops are slow scale or drift
-     (no flashes). Text goes in with textContent only. -->
+     (no flashes). Text goes in with textContent only.
+     D523 TP3 clips: while flag theme-pack-clips is on and a pack theme is live, /_ujwalam/theme-pack.json (polled every
+     2 s) names a pack clip per element kind; that element plays it as its plate or accent. -->
+
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -137,7 +140,9 @@
 
   /* E5: goal bar (count text + a bar that grows; width moves, never a brightness step) */
   .kind-goal-bar .box { flex-direction: column; align-items: stretch; gap: .3em; min-width: 9em; }
+  .kind-goal-bar .box { padding: var(--el-pad, 6px 12px); }
   .kind-goal-bar.shape-box .box { border-radius: var(--el-radius, 12px); }
+  .kind-goal-bar.shape-tag .box { border-left: .2em solid var(--el-accent); }
   .kind-goal-bar.bg-glass .box { background: var(--glass); }
   .kind-goal-bar.bg-solid .box { background: var(--soot, var(--glass)); }
   .colour-platform.kind-goal-bar.pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
@@ -203,6 +208,16 @@
   .c-tr { top: 0; right: 0; border-top-width: var(--el-thick, 6px); border-right-width: var(--el-thick, 6px); }
   .c-bl { bottom: 0; left: 0; border-bottom-width: var(--el-thick, 6px); border-left-width: var(--el-thick, 6px); }
   .c-br { bottom: 0; right: 0; border-bottom-width: var(--el-thick, 6px); border-right-width: var(--el-thick, 6px); }
+
+  /* D523 TP3 clips: the live theme pack's clip. backplate: the clip's drawn area stretched to the box, under the words
+     (the box's own fill steps aside); accent: the clip's own shape beside the words. The clip's own motion is the
+     entrance and exit (trimmed by the server); it never changes brightness on its own beyond the measured clip. */
+  .el.has-pack-clip .box { position: relative; isolation: isolate; }
+  .pack-clip { position: relative; display: inline-block; height: 2.4em; overflow: hidden; flex: none; pointer-events: none; }
+  .pack-clip video { position: absolute; display: block; object-fit: fill; }
+  .pack-clip.role-backplate { position: absolute; inset: 0; width: auto; height: auto; z-index: -1; }
+  .el.pack-backplate .box, .el.pack-backplate .item { background: none !important; border-color: transparent !important; box-shadow: none; }
+  .el.pack-backplate .corner { display: none; }
 
   .sep { display: inline-block; }
   .sep-dot .sep { width: .3em; height: .3em; border-radius: 50%; background: var(--ink); }

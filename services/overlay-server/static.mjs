@@ -23,6 +23,9 @@
 //                                               (opts.brbClip(token) -> path | null; .mp4 only); byte ranges for seeking
 //   /_ujwalam/overlay-themes.css                theme packs TP0 (2026-12-13): checked [data-theme] token blocks (opts.overlayThemesCss)
 //   /_ujwalam/theme.json                        theme packs TP4: the live overlay theme (opts.themeJson); pages follow it
+//   /_ujwalam/theme-pack.json                   D523 TP3 clips: the live pack's element clips, ambient loops and notes
+//                                               (opts.themePackJson); { on: false } while flag theme-pack-clips is off
+//   /_ujwalam/theme-pack-clip/<theme>/<file>    one pack clip the live pack handed out (opts.themePackClip); byte ranges
 //   /_ujwalam/looks.json?page=storm|charge|alerts   D517 L3b: the user's looks for the storm, charge and alert ports
 //                                               (opts.looksJson(page)); any other query is 404
 //   /overlays/chat-storm|chat-charge|alert-box/  L3b: redirected (302) to the repo port, same options
@@ -42,6 +45,7 @@ import path from 'node:path';
 import { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, listKillSounds, overrideDirFor, resolveKillSoundFile } from './kill-sounds.mjs';
 import { ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH } from './element-pops.mjs';
 import { MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH, resolveMascotMediaFile } from './mascots.mjs';
+import { CLIP_PATH, PACK_JSON_PATH } from '../themes/theme-pack-assets.mjs';
 
 export const LOOPBACK = '127.0.0.1';
 
@@ -81,6 +85,9 @@ export const LOOKS_PATH = '/_ujwalam/looks.json';
 export const OVERLAY_THEMES_CSS_PATH = '/_ujwalam/overlay-themes.css';
 /** TP4: the overlay theme the pages show now ({ theme: id | null, source, at, rev }; opts.themeJson). */
 export const THEME_PATH = '/_ujwalam/theme.json';
+/** D523 TP3 clips: the live pack's clips for the pages (opts.themePackJson) and one clip file (opts.themePackClip). */
+export const THEME_PACK_JSON_PATH = PACK_JSON_PATH;
+export const THEME_PACK_CLIP_PATH = CLIP_PATH;
 export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts', 'chat']);
 /** L3b: legacy page folder -> its repo port (old addresses are redirected, D517). */
 export const PORTED_PAGES = Object.freeze({ 'chat-storm': 'ujwalam-chat-storm', 'chat-charge': 'ujwalam-chat-charge', 'alert-box': 'ujwalam-alert-box' });
@@ -168,13 +175,23 @@ export function createStaticServer(opts) {
       : decoded.startsWith(BRB_CLIP_PATH) && typeof opts.brbClip === 'function' ? { prefix: BRB_CLIP_PATH, fn: opts.brbClip, exts: ['.mp4'] }
         // D521 element pops: an imported clip (.webm in the elements library), only by a token the director handed out
         : decoded.startsWith(ELEMENT_POP_FILE_PATH) && typeof opts.elementPopFile === 'function' ? { prefix: ELEMENT_POP_FILE_PATH, fn: opts.elementPopFile, exts: ['.webm'] } : null;
-    if (tokenRoute) {
-      const token = decoded.slice(tokenRoute.prefix.length);
-      if (!/^[a-f0-9]{16}$/.test(token)) return send(res, 404);
+    // D523 TP3 clips: a theme pack clip, only a file the live pack handed out a url for (opts.themePackClip(theme, name)
+    // -> path | null); .webm only, byte ranges for seeking.
+    const packClip = decoded.startsWith(THEME_PACK_CLIP_PATH) && typeof opts.themePackClip === 'function'
+      ? /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-z0-9][a-z0-9._-]{0,90}\.webm)$/.exec(decoded.slice(THEME_PACK_CLIP_PATH.length)) : null;
+    if (decoded.startsWith(THEME_PACK_CLIP_PATH) && !packClip) return send(res, 404);
+    if (tokenRoute || packClip) {
       let real = null;
-      try { real = tokenRoute.fn(token); } catch { real = null; }
+      if (packClip) {
+        try { real = opts.themePackClip(packClip[1], packClip[2]); } catch { real = null; }
+      } else {
+        const token = decoded.slice(tokenRoute.prefix.length);
+        if (!/^[a-f0-9]{16}$/.test(token)) return send(res, 404);
+        try { real = tokenRoute.fn(token); } catch { real = null; }
+      }
+      const exts = packClip ? ['.webm'] : tokenRoute.exts;
       const ext = typeof real === 'string' ? path.extname(real).toLowerCase() : '';
-      const type = tokenRoute.exts.includes(ext) ? REPLAY_MIME[ext] : null;
+      const type = exts.includes(ext) ? REPLAY_MIME[ext] : null;
       if (!type) return send(res, 404);
       let st;
       try { st = statSync(real); } catch { return send(res, 404); }
@@ -234,6 +251,7 @@ export function createStaticServer(opts) {
     const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH || decoded === BRB_PATH || decoded === ELEMENT_POPS_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
     const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson : decoded === THEME_PATH ? opts.themeJson
+      : decoded === THEME_PACK_JSON_PATH && typeof opts.themePackJson === 'function' ? opts.themePackJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
         : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
           : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' })

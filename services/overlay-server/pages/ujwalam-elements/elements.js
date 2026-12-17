@@ -312,8 +312,75 @@
 
   function span(doc, cls, text) { var s = doc.createElement('span'); s.className = cls; s.textContent = text; return s; }
 
-  // Builds the DOM for one element (not yet shown).
-  function build(doc, el) {
+  // D523 TP3 clips: the live theme pack's clip for an element kind, checked ({ url, role, box, trim } or null). The url
+  // must be one of the overlay server's own pack clip paths; numbers are clamped. Pure.
+  var PACK_PATH = '/_ujwalam/theme-pack.json';
+  var PACK_POLL_MS = 2000;
+  function cleanPackClip(c) {
+    if (!c || typeof c !== 'object' || typeof c.url !== 'string' || !/^\/_ujwalam\/theme-pack-clip\/[a-z0-9-]{1,40}\/[a-z0-9][a-z0-9._-]{0,90}\.webm$/.test(c.url)) return null;
+    if (c.role !== 'backplate' && c.role !== 'accent') return null;
+    var n = function (v, lo, hi, d) { return typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+    var b = Array.isArray(c.box) && c.box.length === 4 ? c.box.map(function (v) { return n(v, 0, 1, 0); }) : [0, 0, 1, 1];
+    if (!(b[2] > 0.01 && b[3] > 0.01)) b = [0, 0, 1, 1];
+    var start = n(c.startMs, 0, 60000, 0), hold = n(c.holdMs, start, 60000, start), from = n(c.exitFromMs, hold, 60000, hold), end = n(c.endMs, from, 60000, from);
+    return { url: c.url, role: c.role, box: b, opacity: n(c.opacity, 0.05, 1, 1), startMs: start, holdMs: hold, exitFromMs: from, endMs: end,
+      enterRate: n(c.enterRate, 1, 16, 1), exitRate: n(c.exitRate, 1, 16, 1) };
+  }
+  function packClipsOf(json) {
+    var out = {};
+    if (!json || json.on !== true || !json.elements || typeof json.elements !== 'object') return out;
+    KINDS.forEach(function (k) { var c = cleanPackClip(json.elements[k]); if (c) out[k] = c; });
+    return out;
+  }
+
+  // Plays a bound clip's entrance part sped up, holds its full frame while the element is up, plays the exit part on
+  // the way out (the server's trims keep both inside the entrance and exit limits). video: a muted <video>.
+  function packPlayer(video, c, win) {
+    var stopAt = null, raf = null;
+    function watch() {
+      raf = null;
+      if (stopAt === null) return;
+      if (video.currentTime * 1000 >= stopAt) { video.pause(); try { video.currentTime = stopAt / 1000; } catch (e) { /* not seekable yet */ } stopAt = null; return; }
+      raf = win.requestAnimationFrame(watch);
+    }
+    function playPart(fromMs, toMs, rate) {
+      stopAt = toMs;
+      try { video.currentTime = fromMs / 1000; } catch (e) { /* not loaded yet: plays from where it is */ }
+      video.playbackRate = rate;
+      var p = video.play();
+      if (p && typeof p.catch === 'function') p.catch(function () { /* autoplay refused: the still frame stays */ });
+      if (raf === null) raf = win.requestAnimationFrame(watch);
+    }
+    return {
+      enter: function () { playPart(c.startMs, c.holdMs, c.enterRate); },
+      leave: function () { playPart(c.exitFromMs, c.endMs, c.exitRate); },
+      stopAt: function () { return stopAt; }
+    };
+  }
+
+  // The clip box: the clip's drawn area (box fractions) stretched to the element box (backplate), or its own shape
+  // beside the words (accent, 2.4 em high).
+  function packClipNode(doc, c) {
+    var wrap = doc.createElement('span');
+    wrap.className = 'pack-clip role-' + c.role;
+    wrap.style.opacity = String(c.opacity);
+    if (c.role === 'accent') wrap.style.width = (2.4 * (c.box[2] * 16) / (c.box[3] * 9)).toFixed(3) + 'em';
+    var v = doc.createElement('video');
+    v.muted = true;
+    v.setAttribute('muted', '');
+    v.setAttribute('playsinline', '');
+    v.setAttribute('preload', 'auto');
+    v.setAttribute('src', c.url);
+    v.style.width = (100 / c.box[2]).toFixed(3) + '%';
+    v.style.height = (100 / c.box[3]).toFixed(3) + '%';
+    v.style.left = (-100 * c.box[0] / c.box[2]).toFixed(3) + '%';
+    v.style.top = (-100 * c.box[1] / c.box[3]).toFixed(3) + '%';
+    wrap.appendChild(v);
+    return wrap;
+  }
+
+  // Builds the DOM for one element (not yet shown). clip: the pack clip for its kind (or none).
+  function build(doc, el, clip, win) {
     var node = doc.createElement('div');
     node.setAttribute('data-id', el.id);
     applyStyle(node, el);
@@ -330,6 +397,12 @@
     node.appendChild(box);
     // the graphic sits inside the box: the same entrance and exit motion as the words, no shift when it appears
     if (gimg) box.appendChild(gimg);
+    if (clip) {
+      var pc = packClipNode(doc, clip);
+      node.classList.add('has-pack-clip', 'pack-' + clip.role);
+      box.appendChild(pc);
+      if (win && typeof win.requestAnimationFrame === 'function') node.ujwPack = packPlayer(pc.firstChild, clip, win);
+    }
     if (el.kind === 'text-label') {
       if (el.platform) node.classList.add('pf-' + el.platform);
       var t = doc.createElement('span');
@@ -512,16 +585,20 @@
     var on = el.visible !== false;
     if (on === node.classList.contains('is-in')) return;
     if (on) { node.classList.remove('is-leaving'); node.classList.add('is-in'); } else { node.classList.remove('is-in'); node.classList.add('is-leaving'); }
+    if (node.ujwPack) { if (on) node.ujwPack.enter(); else node.ujwPack.leave(); }
   }
 
   // The renderer: keeps the drawn elements in step with the documents it is given.
   function createRenderer(stage, doc, win) {
     var live = {}; // id -> { node, key, exitMs }
+    var clips = {}; // kind -> pack clip (D523 TP3 clips)
+    var lastDoc = null;
     function remove(id) {
       var r = live[id];
       delete live[id];
       r.node.classList.remove('is-in');
       r.node.classList.add('is-leaving');
+      if (r.node.ujwPack) r.node.ujwPack.leave();
       win.setTimeout(function () { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); }, r.exitMs + 50);
     }
     function apply(json) {
@@ -533,11 +610,12 @@
       var seen = {};
       list.forEach(function (el) {
         seen[el.id] = true;
-        var key = shapeKey(el);
+        var clip = clips[el.kind] || null;
+        var key = shapeKey(el) + '|' + (clip ? JSON.stringify(clip) : '');
         var r = live[el.id];
         if (r && r.key === key) { update(r.node, el); showRotate(r.node, el); showVisible(r.node, el); return; }
         if (r) remove(el.id);
-        var node = build(doc, el);
+        var node = build(doc, el, clip, win);
         stage.appendChild(node);
         live[el.id] = { node: node, key: key, exitMs: el.style.exitMs };
         showRotate(node, el);
@@ -545,9 +623,18 @@
         showVisible(node, el);
       });
       Object.keys(live).forEach(function (id) { if (!seen[id]) remove(id); });
+      lastDoc = json;
       return list.length;
     }
-    return { apply: apply, count: function () { return Object.keys(live).length; } };
+    // A new pack (theme change, switch flipped): the elements it touches are built again with the next document.
+    function setPack(json) {
+      var next = packClipsOf(json);
+      if (JSON.stringify(next) === JSON.stringify(clips)) return false;
+      clips = next;
+      if (lastDoc) apply(lastDoc);
+      return true;
+    }
+    return { apply: apply, setPack: setPack, count: function () { return Object.keys(live).length; } };
   }
 
   // canvas from the page query: h or v, else null (nothing is drawn).
@@ -569,12 +656,19 @@
         .then(function (j) { if (j) r.apply(j); })
         .catch(function () { /* keep what is shown */ });
     }
-    tick();
-    return { renderer: r, timer: win.setInterval(tick, intervalMs || POLL_MS) };
+    function packTick() {
+      win.fetch(PACK_PATH, { cache: 'no-store' })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (j) { if (j) r.setPack(j); })
+        .catch(function () { /* keep the pack that is shown */ });
+    }
+    tick(); // the elements first; a pack that arrives later rebuilds only the elements it touches
+    packTick();
+    return { renderer: r, timer: win.setInterval(tick, intervalMs || POLL_MS), packTimer: win.setInterval(packTick, PACK_POLL_MS) };
   }
 
   root.UjwElements = {
     RANGES: RANGES, ENUMS: ENUMS, KINDS: KINDS, POLL_MS: POLL_MS, cleanStyle: cleanStyle, cleanElement: cleanElement,
-    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
+    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, cleanPackClip: cleanPackClip, packClipsOf: packClipsOf, packPlayer: packPlayer, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
   };
 })(typeof window !== 'undefined' ? window : globalThis);

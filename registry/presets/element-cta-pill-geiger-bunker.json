@@ -10,7 +10,7 @@
       "weight": 900,
       "sizePx": 30,
       "shape": "tag",
-      "background": "solid",
+      "background": "glass",
       "padX": 20,
       "padY": 8,
       "enter": "wipe",
