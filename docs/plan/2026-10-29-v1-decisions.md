@@ -5588,8 +5588,41 @@ User decisions in chat, 2026-12-08.
 - **Built later the same day:** the 5-minute Just Chatting suggestion (agent default: one studio note, the on-air bar
   button lights up; `JUST_CHATTING_SUGGEST_MS`), the fx test of every converted clip (`theme-pack-convert --check`:
   64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
-- **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
-  final trim points (set when a clip is bound to an element).
+- **Built since:** per-theme element presets (TP3: element looks per theme pack, commit 77cc6c6c).
+- **Built 2026-12-17 (TP3 clips):** the clips a pack brings, bound in data and swapped with the theme. Evidence:
+  `docs/evidence/2026-12-17-d523-theme-pack-assets.md`.
+  - Bindings: `data/theme-packs/<theme>.json` (clip ids only, no media): element kind to clip with a role (backplate
+    behind the element or accent beside it), stingers with their trim window, fades and cut point, ambient loops with
+    an opacity, sounds (empty: no audio is invented), and every pack clip left out with the reason (words or sample
+    names drawn in it, a count that does not follow the real one).
+  - Resolver `services/themes/theme-pack-assets.mjs`: the pack folder comes from `paths.theme_packs` in the local
+    profile, else `<data root>/theme-packs`; each file is checked by name (and by hash for made variants); a missing
+    pack, file or variant falls back to the shared look with a plain-words note, never a crash or a blank layer.
+  - Trims: each clip enters in at most 550 ms and leaves in at most 350 ms (under the 600/400 rule), sped up from the
+    clip's measured marks (first frame where the drawn area is full, last such frame).
+  - Elements page draws the bound clip for the kinds it draws (lower third, webcam frame, now playing); the theme's
+    tokens stay on every element. A new ambient page (`pages/ujwalam-ambient`) cross-fades the theme's loops.
+  - Pack stinger: becomes the scene transition while the theme is active (after the canvas transition and Move, before
+    the random looks pick). The made stinger is copied into `<dataDir>/looks/theme-packs/<theme>/` and played from the
+    host's user looks base, so the host needs no new file base (no native rebuild). `pointMs` is measured frame by frame
+    on the made file (alpha 255 over the whole frame) by `theme-pack-convert --prepare`.
+  - **Agent decisions:** V canvas uses a centre crop of each stinger (the clips are full-frame, the middle holds the
+    motion); Geiger Bunker has no stinger (both blast-door clips were left out by the converter), so the canvas keeps
+    the shared stingers; Geiger CTA pill moved from a solid lime plate to the dark glass plate (white text on lime was
+    hard to read in the visual gate); goal bar boxes get their padding and tag edge.
+  - **Agent decisions after review (2026-12-17):** Solar Obsidian keeps only the panels stinger (no words, numbers or
+    codes in it; fully opaque at its 600 ms cut on every frame check); the aperture, sweep and shard stingers have
+    colour codes and made-up numbers drawn in them and are left out (`notUsed`). Ambient loops play only in the scenes a
+    pack lists in `ambientScenes` (data): starting-soon, brb, brb-highlights, ending, just-chatting; the resolver drops
+    any listed scene whose template has a game or screen slot (lobby has one, so it is not listed), because over the
+    game the loops looked like dirt on the lens. Alert box: a dark plate token switches the card text to `--ink`, and a
+    chip with its name, and a short closing phrase, never break apart.
+  - **Flag:** `theme-pack-clips`, OFF by default, Settings > Show (STREAM THEME card), switchable while live.
+- **Open (UNVERIFIED):** not used on a real stream; the host playing a pack stinger from the user looks base not tested
+  live; the alert, spotlight, poll, banner, MVP crown, speaking waveform and mic-muted pages do not draw their bound
+  clips yet (served in `theme-pack.json` only); the ambient page is not in the fx test list, so its flash rate is not
+  measured on rendered frames (each loop clip passed `--check`); no scene template adds the ambient page yet: it is
+  added by hand as a browser layer with `?scene=<template id>`, and shows nothing without one.
 
 ## D526 CODM lucky draw with free stream points (user 2026-12-13)
 
@@ -5627,10 +5660,6 @@ User decisions in chat, 2026-12-08.
 - **Open (UNVERIFIED):** not used on a real stream; the Settings card and page not seen rendered (no studio screenshot,
   no headless render: the host and fx test are blocked while the studio may be live); flash rate not measured; V
   placement and all values above need a real stream; kill counts depend on the unverified live detectors.
-
-- **Built since:** per-theme element presets (TP3: element looks per theme pack, commit 77cc6c6c).
-- **Not built yet:** pack stingers, ambient loops and sounds swapped with the theme, final trim points (set when a clip
-  is bound to an element).
 
 ## D527 Routine check fixes and previews while the studio runs (user 2026-12-13)
 
