@@ -812,6 +812,10 @@ void PreviewView::itemChange(ItemChange change, const ItemChangeData &value)
 		placed_ = QRect();
 		place();
 	} else if (change == ItemVisibleHasChanged) {
+		if (isVisible() && surface_)
+			track_.start();
+		else
+			track_.stop();
 		place();
 		// Back on Streaming (W1 review): an embedding that was skipped or failed while hidden (a resize, a start on another
 		// workspace, a host restart) is done now, not only after the next resize.

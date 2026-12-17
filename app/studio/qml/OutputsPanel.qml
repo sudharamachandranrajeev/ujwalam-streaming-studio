@@ -44,8 +44,9 @@ UPanel {
 
     Connections {
         target: panel.store
-        function onFlagsRead() { panel.refresh() }
-        function onPlatformsChanged() { panel.refresh() } // D520: switched in the Go live window or Settings
+        function onFlagsRead() { if (!panel.store.paused && panel.store.workspace === "streaming") panel.refresh() }
+        function onWorkspaceChanged() { if (!panel.store.paused && panel.store.workspace === "streaming") panel.refresh() }
+        function onPlatformsChanged() { if (panel.store.workspace === "streaming") panel.refresh() } // D520: switched in the Go live window or Settings
     }
 
     // ---- reading ----

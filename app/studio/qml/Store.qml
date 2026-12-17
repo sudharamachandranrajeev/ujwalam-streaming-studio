@@ -1262,5 +1262,5 @@ QtObject {
 
     property int pCosmetic: 0
     property Timer pStatus: Timer { interval: 2000; repeat: true; running: true; onTriggered: store.pollStatus() }
-    property Timer pMeters: Timer { interval: 250; repeat: true; running: true; onTriggered: store.pollMeters() }
+    property Timer pMeters: Timer { interval: 250; repeat: true; running: !store.paused && store.workspace === "streaming"; onTriggered: store.pollMeters() }
 }

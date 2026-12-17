@@ -401,7 +401,7 @@ Button {
                             GradientStop { position: 1; color: "transparent" }
                         }
                         SequentialAnimation on x {
-                            running: b.visible
+                            running: b.visible && (b.Window.window ? b.Window.window.active : false)
                             loops: Animation.Infinite
                             NumberAnimation { from: -band.width; to: band.parent.width + band.width; duration: 2500 }
                             PauseAnimation { duration: 3000 }

@@ -157,10 +157,34 @@ Dialog {
     onShownPagesChanged: if (shownPages.length && !shownPages.includes(page)) page = shownPages[0]
 
     // ---- open ----
+    property var loadedPages: ({})
+    function ensurePageLoaded(p) {
+        if (!opened || !p || loadedPages[p]) return;
+        const next = Object.assign({}, loadedPages);
+        next[p] = true;
+        loadedPages = next;
+        if (p === "Posting & growth" && store.flags["posting"] === true) postPg.load();
+        else if (p === "Chat & bots") {
+            if (store.flags["integrations"] === true) chatPg.load();
+            chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
+            chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
+            chatPg.loadWordSlam(); // D522: Chat Word Slam layer presence
+            chatPg.loadLuckyDraw(); // D526: CODM lucky draw layer presence
+        } else if (p === "Camera") camPg.loadCamPop(); // D487: Camera pops (own page since D491)
+        else if (p === "Show") showPg.load(); // D511: automatic scenes
+        else if (p === "Scenes") scenesPg.load(); // MV1 (D515): Move layers between scenes
+        else if (p === "Game effects") gfxPg.load(); // D493: Game effects
+        else if (p === "Mission") missionPg.loadRadio(); // D500: the SITREP radio voice name
+        else if (p === "Stream" && store.flags["stream-settings"] === true) streamPg.load();
+        else if (p === "Transitions" && store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
+    }
+    onPageChanged: ensurePageLoaded(page)
+
     function openAt(startPage) {
         if (opened) { if (startPage) page = startPage; return }
         if (busy) return;
         busy = true;
+        loadedPages = ({});
         streamPg.reset();
         transPg.reset();
         postPg.reset();
@@ -168,19 +192,6 @@ Dialog {
         connPg.reset();
         Api.get("ui/api/flags", (fok, fb) => {
             if (fok && Array.isArray(fb.flags)) store.takeFlags(fb.flags);
-            if (store.flags["posting"] === true) postPg.load();
-            if (store.flags["integrations"] === true) chatPg.load();
-            chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
-            chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
-            chatPg.loadWordSlam(); // D522: Chat Word Slam layer presence
-            chatPg.loadLuckyDraw(); // D526: CODM lucky draw layer presence
-            camPg.loadCamPop(); // D487: Camera pops (own page since D491)
-            showPg.load(); // D511: automatic scenes
-            scenesPg.load(); // MV1 (D515): Move layers between scenes
-            gfxPg.load(); // D493: Game effects
-            missionPg.loadRadio(); // D500: the SITREP radio voice name
-            if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
-            if (store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
             Api.get("ui/api/settings", (ok, b, err) => {
                 busy = false;
                 if (!ok) return store.say("Settings not available: " + err);
@@ -189,6 +200,7 @@ Dialog {
                 query = "";
                 saving = false;
                 open();
+                ensurePageLoaded(page);
                 if (wantOnly !== "") { const w = wantOnly; wantOnly = ""; connectOutput(w) }
             });
         });
