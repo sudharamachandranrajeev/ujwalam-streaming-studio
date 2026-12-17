@@ -24,7 +24,9 @@ public:
 	bool setBase(const QUrl &base);
 	// timeoutMs > 0: the login request gives up after that long (at most the usual 10 s).
 	void login(const QString &launchKey, Done done, int timeoutMs = 0);
-	void get(const QString &route, Done done);
+	// timeoutMs > 0: this GET waits that long (capped at LONG_TIMEOUT_MS) instead of the usual 10 s; e.g. Go live
+	// options reading paginated YouTube broadcasts and stream keys.
+	void get(const QString &route, Done done, int timeoutMs = 0);
 	// timeoutMs > 0: this POST waits that long (capped at LONG_TIMEOUT_MS) instead of the usual 10 s; for user-started
 	// work the server itself limits, e.g. measuring a look from a picture (2 min server limit).
 	void post(const QString &route, const QJsonObject &body, Done done, int timeoutMs = 0);
@@ -40,7 +42,7 @@ public:
 
 private:
 	void finish(class QNetworkReply *r, Done done);
-	void sendGet(const QString &route, Done done);
+	void sendGet(const QString &route, Done done, int timeoutMs = 0);
 	void release();
 	bool hold_ = false;
 	std::vector<std::function<void()>> pending_;

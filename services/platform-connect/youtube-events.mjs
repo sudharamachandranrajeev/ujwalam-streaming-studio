@@ -54,6 +54,10 @@ const MAX_TEMPLATES = 25;
 const MAX_THUMB_BYTES = 2 * 1024 * 1024;
 const THUMB_HOST = 'i.ytimg.com';
 const HTTP_TIMEOUT_MS = 15_000;
+const RETRY_DELAYS_MS = [400, 1000];
+const TRANSIENT_STATUS = new Set([500, 502, 503, 504]);
+const BIND_RETRY_STATUS = new Set([404, 500, 502, 503, 504]);
+const API_REASON_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const PRIVACY = new Set(['public', 'unlisted', 'private']);
 const LATENCY = new Set(['normal', 'low', 'ultraLow']);
 const CAPTIONS = new Set(['closedCaptionsDisabled', 'closedCaptionsHttpPost', 'closedCaptionsEmbedded']);
@@ -228,15 +232,21 @@ export function failCode(r) {
   if (r.status === 403) return reason === 'liveStreamingNotEnabled' || reason === 'insufficientLivePermissions' ? 'youtube-live-not-enabled' : 'youtube-forbidden';
   return 'youtube-api-failed';
 }
+// Safe non-secret Google API error reason code (strict allowlist; never arbitrary response text).
+function apiReasonOf(r) {
+  const raw = r?.data?.error?.errors?.[0]?.reason;
+  return typeof raw === 'string' && API_REASON_RE.test(raw) ? raw : null;
+}
 
 /**
  * opts: { fetchImpl, accessToken() -> Promise<string>, readKey(keyRef) -> Promise<string|null>, endpoints?, now?,
- *         onUnauthorized?() }
+ *         sleep?(ms), onUnauthorized?() }
  */
 export function createYoutubeEvents(opts = {}) {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
   const ep = { ...DEFAULT_ENDPOINTS, ...(opts.endpoints ?? {}) };
   const now = opts.now ?? Date.now;
+  const sleep = typeof opts.sleep === 'function' ? opts.sleep : ((ms) => new Promise((r) => setTimeout(r, ms).unref?.()));
   const onUnauthorized = typeof opts.onUnauthorized === 'function' ? opts.onUnauthorized : () => {};
   if (typeof opts.accessToken !== 'function' || typeof opts.readKey !== 'function') throw new Error('youtube-events: accessToken and readKey required');
   let cache = null; // { at, templates }
@@ -248,14 +258,33 @@ export function createYoutubeEvents(opts = {}) {
     if (typeof token !== 'string' || !token) throw new ConnectError('oauth-reauth-needed');
     return { Authorization: `Bearer ${token}` };
   }
-  async function call(url, { method = 'GET', json, okStatus = [200] } = {}) {
-    const r = await httpJson(fetchImpl, url, { method, headers: await auth(), json });
-    if (!okStatus.includes(r.status)) {
+  async function call(url, { method = 'GET', json, okStatus = [200], step = null, retryStatuses = TRANSIENT_STATUS, retryNetwork = method !== 'POST' } = {}) {
+    for (let attempt = 0; ; attempt++) {
+      let r;
+      try {
+        r = await httpJson(fetchImpl, url, { method, headers: await auth(), json });
+      } catch (e) {
+        if (retryNetwork && e?.code === 'network-failed' && attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        if (e instanceof ConnectError && step && !e.step) e.step = step;
+        throw e;
+      }
+      if (okStatus.includes(r.status)) return r.data;
       const code = failCode(r);
       if (code === 'youtube-unauthorized') { try { onUnauthorized(); } catch { /* bookkeeping only */ } }
-      throw new ConnectError(code, `HTTP ${r.status}`);
+      if (retryStatuses?.has(r.status) && attempt < RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      const apiReason = apiReasonOf(r);
+      const err = new ConnectError(code, `HTTP ${r.status}`);
+      err.httpStatus = r.status;
+      if (apiReason) err.apiReason = apiReason;
+      if (step) err.step = step;
+      throw err;
     }
-    return r.data;
   }
 
   /** The user's previous broadcasts, newest first (max 25): [{ id, title, when, privacy, lifeCycle }]. */
@@ -290,7 +319,7 @@ export function createYoutubeEvents(opts = {}) {
     let pageToken = null;
     const streams = [];
     for (let page = 0; page < 4; page++) {
-      const data = await call(`${ep.youtubeApi}/liveStreams?part=${parts}&mine=true&maxResults=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+      const data = await call(`${ep.youtubeApi}/liveStreams?part=${parts}&mine=true&maxResults=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, { step: 'streams' });
       for (const s of Array.isArray(data?.items) ? data.items : []) streams.push(s);
       pageToken = typeof data?.nextPageToken === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(data.nextPageToken) ? data.nextPageToken : null;
       if (!pageToken) break;
@@ -475,7 +504,7 @@ export function createYoutubeEvents(opts = {}) {
       }
     }
     if (bound !== streamId) {
-      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST' });
+      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST', step: 'bind', retryStatuses: BIND_RETRY_STATUS, retryNetwork: true });
     }
     return { broadcastId, title: name, warnings };
   }
@@ -495,7 +524,7 @@ export function createYoutubeEvents(opts = {}) {
     const streamId = await findStreamId(keyRef); // a key that is not on this channel stops the start with nothing made
     const description = f.description ?? '';
     const ins = await call(`${ep.youtubeApi}/liveBroadcasts?part=snippet,status,contentDetails`, {
-      method: 'POST',
+      method: 'POST', step: 'insert',
       json: {
         snippet: { title: f.title, description, scheduledStartTime: new Date(now()).toISOString() },
         status: { privacyStatus: f.privacy ?? 'private', selfDeclaredMadeForKids: false },
@@ -526,7 +555,7 @@ export function createYoutubeEvents(opts = {}) {
           warnings.push(e?.code === 'youtube-bad-thumbnail' ? 'The thumbnail file could not be read (PNG or JPEG of at most 2 MB), so the event has YouTube\'s default thumbnail.' : 'YouTube did not take the thumbnail (custom thumbnails need a verified channel); the event has the default thumbnail.');
         }
       }
-      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST' });
+      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST', step: 'bind', retryStatuses: BIND_RETRY_STATUS, retryNetwork: true });
     } catch (e) {
       await deleteEvent(broadcastId);
       throw e instanceof ConnectError ? e : new ConnectError('youtube-api-failed');
@@ -581,7 +610,7 @@ export function createYoutubeEvents(opts = {}) {
     else if (ovTags !== undefined && ovTags !== null) { ov.tags = cleanTags(ovTags); if (!ov.tags) throw new ConnectError('youtube-bad-choice'); }
     if (ovCategoryId !== undefined && ovCategoryId !== null) { ov.categoryId = cleanCategoryId(ovCategoryId); if (!ov.categoryId) throw new ConnectError('youtube-bad-choice'); }
     const warnings = [];
-    const tData = await call(`${ep.youtubeApi}/liveBroadcasts?part=snippet,status,contentDetails&id=${encodeURIComponent(templateId)}`);
+    const tData = await call(`${ep.youtubeApi}/liveBroadcasts?part=snippet,status,contentDetails&id=${encodeURIComponent(templateId)}`, { step: 'template' });
     const tpl = Array.isArray(tData?.items) ? tData.items.find((b) => b?.id === templateId) : null;
     if (!tpl) throw new ConnectError('youtube-template-missing');
     const name = cleanTitle(title) ?? cleanTitle(tpl.snippet?.title);
@@ -606,7 +635,7 @@ export function createYoutubeEvents(opts = {}) {
       : (typeof video?.status?.selfDeclaredMadeForKids === 'boolean' ? video.status.selfDeclaredMadeForKids : (typeof video?.status?.madeForKids === 'boolean' ? video.status.madeForKids : undefined));
     const status = { privacyStatus: ov.privacy ?? (PRIVACY.has(tpl.status?.privacyStatus) ? tpl.status.privacyStatus : 'private'), ...(kids !== undefined ? { selfDeclaredMadeForKids: kids } : {}) };
     const ins = await call(`${ep.youtubeApi}/liveBroadcasts?part=snippet,status,contentDetails`, {
-      method: 'POST', json: { snippet: { title: name, description, scheduledStartTime: new Date(now()).toISOString() }, status, contentDetails },
+      method: 'POST', step: 'insert', json: { snippet: { title: name, description, scheduledStartTime: new Date(now()).toISOString() }, status, contentDetails },
     });
     const broadcastId = typeof ins?.id === 'string' && ID_RE.test(ins.id) ? ins.id : null;
     if (!broadcastId) throw new ConnectError('youtube-api-failed');
@@ -628,7 +657,7 @@ export function createYoutubeEvents(opts = {}) {
         } else warnings.push('The template has no category, so category, tags and languages were not copied.');
       }
       await copyThumbnail(tpl, broadcastId, warnings);
-      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST' });
+      await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST', step: 'bind', retryStatuses: BIND_RETRY_STATUS, retryNetwork: true });
     } catch (e) {
       await deleteEvent(broadcastId);
       throw e instanceof ConnectError ? e : new ConnectError('youtube-api-failed');

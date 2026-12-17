@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CLIENT_ID_TARGET, CLIENT_SECRET_TARGET } from '../services/posting/oauth.mjs';
+import { CLIENT_ID_TARGET, CLIENT_SECRET_TARGET, createYoutubeAuth } from '../services/posting/oauth.mjs';
 import { ERROR_TEXT, TARGETS, createMemoryStores } from '../services/platform-connect/index.mjs';
 import { CHOICES_FILE, cleanTitle, createYoutubeEvents, readAutoEvent, readChoices, writeChoices } from '../services/platform-connect/youtube-events.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
@@ -78,7 +78,8 @@ function fakeYoutube(over = {}) {
     if (method === 'GET' && p.startsWith('/videos?')) return reply(200, { items: [VIDEO(u.searchParams.get('id'))] });
     if (method === 'GET' && p.startsWith('/liveStreams?')) return reply(200, { items: st.streams });
     if (method === 'POST' && p.startsWith('/liveBroadcasts?')) {
-      if (st.insertStatus !== 200) return reply(st.insertStatus, { error: { errors: [{ reason: st.insertReason ?? 'backendError' }] } });
+      const status = typeof st.insertStatus === 'function' ? st.insertStatus(u) : st.insertStatus;
+      if (status !== 200) return reply(status, { error: { errors: [{ reason: st.insertReason ?? 'backendError' }] } });
       const id = `newbroad${st.nextId++}`; st.made.push(id); return reply(200, { id });
     }
     if (method === 'PUT' && p.startsWith('/videos?')) return reply(st.updateStatus, {});
@@ -89,7 +90,7 @@ function fakeYoutube(over = {}) {
   return { fetch, st };
 }
 const evFor = (yt, keys = { 'Ujwalam/stream/youtube-h': KEY_H, 'Ujwalam/stream/youtube-v': KEY_V }, extra = {}) => createYoutubeEvents({
-  fetchImpl: yt.fetch, accessToken: async () => ACCESS, readKey: async (ref) => keys[ref] ?? null, now: () => Date.parse('2026-11-15T12:00:00Z'), ...extra,
+  fetchImpl: yt.fetch, accessToken: async () => ACCESS, readKey: async (ref) => keys[ref] ?? null, now: () => Date.parse('2026-11-15T12:00:00Z'), sleep: async () => {}, ...extra,
 });
 const noSecret = (text, where) => { for (const v of SECRET_VALUES) assert.ok(!String(text).includes(v), `a secret leaked into ${where}`); };
 
@@ -214,6 +215,64 @@ describe('createEvent', () => {
     assert.deepEqual(k.st.made, []);
     await assert.rejects(evFor(k).createEvent({ templateId: 'gone0001', keyRef: 'Ujwalam/stream/youtube-h' }), { code: 'youtube-template-missing' });
   });
+  test('transient 5xx on insert and 404/5xx on bind are retried; non-retryable 400 fails immediately with safe metadata', async () => {
+    let insTries = 0; let bindTries = 0;
+    const yt = fakeYoutube({
+      insertStatus: () => (++insTries < 3 ? 503 : 200),
+      bindStatus: () => (++bindTries === 1 ? 404 : bindTries === 2 ? 500 : 200),
+    });
+    const sleeps = [];
+    const r = await evFor(yt, undefined, { sleep: async (ms) => { sleeps.push(ms); } }).createEvent({ templateId: 'tplH0001', keyRef: 'Ujwalam/stream/youtube-h' });
+    assert.equal(r.broadcastId, 'newbroad1');
+    assert.equal(insTries, 3);
+    assert.equal(bindTries, 3);
+    assert.deepEqual(sleeps, [400, 1000, 400, 1000]);
+    assert.deepEqual(yt.st.deleted, []);
+
+    let badTries = 0;
+    const bad = fakeYoutube({ insertStatus: () => { badTries++; return 400; }, insertReason: 'invalidDescription' });
+    const err = await evFor(bad).createEvent({ templateId: 'tplH0001', keyRef: 'Ujwalam/stream/youtube-h' }).catch((e) => e);
+    assert.equal(badTries, 1, '400 is not retried');
+    assert.equal(err.code, 'youtube-api-failed');
+    assert.equal(err.step, 'insert');
+    assert.equal(err.httpStatus, 400);
+    assert.equal(err.apiReason, 'invalidDescription');
+  });
+  test('network-failed is NOT retried on insert (no duplicate broadcast) but IS retried on bind', async () => {
+    const base = fakeYoutube();
+    let insAttempts = 0;
+    const netIns = {
+      st: base.st,
+      fetch: async (url, init) => {
+        if ((init?.method ?? 'GET') === 'POST' && url.includes('/liveBroadcasts?')) { insAttempts += 1; throw new TypeError('socket hang up'); }
+        return base.fetch(url, init);
+      },
+    };
+    const insSleeps = [];
+    const e1 = await evFor(netIns, undefined, { sleep: async (ms) => { insSleeps.push(ms); } }).createEvent({ templateId: 'tplH0001', keyRef: 'Ujwalam/stream/youtube-h' }).catch((e) => e);
+    assert.equal(e1.code, 'network-failed');
+    assert.equal(e1.step, 'insert');
+    assert.equal(insAttempts, 1, 'insert must not retry on network-failed');
+    assert.deepEqual(insSleeps, []);
+
+    const base2 = fakeYoutube();
+    let bindAttempts = 0;
+    const netBind = {
+      st: base2.st,
+      fetch: async (url, init) => {
+        if ((init?.method ?? 'GET') === 'POST' && url.includes('/liveBroadcasts/bind?')) {
+          bindAttempts += 1;
+          if (bindAttempts === 1) throw new TypeError('socket hang up');
+        }
+        return base2.fetch(url, init);
+      },
+    };
+    const bindSleeps = [];
+    const r2 = await evFor(netBind, undefined, { sleep: async (ms) => { bindSleeps.push(ms); } }).createEvent({ templateId: 'tplH0001', keyRef: 'Ujwalam/stream/youtube-h' });
+    assert.equal(r2.broadcastId, 'newbroad1');
+    assert.equal(bindAttempts, 2, 'bind retries on network-failed');
+    assert.deepEqual(bindSleeps, [400]);
+  });
   test('every new code has a plain text', () => {
     for (const c of ['youtube-key-not-found', 'youtube-key-missing', 'youtube-quota', 'youtube-forbidden', 'youtube-template-missing', 'youtube-bad-title', 'youtube-events-off', 'youtube-not-signed-in', 'unknown-template']) assert.ok(ERROR_TEXT[c], c);
   });
@@ -264,7 +323,7 @@ const post = (c, route, body) => raw(c.port, {
 });
 function allFiles(dir) { return readdirSync(dir).flatMap((n) => { const p = path.join(dir, n); return statSync(p).isDirectory() ? allFiles(p) : [p]; }); }
 
-async function boot({ signedIn = true, choices = null, yt = fakeYoutube(), keys = { 'Ujwalam/stream/youtube-h': KEY_H, 'Ujwalam/stream/youtube-v': KEY_V }, planFile, hostWrap, hostAfter } = {}) {
+async function boot({ signedIn = true, choices = null, yt = fakeYoutube(), keys = { 'Ujwalam/stream/youtube-h': KEY_H, 'Ujwalam/stream/youtube-v': KEY_V }, planFile, hostWrap, hostAfter, limits } = {}) {
   const dataDir = mk();
   if (choices) writeChoices(dataDir, choices);
   const mem = createMemoryStores({ [CLIENT_ID_TARGET]: 'mock-google-client.apps.example', [CLIENT_SECRET_TARGET]: 'mock-secret-zz9', ...(signedIn ? { [TARGETS.youtubeRefresh]: REFRESH } : {}), ...keys });
@@ -277,7 +336,7 @@ async function boot({ signedIn = true, choices = null, yt = fakeYoutube(), keys 
   const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
   const logs = [];
   const srv = createStudioServer({
-    uiRoot: UI, core, host, launchKey: LAUNCH, dataDir, limits: { statusPollMs: 30 }, log: (m) => logs.push(String(m)), ...(planFile ? { livePlanFile: planFile } : {}),
+    uiRoot: UI, core, host, launchKey: LAUNCH, dataDir, limits: { statusPollMs: 30, ...(limits ?? {}) }, log: (m) => logs.push(String(m)), ...(planFile ? { livePlanFile: planFile } : {}),
     connect: { storeFor: mem.storeFor, fetchImpl: yt.fetch, sleep: async () => {}, browserOpen: async () => {} },
   });
   servers.push(srv);
@@ -425,5 +484,102 @@ describe('go-live hook (D386)', () => {
     assert.equal(r.verdict, 'allow');
     assert.equal(r.youtubeEvents, undefined);
     assert.deepEqual(c.yt.st.calls, []);
+  });
+  test('two YouTube outputs are created sequentially (no concurrent inserts) and failure logs safe step/status/reason', async () => {
+    let activeInserts = 0; let maxActiveInserts = 0;
+    const base = fakeYoutube();
+    const wrapped = {
+      st: base.st,
+      fetch: async (url, init) => {
+        const isInsert = (init?.method ?? 'GET') === 'POST' && url.includes('/liveBroadcasts?');
+        if (isInsert) {
+          activeInserts += 1;
+          maxActiveInserts = Math.max(maxActiveInserts, activeInserts);
+          await Promise.resolve();
+        }
+        try { return await base.fetch(url, init); } finally { if (isInsert) activeInserts -= 1; }
+      },
+    };
+    const c = await boot({ choices: BOTH, yt: wrapped });
+    const ok = (await post(c, '/ui/api/host', { method: 'stream.start', params: {} })).json();
+    assert.equal(ok.verdict, 'allow');
+    assert.equal(maxActiveInserts, 1, 'H and V inserts must not overlap');
+
+    const failYt = fakeYoutube({ insertStatus: 500, insertReason: 'backendError' });
+    const c2 = await boot({ choices: BOTH, yt: failYt });
+    const refused = (await post(c2, '/ui/api/host', { method: 'stream.start', params: {} })).json();
+    assert.equal(refused.verdict, 'refuse');
+    assert.equal(refused.reason, 'youtube-event-failed');
+    assert.ok(c2.logs.some((l) => l.includes('youtube-api-failed[insert HTTP 500 backendError]')), c2.logs.join('\n'));
+    leakCheck(c2);
+  });
+  test('createYoutubeAuth.accessToken coalesces concurrent refreshes, recovers after error, and signOut invalidates in-flight refresh', async () => {
+    const mem = createMemoryStores({ [CLIENT_ID_TARGET]: 'cid', [CLIENT_SECRET_TARGET]: 'csec', [TARGETS.youtubeRefresh]: REFRESH });
+    let tokenCalls = 0;
+    let failNext = true;
+    const auth = createYoutubeAuth({
+      clientIdStore: mem.storeFor(CLIENT_ID_TARGET), clientSecretStore: mem.storeFor(CLIENT_SECRET_TARGET), refreshStore: mem.storeFor(TARGETS.youtubeRefresh),
+      browserOpen: async () => {},
+      request: async () => {
+        tokenCalls += 1;
+        await Promise.resolve();
+        if (failNext) { failNext = false; throw new Error('HTTP 503'); }
+        return { access_token: ACCESS, expires_in: 3600, scope: 'https://www.googleapis.com/auth/youtube' };
+      },
+    });
+    await assert.rejects(Promise.all([auth.accessToken(), auth.accessToken()]), { code: 'oauth-reauth-needed' });
+    assert.equal(tokenCalls, 1, 'concurrent failing calls share one refresh');
+    const [t1, t2, t3] = await Promise.all([auth.accessToken(), auth.accessToken(), auth.accessToken()]);
+    assert.equal(tokenCalls, 2, 'subsequent call retries after rejection and coalesces');
+    assert.equal(t1, ACCESS);
+    assert.equal(t2, ACCESS);
+    assert.equal(t3, ACCESS);
+
+    // signOut mid-refresh must reject the stale refresh and never cache the old token.
+    const mem2 = createMemoryStores({ [CLIENT_ID_TARGET]: 'cid', [CLIENT_SECRET_TARGET]: 'csec', [TARGETS.youtubeRefresh]: REFRESH });
+    let releaseToken;
+    const gate = new Promise((r) => { releaseToken = r; });
+    const auth2 = createYoutubeAuth({
+      clientIdStore: mem2.storeFor(CLIENT_ID_TARGET), clientSecretStore: mem2.storeFor(CLIENT_SECRET_TARGET), refreshStore: mem2.storeFor(TARGETS.youtubeRefresh),
+      browserOpen: async () => {},
+      request: async () => { await gate; return { access_token: ACCESS, expires_in: 3600, scope: 'https://www.googleapis.com/auth/youtube' }; },
+    });
+    const pending = auth2.accessToken();
+    await Promise.resolve();
+    await auth2.signOut();
+    releaseToken();
+    await assert.rejects(pending, { code: 'oauth-reauth-needed' });
+    await assert.rejects(auth2.accessToken(), { code: 'oauth-reauth-needed' });
+  });
+  test('sequential YouTube start hitting startDeadlineMs cleans up the late event and skips the second output', async () => {
+    const base = fakeYoutube();
+    let releaseInsert;
+    const gate = new Promise((r) => { releaseInsert = r; });
+    let markDeleted;
+    const deleted = new Promise((r) => { markDeleted = r; });
+    let inserts = 0;
+    const slow = {
+      st: base.st,
+      fetch: async (url, init) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && url.includes('/liveBroadcasts?')) {
+          inserts += 1;
+          await gate;
+        }
+        const res = await base.fetch(url, init);
+        if (method === 'DELETE' && url.includes('/liveBroadcasts?')) markDeleted();
+        return res;
+      },
+    };
+    const c = await boot({ choices: BOTH, yt: slow, limits: { startDeadlineMs: 300 } });
+    const r = await post(c, '/ui/api/host', { method: 'stream.start', params: {} });
+    assert.equal(r.status, 200);
+    assert.equal(r.json().verdict, 'refuse');
+    assert.equal(r.json().reason, 'start-timeout');
+    releaseInsert();
+    await deleted;
+    assert.equal(inserts, 1, 'second output was never started after deadline');
+    assert.deepEqual(c.yt.st.deleted, ['newbroad1'], 'late first event was deleted again');
+    assert.ok(c.logs.some((l) => l.includes('start past its deadline, 1 late event(s) deleted again')), c.logs.join('\n'));
   });
 });

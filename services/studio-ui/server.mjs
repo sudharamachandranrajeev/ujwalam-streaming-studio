@@ -1082,7 +1082,7 @@ export function createStudioServer(opts) {
     if (ytEventsSvc) return ytEventsSvc;
     const y = connect().youtube;
     if (!y) throw Object.assign(new Error('youtube-events-off'), { code: 'youtube-events-off' });
-    ytEventsSvc = createYoutubeEvents({ fetchImpl: y.fetchImpl, accessToken: y.accessToken, readKey: y.readKey, endpoints: y.endpoints, now: y.now, onUnauthorized: y.onUnauthorized });
+    ytEventsSvc = createYoutubeEvents({ fetchImpl: y.fetchImpl, accessToken: y.accessToken, readKey: y.readKey, endpoints: y.endpoints, now: y.now, sleep: y.sleep, onUnauthorized: y.onUnauthorized });
     return ytEventsSvc;
   }
   // The live plan file the host streams with: after a Settings > Stream apply without a restart (D387) the regenerated
@@ -3550,16 +3550,31 @@ export function createStudioServer(opts) {
             };
             // Past the deadline: events that are made later are Ujwalam's own new ones and are deleted again.
             const lateYt = (rs) => { const ids = rs.filter((r) => r.status === 'fulfilled' && r.value?.ours === true).map((r) => r.value.broadcastId); if (ids.length) Promise.all(ids.map((id) => svc.deleteEvent(id))).catch(() => {}); log(`[studio-ui] youtube-events: start past its deadline, ${ids.length} late event(s) deleted again`); };
+            // Run YouTube outputs sequentially (H then V) rather than firing concurrent liveBroadcasts.insert/bind
+            // mutations on the same channel at the same millisecond (which caused transient youtube-api-failed refusals).
+            const runYt = async () => {
+              const out = [];
+              for (const o of want) {
+                if (pastDeadline || now() >= startDeadlineAt) { out.push({ status: 'rejected', reason: { code: 'start-deadline' } }); continue; }
+                try { out.push({ status: 'fulfilled', value: await one(o) }); } catch (reason) { out.push({ status: 'rejected', reason }); }
+              }
+              return out;
+            };
             let made;
-            try { made = svc ? await beforeDeadline(Promise.allSettled(want.map(one)), lateYt) : want.map(() => ({ status: 'rejected', reason: { code: 'youtube-events-off' } })); } catch (e) { yt.fail('Took too long'); throw e; }
+            try { made = svc ? await beforeDeadline(runYt(), lateYt) : want.map(() => ({ status: 'rejected', reason: { code: 'youtube-events-off' } })); } catch (e) { yt.fail('Took too long'); throw e; }
             made.forEach((r, i) => { if (r.status === 'fulfilled') ytMade.push({ output: want[i].id, ...r.value }); });
-            const failed = made.map((r, i) => (r.status === 'rejected' ? { o: want[i], code: typeof r.reason?.code === 'string' ? r.reason.code : 'youtube-api-failed' } : null)).filter(Boolean);
+            const safeWord = (v) => (typeof v === 'string' && /^[A-Za-z0-9_.-]{1,48}$/.test(v) ? v : null);
+            const failNote = (r) => {
+              const parts = [safeWord(r?.step), Number.isInteger(r?.httpStatus) ? `HTTP ${r.httpStatus}` : null, safeWord(r?.apiReason)].filter(Boolean);
+              return parts.length ? `[${parts.join(' ')}]` : '';
+            };
+            const failed = made.map((r, i) => (r.status === 'rejected' ? { o: want[i], code: typeof r.reason?.code === 'string' ? r.reason.code : 'youtube-api-failed', note: failNote(r.reason) } : null)).filter(Boolean);
             if (failed.length) {
               yt.fail(mode === 'existing' ? 'Not linked' : 'Not made');
               // Only Ujwalam's own new events are deleted again; a user's existing event never is (D389).
               const undo = ytMade.filter((e) => e.ours === true); ytMade = [];
               await Promise.all(undo.map((e) => svc.deleteEvent(e.broadcastId)));
-              log(`[studio-ui] youtube-events: start refused (${mode}), ${failed.length} event(s) failed (${failed.map((f) => f.code).join(', ').slice(0, 120)}), ${undo.length} deleted again`);
+              log(`[studio-ui] youtube-events: start refused (${mode}), ${failed.length} event(s) failed (${failed.map((f) => `${f.code}${f.note}`).join(', ').slice(0, 180)}), ${undo.length} deleted again`);
               const verb = mode === 'existing' ? 'could not be used' : 'could not be made';
               return json(res, 200, { verdict: 'refuse', reason: 'youtube-event-failed', detail: failed.map((f) => `${f.o.label}: the YouTube event ${verb}. ${CONNECT_ERROR_TEXT[f.code] ?? 'YouTube did not answer as expected; try again later.'}`).join(' ') });
             }

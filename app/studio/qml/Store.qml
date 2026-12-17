@@ -771,10 +771,11 @@ QtObject {
         if (live) return hostAction("stream.stop");
         if (actionBusy) return;
         actionBusy = true; // a second click while the options are read does nothing
+        // Go live options read paginated YouTube broadcasts and stream keys; 30 s avoids cutting off a cold fetch at 10 s.
         Api.get("ui/api/youtube/golive/options", (ok, b) => {
             actionBusy = false;
             goLiveWanted(ok && !!b && typeof b === "object" ? b : ({ failed: true, reason: ok ? "" : String(b && b.error ? b.error : "not-answered") }));
-        });
+        }, 30000);
     }
 
     // ---- D520: one state for "is this platform on" (Outputs panel, Go live window, Settings > Stream rows) ----

@@ -57,7 +57,7 @@ static QJsonObject toObject(const QJSValue &v)
 	return QJsonObject::fromVariantMap(v.toVariant(QJSValue::ConvertJSObjects).toMap());
 }
 
-void QmlApi::get(const QString &route, const QJSValue &done)
+void QmlApi::get(const QString &route, const QJSValue &done, int timeoutMs)
 {
 	inFlight_++;
 	api_->get(route, [this, done, route](bool ok, const QJsonObject &b, const QString &e) {
@@ -71,7 +71,7 @@ void QmlApi::get(const QString &route, const QJSValue &done)
 			gotStatus_ = true;
 		else if (route == QLatin1String("ui/api/flags"))
 			gotFlags_ = true;
-	});
+	}, timeoutMs);
 }
 
 void QmlApi::post(const QString &route, const QJSValue &body, const QJSValue &done, int timeoutMs)

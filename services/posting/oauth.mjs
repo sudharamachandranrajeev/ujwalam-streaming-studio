@@ -152,6 +152,8 @@ export function createYoutubeAuth(opts = {}) {
   const now = opts.now ?? (() => Date.now());
   const endpoints = { authUrl: opts.endpoints?.authUrl ?? GOOGLE_AUTH_URL, tokenUrl: opts.endpoints?.tokenUrl ?? GOOGLE_TOKEN_URL };
   let access = null; // { token, expiresAt } — memory only, never persisted
+  let refreshInFlight = null; // coalesces concurrent refresh() calls so parallel YouTube calls share one token request
+  let authGen = 0; // incremented on signIn/signOut so a stale in-flight refresh never resurrects a signed-out token
   let granted = null; // the scopes Google says the token carries (token response `scope`), memory only
   // opts.scope: a string, or a function returning one (read at each sign-in, so a flag switched on later counts)
   const scopeNow = () => {
@@ -187,6 +189,8 @@ export function createYoutubeAuth(opts = {}) {
       client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier, redirect_uri: redirectUri, grant_type: 'authorization_code',
     }, opts);
     if (!tok.refresh_token) throw new OAuthError('oauth-no-refresh-token', 'Google did not return a refresh token (try signing out of the OAuth app in Google Account settings, then sign in again)');
+    authGen += 1;
+    refreshInFlight = null;
     await refreshStore.set(tok.refresh_token);
     access = { token: tok.access_token, expiresAt: now() + (Number(tok.expires_in) || 3600) * 1000 };
     noteScope(tok);
@@ -194,6 +198,7 @@ export function createYoutubeAuth(opts = {}) {
   }
 
   async function refresh() {
+    const gen = authGen;
     const refreshToken = await refreshStore.get();
     if (!refreshToken) throw new OAuthError('oauth-reauth-needed', 'not signed in');
     const { id: clientId, secret: clientSecret } = await clientCreds();
@@ -206,6 +211,7 @@ export function createYoutubeAuth(opts = {}) {
       const transient = !/^HTTP 4\d\d$/.test(String(e?.message ?? ''));
       throw Object.assign(new OAuthError('oauth-reauth-needed', 'the refresh token was rejected; sign in again'), { transient });
     }
+    if (gen !== authGen) throw new OAuthError('oauth-reauth-needed', 'signed out');
     access = { token: tok.access_token, expiresAt: now() + (Number(tok.expires_in) || 3600) * 1000 };
     noteScope(tok);
     return access.token;
@@ -220,7 +226,11 @@ export function createYoutubeAuth(opts = {}) {
 
   async function accessToken() {
     if (access && access.expiresAt - EXPIRY_SKEW_MS > now()) return access.token;
-    return refresh();
+    if (!refreshInFlight) {
+      const p = refresh().finally(() => { if (refreshInFlight === p) refreshInFlight = null; });
+      refreshInFlight = p;
+    }
+    return refreshInFlight;
   }
 
   async function status() {
@@ -229,7 +239,8 @@ export function createYoutubeAuth(opts = {}) {
   }
 
   async function signOut() {
-    access = null; granted = null;
+    authGen += 1;
+    access = null; granted = null; refreshInFlight = null;
     return refreshStore.delete();
   }
 

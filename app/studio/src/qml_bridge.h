@@ -22,7 +22,8 @@ class QmlApi : public QObject {
 	Q_OBJECT
 public:
 	QmlApi(ApiClient *api, QJSEngine *engine, QObject *parent = nullptr);
-	Q_INVOKABLE void get(const QString &route, const QJSValue &done);
+	// timeoutMs (optional): a longer wait for one GET (ApiClient::get, capped at 150 s); 0 = the usual 10 s.
+	Q_INVOKABLE void get(const QString &route, const QJSValue &done, int timeoutMs = 0);
 	// timeoutMs (optional): a longer wait for one POST (ApiClient::post, capped at 150 s); 0 = the usual 10 s.
 	Q_INVOKABLE void post(const QString &route, const QJSValue &body, const QJSValue &done, int timeoutMs = 0);
 	// timeoutMs (optional): as for post; Store.qml gives stream.start the server's start limit (limits.startWaitMs).

@@ -758,7 +758,7 @@ export function createConnect(opts = {}) {
     signedIn: async () => { const f = await facts(TARGETS.youtubeRefresh); if (f.error) throw new ConnectError('youtube-signin-unreadable'); return f.present; },
     readKey: async (ref) => (typeof ref === 'string' && STREAM_REF_RE.test(ref) ? store(ref).get() : null),
     onUnauthorized: () => { try { noteToken('youtube', 'expired'); } catch { /* bookkeeping only */ } invalidate(); },
-    fetchImpl, endpoints: ep, now,
+    fetchImpl, endpoints: ep, now, sleep,
   });
 
   // D486: the server Twitch suggests (its public ingest list: the default entry, the nearest), read-only; null when

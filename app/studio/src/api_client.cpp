@@ -110,19 +110,19 @@ void ApiClient::release()
 		f();
 }
 
-void ApiClient::get(const QString &route, Done done)
+void ApiClient::get(const QString &route, Done done, int timeoutMs)
 {
 	if (hold_) {
-		pending_.push_back([this, route, done]() { sendGet(route, done); });
+		pending_.push_back([this, route, done, timeoutMs]() { sendGet(route, done, timeoutMs); });
 		return;
 	}
-	sendGet(route, done);
+	sendGet(route, done, timeoutMs);
 }
 
-void ApiClient::sendGet(const QString &route, Done done)
+void ApiClient::sendGet(const QString &route, Done done, int timeoutMs)
 {
 	QNetworkRequest req(base_.resolved(QUrl(route)));
-	req.setTransferTimeout(TIMEOUT_MS);
+	req.setTransferTimeout(timeoutMs > 0 ? std::min(timeoutMs, LONG_TIMEOUT_MS) : TIMEOUT_MS);
 	req.setRawHeader("Cookie", cookie_);
 	req.setRawHeader("Sec-Fetch-Site", "same-origin");
 	finish(nam_.get(req), done);

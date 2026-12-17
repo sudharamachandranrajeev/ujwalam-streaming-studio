@@ -161,21 +161,23 @@ export function createGoLiveRoutes(deps) {
   async function youtubePart(outs, refresh) {
     if (!refresh && cache && now() - cache.at < OPTIONS_CACHE_MS) return cache.value;
     const svc = deps.events();
-    const lists = await svc.chooserLists();
-    // Every stored YouTube key slot (presence only), matched once against the channel's streams.
-    const rows = await q.presence();
+    // Run the broadcast lists and key/stream lookup in parallel so opening Go live on channels with many past streams
+    // does not wait for both sequentially.
     const refs = new Map(); // output id -> keyRef of its current size
-    const all = [];
-    for (const o of outs) {
-      for (const s of q.sizes[o.logical]) {
-        if (!keyOk(rows, o, s.id)) continue;
-        const ref = keyRefOf(q.rowIdOf(o.id, s));
-        all.push(ref);
-        if (s.id === o.size) refs.set(o.id, ref);
+    const streamLookup = (async () => {
+      const rows = await q.presence();
+      const all = [];
+      for (const o of outs) {
+        for (const s of q.sizes[o.logical]) {
+          if (!keyOk(rows, o, s.id)) continue;
+          const ref = keyRefOf(q.rowIdOf(o.id, s));
+          all.push(ref);
+          if (s.id === o.size) refs.set(o.id, ref);
+        }
       }
-    }
-    let ids = new Map();
-    try { ids = await svc.streamIdsFor(all); } catch (e) { if (['youtube-unauthorized', 'youtube-quota', 'oauth-reauth-needed'].includes(e?.code)) throw e; ids = new Map(); }
+      try { return await svc.streamIdsFor(all); } catch (e) { if (['youtube-unauthorized', 'youtube-quota', 'oauth-reauth-needed'].includes(e?.code)) throw e; return new Map(); }
+    })();
+    const [lists, ids] = await Promise.all([svc.chooserLists(), streamLookup]);
     const ours = new Set([...ids.values()].filter(Boolean));
     const LIVE_NOW = new Set(['live', 'liveStarting', 'testing', 'testStarting']);
     const existing = lists.existing.map((b) => ({ id: b.id, title: b.title, lifeCycle: b.lifeCycle, when: b.when, boundToOther: LIVE_NOW.has(b.lifeCycle) && !!b.boundStreamId && !ours.has(b.boundStreamId) }));
