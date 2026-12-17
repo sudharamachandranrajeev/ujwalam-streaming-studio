@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "theme": "geiger-bunker",
+  "about": "Which Geiger Bunker pack clip each shared element and the ambient layer use while the theme is on air (D523 TP3 clips). Clip ids only; the clips are made on this PC by tools/theme-pack-convert.mjs and never committed. Picked 2026-12-17 from contact sheets of every clip. Most Geiger clips have sample words or numbers drawn in them, so only the ones whose drawing matches the element are used.",
+  "elements": {
+    "speaking-waveform": { "clip": "vertical-bars-animating-to-speech", "role": "accent" },
+    "mic-muted": { "clip": "mic-muted-button-on-magenta", "role": "accent" },
+    "mvp-crown": { "clip": "crown-hovers-and-drops-in", "role": "accent" }
+  },
+  "stingers": [],
+  "stingerWindows": "None: both blast-door clips were left out by the converter (their background is neither a key colour nor black), so the canvas keeps its own transition (the shared stingers).",
+  "ambientScenes": ["starting-soon", "brb", "brb-highlights", "ending", "just-chatting"],
+  "ambient": [
+    { "clip": "dust-motes-drifting-upward", "opacity": 0.3 },
+    { "clip": "hexagonal-digital-grid-rippling", "opacity": 0.12 }
+  ],
+  "sounds": {},
+  "notUsed": {
+    "geiger-segments-lighting-up-goal": "a fixed goal count is drawn in it",
+    "steel-plate-elimination-punch-an": "sample words are drawn in it",
+    "steel-banner-unfolds-revealing-s": "sample words are drawn in it",
+    "gunmetal-wings-fold-and-sweep": "sample words are drawn in it",
+    "pill-waveform-speaking-slides-left": "a sample name is drawn in it",
+    "radioactive-ash-embers-rising": "two ambient loops are enough; spare",
+    "light-leak-drifting-on-black": "two ambient loops are enough; spare",
+    "neon-halo-swelling-and-receding": "two ambient loops are enough; spare"
+  }
+}

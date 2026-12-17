@@ -5,6 +5,7 @@
 //
 //   node tools/theme-pack-convert.mjs --in <folder> --out <folder> --theme <id> [--dry] [--limit N]
 //   node tools/theme-pack-convert.mjs --check <out folder>     (TP3) fx test and trim hints for every converted clip
+//   node tools/theme-pack-convert.mjs --prepare <pack root> [--theme <id>]   (TP3 clips) stingers, alpha loops, marks
 //
 // Per clip, one at a time:
 //   1. SHA-256 of the file: byte-identical copies ("name (1).mp4") are converted once and listed as duplicates.
@@ -224,6 +225,158 @@ export async function checkFolder({ outDir, log = console.log, today = new Date(
   return { clips: m.clips.length, over, failed };
 }
 
+// ---- --prepare (D523 TP3 clips): what the bindings in data/theme-packs/<theme>.json need, made from converted clips ----
+// For each binding whose theme has a folder under <pack root>, one clip at a time, at the lowest priority:
+//   stingers  <clip>.stinger-h.webm (1920x1080) and, with v "crop", <clip>.stinger-v.webm (1080x1920, the middle 9:16 of
+//             the frame: these clips are abstract full-frame motion, nothing in them must stay whole). The window
+//             [inMs, outMs] of the opaque source, faded in and out in alpha: the old scene fades into the clip, the cut happens under the full clip, the clip
+//             fades out over the new scene. The cut point is checked on the made file: every frame's lowest alpha is
+//             read (alphaextract, 96x54, nearest pixel) and pointMs must fall inside the span where it is 255.
+//             Each made stinger also gets the fx test (at most 3 flashes per second).
+//   alpha     <clip>.alpha.webm for a black-backed clip (blend screen) that an element or the ambient layer uses: alpha
+//             from brightness ((luma - 20) x 3, so a near-black vignette goes clear), the colours kept, so it sits on a transparent page.
+//   marks     for every bound element clip: the drawn box (union of the frames drawn at least half as much as the
+//             fullest, as fractions of the frame) and fullFromMs / fullToMs (first and last frame drawn at least 95 % as
+//             much as the fullest): the entrance ends and the exit starts there.
+// The manifest gains variants { stingerH, stingerV, alpha } (file, sha256, and for stingers pointMs, opaque span, flash)
+// plus box and marks per clip. Nothing is written outside <pack root>/<theme>.
+const PREP_ENC = ['-c:v', 'libvpx-vp9', '-row-mt', '0', '-threads', '1', '-deadline', 'good', '-cpu-used', '4', '-b:v', '0', '-crf', '32', '-auto-alt-ref', '0', '-pix_fmt', 'yuva420p'];
+
+/** ffmpeg arguments for a stinger variant. s: binding stinger; canvas: 'h' | 'v'. Pure. */
+export function stingerArgs({ input, output, s, canvas }) {
+  const len = s.outMs - s.inMs;
+  const geo = canvas === 'v' ? 'crop=ih*9/16:ih,scale=1080:1920:flags=lanczos' : 'scale=1920:1080:flags=lanczos';
+  const body = `trim=start=${(s.inMs / 1000).toFixed(3)}:end=${(s.outMs / 1000).toFixed(3)},setpts=PTS-STARTPTS,${geo},format=yuva420p`;
+  const fades = `fade=t=in:st=0:d=${(s.fadeInMs / 1000).toFixed(3)}:alpha=1,fade=t=out:st=${((len - s.fadeOutMs) / 1000).toFixed(3)}:d=${(s.fadeOutMs / 1000).toFixed(3)}:alpha=1`;
+  return ['-threads', '1', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', input, '-an', '-filter_complex', `[0:v]${body},${fades}[o]`, '-map', '[o]', ...PREP_ENC, output];
+}
+
+/** ffmpeg arguments for the alpha version of a black-backed clip. Pure. */
+export function alphaArgs({ input, output }) {
+  return ['-threads', '1', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', input, '-an', '-filter_complex',
+    "[0:v]format=rgb24,split[c][a];[a]format=gray,lut=c0='clip((val-20)*3,0,255)'[al];[c][al]alphamerge,format=yuva420p[o]", '-map', '[o]', ...PREP_ENC, output];
+}
+
+const MW = 96, MH = 54;
+/** Per frame of an alpha clip: { min, area, box: [x0, y0, x1, y1] | null } from the alpha plane (96x54, nearest). */
+function alphaFrames(file) {
+  return new Promise((resolve) => {
+    const child = spawn(FF(), ['-threads', '1', '-hide_banner', '-loglevel', 'error', '-nostdin', '-c:v', 'libvpx-vp9', '-i', file, '-an',
+      '-vf', `alphaextract,scale=${MW}:${MH}:flags=neighbor,format=gray`, '-threads', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    lowPriority(child);
+    const frames = []; const err = [];
+    let pending = Buffer.alloc(0);
+    const size = MW * MH;
+    child.stdout.on('data', (d) => {
+      pending = pending.length ? Buffer.concat([pending, d]) : d;
+      let off = 0;
+      while (pending.length - off >= size) { frames.push(alphaStats(pending.subarray(off, off + size), MW, MH)); off += size; }
+      pending = pending.subarray(off);
+    });
+    child.stderr.on('data', (d) => err.push(d));
+    child.on('error', (e) => resolve({ ok: false, error: e.message }));
+    child.on('close', (code) => resolve(code === 0 && frames.length ? { ok: true, frames } : { ok: false, error: Buffer.concat(err).toString().trim().split('\n').pop() || 'no frames' }));
+  });
+}
+
+/** One alpha plane (w x h bytes) -> { min, area (share of pixels above `level`), box }. The box takes only columns and
+ *  rows with at least `thin` drawn pixels, so loose sparks and key noise do not stretch it. Pure. */
+export function alphaStats(buf, w, h, level = 64, thin = 2) {
+  let min = 255, n = 0;
+  const cols = new Array(w).fill(0), rows = new Array(h).fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = buf[y * w + x];
+    if (v < min) min = v;
+    if (v > level) { n++; cols[x]++; rows[y]++; }
+  }
+  const x0 = cols.findIndex((c) => c >= thin), y0 = rows.findIndex((c) => c >= thin);
+  const x1 = w - 1 - [...cols].reverse().findIndex((c) => c >= thin), y1 = h - 1 - [...rows].reverse().findIndex((c) => c >= thin);
+  return { min, area: n / (w * h), box: x0 < 0 || y0 < 0 ? null : [x0, y0, x1 + 1, y1 + 1] };
+}
+
+/** Frames -> { box: [x, y, w, h] fractions, fullFromMs, fullToMs } (null when nothing is drawn). Pure. */
+export function marksOf(frames, fps, w = MW, h = MH) {
+  const max = Math.max(0, ...frames.map((f) => f.area));
+  if (!(max > 0) || !(fps > 0)) return null;
+  let bx0 = w, by0 = h, bx1 = 0, by1 = 0;
+  for (const f of frames) if (f.box && f.area >= max * 0.5) { bx0 = Math.min(bx0, f.box[0]); by0 = Math.min(by0, f.box[1]); bx1 = Math.max(bx1, f.box[2]); by1 = Math.max(by1, f.box[3]); }
+  const full = frames.map((f) => f.area >= max * 0.95);
+  const first = full.indexOf(true), last = full.lastIndexOf(true);
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  return { box: [r4(bx0 / w), r4(by0 / h), r4((bx1 - bx0) / w), r4((by1 - by0) / h)], fullFromMs: Math.round((first / fps) * 1000), fullToMs: Math.round(((last + 1) / fps) * 1000) };
+}
+
+/** Frames -> the span (ms) where every pixel is fully opaque, or null. Pure. */
+export function opaqueSpan(frames, fps) {
+  const ok = frames.map((f) => f.min === 255);
+  const first = ok.indexOf(true);
+  if (first < 0 || !(fps > 0)) return null;
+  let last = first;
+  while (last + 1 < ok.length && ok[last + 1]) last++;
+  return { fromMs: Math.round((first / fps) * 1000), toMs: Math.round(((last + 1) / fps) * 1000) };
+}
+
+async function made(file) { return { file: path.basename(file), sha256: await sha256(file) }; }
+
+/** --prepare: bindings dir + pack root -> writes variants and marks into each pack's manifest. */
+export async function prepareFolder({ packRoot, bindingsDir, log = console.log, only = null, today = new Date().toISOString().slice(0, 10) }) {
+  const { listBindings, loadBinding } = await import('../services/themes/theme-pack-assets.mjs');
+  const report = [];
+  for (const theme of listBindings(bindingsDir)) {
+    if (only && theme !== only) continue;
+    const dir = path.join(packRoot, theme);
+    const mf = path.join(dir, 'manifest.json');
+    if (!existsSync(mf)) { log(`skip  ${theme}: no converted pack on this PC`); continue; }
+    const { binding, note } = loadBinding(theme, bindingsDir);
+    if (!binding) { log(`skip  ${theme}: ${note}`); continue; }
+    const m = JSON.parse(readFileSync(mf, 'utf8'));
+    const byId = new Map(m.clips.map((c) => [c.id, c]));
+    const enc = async (args, out) => { const tmp = out.replace(/\.webm$/, '.part.webm'); const r = await run(args.map((a) => (a === out ? tmp : a))); if (!r.ok) { rmSync(tmp, { force: true }); return r.error; } renameSync(tmp, out); return null; };
+    for (const s of binding.stingers) {
+      const c = byId.get(s.clip);
+      if (!c) { log(`miss  ${theme}/${s.clip} (not converted)`); report.push({ theme, clip: s.clip, ok: false, why: 'not converted' }); continue; }
+      c.variants ??= {};
+      for (const canvas of s.v === 'crop' ? ['h', 'v'] : ['h']) {
+        const out = path.join(dir, `${s.clip}.stinger-${canvas}.webm`);
+        const e = await enc(stingerArgs({ input: path.join(dir, c.file), output: out, s, canvas }), out);
+        if (e) { log(`fail  ${theme}/${s.clip} ${canvas}: ${e}`); report.push({ theme, clip: s.clip, canvas, ok: false, why: e }); continue; }
+        const fr = await alphaFrames(out);
+        const span = fr.ok ? opaqueSpan(fr.frames, c.fps) : null;
+        const fl = await measure(out, 'alpha', c.fps);
+        const atPoint = span !== null && s.pointMs >= span.fromMs && s.pointMs < span.toMs;
+        const key = canvas === 'h' ? 'stingerH' : 'stingerV';
+        c.variants[key] = { ...(await made(out)), pointMs: s.pointMs, durationMs: s.outMs - s.inMs, window: [s.inMs, s.outMs], opaque: span, opaqueAtPoint: atPoint,
+          method: 'alpha plane of every frame of the made file, 96x54 nearest pixel; fully opaque = lowest alpha 255',
+          flash: fl.ok ? { peak: Math.round(fl.result.peakFlashesPerSecond * 100) / 100, pass: fl.result.pass, checked: today } : { error: String(fl.error).slice(0, 120), checked: today } };
+        if (!atPoint) delete c.variants[key].pointMs; // never hand out a cut point that is not under the full clip
+        log(`${atPoint && fl.ok && fl.result.pass ? 'done ' : 'CHECK'} ${theme}/${s.clip} ${canvas}: opaque ${span ? `${span.fromMs}-${span.toMs}` : 'never'} ms, cut ${s.pointMs} ms, flash ${fl.ok ? fl.result.peakFlashesPerSecond : '?'}/s`);
+        report.push({ theme, clip: s.clip, canvas, ok: atPoint && fl.ok && fl.result.pass, opaque: span, pointMs: s.pointMs });
+      }
+    }
+    const used = new Set([...Object.values(binding.elements).map((e) => e.clip), ...binding.ambient.map((a) => a.clip)]);
+    for (const id of used) {
+      const c = byId.get(id);
+      if (!c) { log(`miss  ${theme}/${id} (not converted)`); report.push({ theme, clip: id, ok: false, why: 'not converted' }); continue; }
+      let src = path.join(dir, c.file);
+      if (c.blend === 'screen') {
+        const out = path.join(dir, `${id}.alpha.webm`);
+        const e = await enc(alphaArgs({ input: src, output: out }), out);
+        if (e) { log(`fail  ${theme}/${id} alpha: ${e}`); report.push({ theme, clip: id, ok: false, why: e }); continue; }
+        (c.variants ??= {}).alpha = await made(out);
+        src = out;
+      }
+      const fr = await alphaFrames(src);
+      const mk = fr.ok ? marksOf(fr.frames, c.fps) : null;
+      if (mk) { c.box = mk.box; c.marks = { fullFromMs: mk.fullFromMs, fullToMs: mk.fullToMs, method: 'drawn share of the alpha plane per frame (96x54); full = at least 95 % of the fullest frame', checked: today }; }
+      log(`${mk ? 'done ' : 'CHECK'} ${theme}/${id}: box ${mk ? mk.box.join(',') : '?'}, full ${mk ? `${mk.fullFromMs}-${mk.fullToMs}` : '?'} ms`);
+      report.push({ theme, clip: id, ok: !!mk });
+    }
+    m.prepared = today;
+    writeFileSync(mf, `${JSON.stringify(m, null, 2)}\n`);
+  }
+  return report;
+}
+
 function parseArgs(argv) {
   const o = { dry: false, limit: Infinity };
   for (let i = 0; i < argv.length; i++) {
@@ -248,6 +401,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const r = await checkFolder({ outDir: argv[1] });
       console.log(`theme-pack-convert: ${r.clips} clip(s) checked, ${r.over} over the flash limit, ${r.failed} not measured`);
       if (r.over) process.exitCode = 1;
+    } else if (argv[0] === '--prepare') {
+      // --prepare <pack root> [--theme <id>]: bindings from data/theme-packs
+      if (!(argv.length === 2 || (argv.length === 4 && argv[2] === '--theme' && ID_RE.test(argv[3]))) || !existsSync(argv[1])) throw new Error('usage: --prepare <pack root> [--theme <id>]');
+      const bindingsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'theme-packs');
+      const r = await prepareFolder({ packRoot: path.resolve(argv[1]), bindingsDir, only: argv[3] ?? null });
+      const bad = r.filter((x) => !x.ok).length;
+      console.log(`theme-pack-convert: ${r.length} item(s) prepared, ${bad} need a look`);
+      if (bad) process.exitCode = 1;
     } else {
       const m = await convertFolder(parseArgs(argv));
       console.log(`theme-pack-convert: ${m.clips.length} clip(s), ${m.duplicates.length} duplicate(s), ${m.skipped.length} left out`);

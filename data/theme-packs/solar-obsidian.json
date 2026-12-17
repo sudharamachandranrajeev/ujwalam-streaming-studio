@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "theme": "solar-obsidian",
+  "about": "Which Solar Obsidian pack clip each shared element, the scene transition and the ambient layer use while the theme is on air (D523 TP3 clips). Clip ids only; the clips are made on this PC by tools/theme-pack-convert.mjs and never committed. Picked 2026-12-17 from contact sheets of every clip: only clips with no words drawn in them sit under or beside live text.",
+  "elements": {
+    "lower-third": { "clip": "animated-amber-header-unfolding", "role": "backplate" },
+    "webcam-frame": { "clip": "carbon-brackets-sliding-and-fading", "role": "backplate" },
+    "spotlight": { "clip": "ticket-animation-on-green-screen", "role": "backplate" },
+    "now-playing": { "clip": "vinyl-rotating-on-green-screen", "role": "accent" },
+    "mvp-crown": { "clip": "geometric-crown-drops-and-hovers", "role": "accent" },
+    "victory-banner": { "clip": "emblem-wings-unfold-on-green", "role": "accent" }
+  },
+  "stingers": [
+    { "clip": "obsidian-panels-closing-transition", "inMs": 375, "outMs": 1625, "fadeInMs": 250, "fadeOutMs": 300, "pointMs": 600, "v": "crop" }
+  ],
+  "stingerWindows": "The window is where the clip covers the whole frame (contact sheets at 8 and 4 frames a second, 2026-12-17): dark panels and an amber flare 375-1625 ms, no words or numbers drawn in it. The made file is checked frame by frame: pointMs must fall where its alpha is 255 everywhere. The other three stinger clips have colour codes and made-up numbers drawn in them and are left out (see notUsed).",
+  "ambientScenes": ["starting-soon", "brb", "brb-highlights", "ending", "just-chatting"],
+  "ambient": [
+    { "clip": "embers-rising-and-swirling", "opacity": 0.2 },
+    { "clip": "cyan-hexagonal-digital-grid-ripples", "opacity": 0.15 }
+  ],
+  "sounds": {},
+  "notUsed": {
+    "camera-aperture-blades-closing-t": "colour codes (#141821, #0B0D12) are drawn on the blades",
+    "broadcast-stinger-transition-sweep": "colour codes and made-up numbers are drawn on the panels",
+    "transparent-broadcast-stinger-tr": "colour codes (#2EC4B6, #FF9F1C) are drawn on the shards",
+    "bezel-unfolds-on-green-screen": "a refresh icon is drawn in it",
+    "capsule-rises-and-bell-rings": "the word SUBSCRIBE is drawn in it",
+    "housing-drops-and-segments-ignite": "its segments always fill up, whatever the real goal count",
+    "bar-unfolding-and-needle-gliding": "a gauge with a moving needle; not tied to a real count yet, spare",
+    "card-motion-animation-on-green": "sample words are drawn in it",
+    "chevron-wings-animation-on-green": "the word RAID is drawn in it",
+    "prism-bar-animation-on-green": "sample words are drawn in it",
+    "prism-emblem-animation-on-green": "a sample name is drawn under its wings",
+    "obsidian-banner-snaps-open": "3X is drawn in it",
+    "green-screen-countdown-timer-ani": "a fixed countdown is drawn in it",
+    "green-screen-pill-animation-sequ": "fixed numbers are drawn in it",
+    "green-screen-tag-animation-timing": "a hanging tag with no element to match",
+    "ring-orbiting-on-green-screen": "kept for a round camera frame (the shared frame is square)",
+    "geometric-shards-bursting-outward": "a one-off burst, not a loop",
+    "solar-amber-sparks-bursting-outward": "a one-off burst, not a loop",
+    "transparent-glass-prisms-rotating": "two ambient loops are enough; spare"
+  }
+}
