@@ -163,9 +163,9 @@ Dialog {
         const next = Object.assign({}, loadedPages);
         next[p] = true;
         loadedPages = next;
-        if (p === "Posting & growth" && store.flags["posting"] === true) postPg.load();
+        if (p === "Posting & growth" && store.flags["posting"] === true && !postPg.started) postPg.load();
         else if (p === "Chat & bots") {
-            if (store.flags["integrations"] === true) chatPg.load();
+            if (store.flags["integrations"] === true && !chatPg.started) chatPg.load();
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
             chatPg.loadWordSlam(); // D522: Chat Word Slam layer presence
@@ -175,8 +175,8 @@ Dialog {
         else if (p === "Scenes") scenesPg.load(); // MV1 (D515): Move layers between scenes
         else if (p === "Game effects") gfxPg.load(); // D493: Game effects
         else if (p === "Mission") missionPg.loadRadio(); // D500: the SITREP radio voice name
-        else if (p === "Stream" && store.flags["stream-settings"] === true) streamPg.load();
-        else if (p === "Transitions" && store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
+        else if (p === "Stream" && store.flags["stream-settings"] === true && !streamPg.started) streamPg.load();
+        else if (p === "Transitions" && store.flags["stream-settings"] === true && store.flags["transitions"] === true && !transPg.started) transPg.load();
     }
     onPageChanged: ensurePageLoaded(page)
 

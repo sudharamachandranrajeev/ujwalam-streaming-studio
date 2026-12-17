@@ -1311,7 +1311,8 @@ export function createStudioServer(opts) {
         posting: (() => {
           try {
             if (!flags || !flags.isOn('posting')) return null;
-            return statCache(path.join(opts.dataDir, 'posting', 'uploads.json'), () => readQueueSummary(opts.dataDir, flags));
+            const cached = statCache(path.join(opts.dataDir, 'posting', QUEUE_NAME), () => readQueueSummary(opts.dataDir, flags));
+            return cached ? { ...cached, enabled: flags.isOn(AUTO_FLAG) } : null;
           } catch { return null; }
         })(),
         last: l ? { name: str(l.name, 120), kind: str(l.kind, 16), result: str(l.result, 16), reason: str(l.reason, 200), clips: Number(l.clips) || 0, out: str(l.out, 400), folder: str(l.folder, 400),

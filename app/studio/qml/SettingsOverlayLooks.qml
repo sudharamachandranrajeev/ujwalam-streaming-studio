@@ -90,7 +90,7 @@ Column {
     function askPreview(id) {
         Api.post(api + "/preview", { page: pageId, id: id }, (ok, b, err) => {
             if (ok) setPreview(id, b);
-            else setPreview(id, { state: "error", note: errText(b, err) });
+            else setPreview(id, { state: "failed", text: errText(b, err) });
         });
     }
     readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
