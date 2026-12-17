@@ -159,6 +159,34 @@ First round, what the pictures showed and what was changed:
   the stinger table).
 - Ambient over the game, the alert text and the scene layout were sent back in review; fixed as described above.
 
+## Review fixes (fresh reviewer, 2026-12-17)
+
+- A stinger plays on a canvas only when the converter passed it there: `opaqueAtPoint === true`, `flash.pass === true`
+  and a measured `pointMs` on that canvas's made file. Otherwise that canvas keeps its own transition and a plain note
+  says why. The list's own `pointMs` is never used in place of the measured one.
+- Ambient fades follow the overlay limits: in at most 550 ms, out at most 350 ms. The page takes the preset's fade as
+  `?fadeMs=` and holds it to those limits; the registry range is now 100-550 (default 550, safe 300-550).
+- The plain notes (what falls back to the shared look and why) show in Settings > Show under the "Theme pack clips"
+  switch, from `packNotes` in `GET ui/api/theme`. None while the switch is off.
+- The studio's stinger copy is keyed by the made file's hash, so a new prepare run is copied again; a failed copy is
+  tried again after 30 s.
+- An element keeps its own plate until its clip has a frame (`loadeddata`); a clip that fails to load is removed and
+  the shared plate stays.
+- A clip part too long even at 16x speed is shortened (the entrance starts later, the exit ends sooner), so the time
+  on screen stays inside 550 / 350 ms.
+- The transition order is one pure function (`services/studio-ui/transition-pick.mjs`): own < Move < pack stinger <
+  random pick < the scene's own. Tested with the real pack stinger on H and V, and the switch off on the same instance.
+  The studio server's polling loop around it is covered by the existing transition tests, not by a new one.
+
+Noted, not changed:
+
+- A changed main clip (not a made variant) is not detected: main files are checked by name and presence only, because
+  the record's hash is the source video's. A re-run of `--prepare` after changing a source is needed.
+- The ambient page trusts its own `?scene=`: a browser layer added by hand to a gameplay scene with `?scene=brb` would
+  show the loops. The server only checks that the pack's list holds no game scene.
+- The alert box contrast and line-break fixes, the goal bar padding and the Geiger CTA plate apply to every theme and
+  are not behind the flag: they are bug fixes to the shared pages.
+
 ## Open (UNVERIFIED)
 
 - Not used on a real stream.

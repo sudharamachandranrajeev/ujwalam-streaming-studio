@@ -5617,6 +5617,12 @@ User decisions in chat, 2026-12-08.
     any listed scene whose template has a game or screen slot (lobby has one, so it is not listed), because over the
     game the loops looked like dirt on the lens. Alert box: a dark plate token switches the card text to `--ink`, and a
     chip with its name, and a short closing phrase, never break apart.
+  - **Review fixes (2026-12-17):** a stinger plays on a canvas only when the converter passed it there (cut fully
+    covered, flash pass, measured cut point; never the list's own pointMs); ambient fades in at most 550 ms and out at
+    most 350 ms (`?fadeMs=`, registry 100-550); the fallback notes show under the Theme pack clips switch
+    (`packNotes` in `GET ui/api/theme`); the stinger copy is keyed by file hash and a failed copy is retried after 30 s;
+    an element keeps its own plate until the clip has a frame; a clip part too long at 16x is shortened; the transition
+    order is one pure function (`transition-pick.mjs`).
   - **Flag:** `theme-pack-clips`, OFF by default, Settings > Show (STREAM THEME card), switchable while live.
 - **Open (UNVERIFIED):** not used on a real stream; the host playing a pack stinger from the user looks base not tested
   live; the alert, spotlight, poll, banner, MVP crown, speaking waveform and mic-muted pages do not draw their bound
