@@ -173,8 +173,6 @@ Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; Worki
 Filename: "{win}\notepad.exe"; Parameters: """{app}\install.log"""; Description: "Open the install log"; Flags: postinstall nowait skipifsilent unchecked; Check: InstallLogExists
 Filename: "{win}\notepad.exe"; Parameters: """{app}\program\{#ChangelogName}"""; Description: "Show what changed"; Flags: postinstall nowait skipifsilent unchecked; Check: ChangelogExists
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
-; D540 M1: the posting monitor Setup closed before the update (or a fresh install's) starts again; no window.
-Filename: "{app}\{#PostingExe}"; WorkingDir: "{app}"; Flags: nowait; Check: StartPosting
 
 [UninstallDelete]
 ; The program folder is removed by DeleteTreeNoLinks at the end of the uninstall (links never followed, review LOW 7).
@@ -1508,9 +1506,24 @@ begin
   Result := PostingOn;
 end;
 
-function StartPosting: Boolean;
+// 2026-12-17: the posting monitor is started from CurStepChanged(ssPostInstall), right after the after-install step
+// sets PostRc. It was a [Run] entry without postinstall, whose Check saw PostRc still at -1, so the 1.0.26 update never
+// started it (its Setup log has no Run entry for it; the tray only came back at the next sign-in).
+procedure StartPostingMonitor(App: String);
+var
+  Rc: Integer;
 begin
-  Result := PostingOn and (PostRc = 0) and (not FileExists(ExpandConstant('{app}\') + Journal));
+  if (not PostingOn) or (PostRc <> 0) or FileExists(App + '\' + Journal) then
+  begin
+    Log('the posting monitor is not started now (it starts at the next sign-in when it is on)');
+    Exit;
+  end;
+  if not FileExists(App + '\' + PostingExe) then
+    Exit;
+  if ExecAsOriginalUser(App + '\' + PostingExe, '', App, SW_SHOWNORMAL, ewNoWait, Rc) then
+    Log('the posting monitor is started')
+  else
+    Log('the posting monitor could not be started (it starts at the next sign-in): ' + SysErrorMessage(Rc));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -1532,7 +1545,7 @@ begin
     Exit;
   PostingOn := DecidePosting(App);
   // The posting monitor runs in the background (nobody opened a window for it): closed without asking, started again
-  // after the install (StartPosting).
+  // after the install (StartPostingMonitor).
   ClosePostingMonitor(App);
   Result := EnsureClosed(App, 'Ujwalam');
   // The Ujwalam whose data is moved or copied must be closed too (a file in use would stay behind).
@@ -1626,6 +1639,7 @@ begin
   end;
   if (not WizardSilent) and (not WizardIsTaskSelected('desktopicon')) then
     DeleteFile(ExpandConstant('{autodesktop}\Ujwalam.lnk'));
+  StartPostingMonitor(App);
   if Rc <> 0 then
     SuppressibleMsgBox('Ujwalam was installed, but the last step did not finish (code ' + IntToStr(Rc) + '). Details are in ' + App + '\install.log. Run this Setup again to finish it.' + #13#10#13#10 + 'Each item of your data is in the old folder, the new one, or both: nothing was lost.', mbError, MB_OK, IDOK);
 end;

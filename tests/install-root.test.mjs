@@ -612,6 +612,12 @@ test('installer script (D481): one folder, updated in place; only its own names 
   assert.match(iss, /procedure PutProgramBack;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
   assert.match(iss, /procedure DeinitializeSetup;\s*begin\s*PutProgramBack;\s*RestartPostingMonitor;\s*end;/);
   assert.match(iss, /procedure RestartPostingMonitor;[\s\S]*?if \(not PostingClosed\) or \(not PostingOn\) or FilesDone/);
+  // 2026-12-17: the monitor starts after the after-install step has set PostRc (a [Run] entry checked it while it was
+  // still -1, so an update never started it), and only when the step ended well with no data move half done.
+  const run = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[UninstallDelete]'));
+  assert.ok(!run.includes('{#PostingExe}'), 'no [Run] entry for the posting monitor');
+  assert.match(iss, /procedure CurStepChanged[\s\S]*?PostRc := Rc;[\s\S]*?StartPostingMonitor\(App\);[\s\S]*?\nend;/);
+  assert.match(iss, /procedure StartPostingMonitor\(App: String\);[\s\S]*?if \(not PostingOn\) or \(PostRc <> 0\) or FileExists\(App \+ '\\' \+ Journal\) then/);
   // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
   const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
   assert.ok(!/filesandordirs|\*/.test(ud), ud);
