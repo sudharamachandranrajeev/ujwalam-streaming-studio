@@ -169,20 +169,25 @@ export function checkedFile(dir, rec, { sha = true } = {}) {
 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const RATE_MAX = 16; // the fastest a clip part is played (the element page clamps to the same)
 /** The trim of one bound clip from its manifest record (pure). -> { startMs, holdMs, exitFromMs, endMs, enterMs,
  *  exitMs, enterRate, exitRate }. Entrance and exit parts are sped up (rate >= 1) so they fit the limits. */
 export function trimOf(rec, { enterMs = ENTER_MAX_MS, exitMs = EXIT_MAX_MS } = {}) {
   const dur = Number.isFinite(rec?.durationMs) ? rec.durationMs : 0;
   const vis = isPlain(rec?.visibleMs) ? rec.visibleMs : {};
-  const startMs = clamp(Number.isFinite(vis.first) ? vis.first : 0, 0, dur);
-  const endMs = clamp(Number.isFinite(vis.last) ? vis.last : dur, startMs, dur);
+  let startMs = clamp(Number.isFinite(vis.first) ? vis.first : 0, 0, dur);
+  let endMs = clamp(Number.isFinite(vis.last) ? vis.last : dur, startMs, dur);
   const mk = isPlain(rec?.marks) ? rec.marks : {};
   // no measured marks: the entrance is the first third of the visible span at most 1.2 s, the exit the last 0.8 s
   const holdMs = clamp(Number.isFinite(mk.fullFromMs) ? mk.fullFromMs : Math.min(startMs + 1200, startMs + (endMs - startMs) / 3), startMs, endMs);
   const exitFromMs = clamp(Number.isFinite(mk.fullToMs) ? mk.fullToMs : Math.max(holdMs, endMs - 800), holdMs, endMs);
   const enter = clamp(Math.round(enterMs), 100, ENTER_MAX_MS);
   const exit = clamp(Math.round(exitMs), 100, EXIT_MAX_MS);
-  const rate = (span, lim) => (span <= lim ? 1 : Math.min(16, Math.ceil((span / lim) * 100) / 100));
+  // a part too long even at the top rate is shortened instead (the entrance starts later, the exit ends sooner), so the
+  // time on screen never goes over the limit
+  if (holdMs - startMs > enter * RATE_MAX) startMs = holdMs - enter * RATE_MAX;
+  if (endMs - exitFromMs > exit * RATE_MAX) endMs = exitFromMs + exit * RATE_MAX;
+  const rate = (span, lim) => (span <= lim ? 1 : Math.min(RATE_MAX, Math.ceil((span / lim) * 100) / 100));
   const enterRate = rate(holdMs - startMs, enter);
   const exitRate = rate(endMs - exitFromMs, exit);
   return { startMs, holdMs, exitFromMs, endMs, enterMs: Math.min(enter, Math.ceil((holdMs - startMs) / enterRate) || enter), exitMs: Math.min(exit, Math.ceil((endMs - exitFromMs) / exitRate) || exit), enterRate, exitRate };
@@ -201,7 +206,8 @@ const boxOf = (rec) => {
  * Joins the binding and the local manifest for one theme.
  * opts: { packRoot, bindingsDir?, sha? (default true) } -> {
  *   theme, pack: bool (a binding exists), elements: { kind: { clip, url, role, box, opacity, blend, ...trim } },
- *   stinger: { clip, pointMs, h: { file }, v: { file } | null } | null, ambient: [{ clip, url, opacity }],
+ *   stinger: { clip, pointMs, h: { file, name, sha256, pointMs } | null, v: same | null } | null (at least one canvas),
+ *   ambient: [{ clip, url, opacity }],
  *   sounds: { kind: id } (none: the shared sounds), notes: [plain words] }
  * A part that cannot be used is left out (the shared asset plays) and named in notes. Never throws.
  */
@@ -229,15 +235,26 @@ export function resolvePack(theme, { packRoot = null, bindingsDir = BINDINGS_DIR
     if (!f) { missing.push(e.clip); continue; }
     out.elements[kind] = { clip: e.clip, url: clipUrl(theme, v.file), role: e.role, box: boxOf(r), opacity: e.opacity ?? 1, ...trimOf(r, e) };
   }
+  // A made stinger plays on a canvas only when the converter passed it there: its cut point is under the fully covered
+  // frames (opaqueAtPoint) and it is under the flash limit. The cut point is the one measured on the made file; the
+  // list's own pointMs is never used in its place.
+  const passed = (v) => v && v.opaqueAtPoint === true && v.flash?.pass === true && isMs(v.pointMs);
+  const CANVAS = { h: ['stingerH', 'landscape'], v: ['stingerV', 'portrait'] };
   for (const s of b.stingers) {
     const r = rec(s.clip);
-    const h = usable(r) ? checkedFile(man.dir, r.variants?.stingerH ?? null, { sha }) : null;
-    if (!h) { missing.push(s.clip); continue; }
-    const vf = s.v === 'crop' ? checkedFile(man.dir, r.variants?.stingerV ?? null, { sha }) : null;
-    if (s.v === 'crop' && !vf) out.notes.push(`The ${theme} portrait stinger is not made on this PC, so the portrait canvas keeps its own transition.`);
-    // the cut point the tool measured on the made file wins over the one in the list (same window, same frames)
-    const pointMs = isMs(r.variants?.stingerH?.pointMs) ? r.variants.stingerH.pointMs : s.pointMs;
-    out.stinger = { clip: s.clip, pointMs, h: { file: h, name: r.variants.stingerH.file }, v: vf ? { file: vf, name: r.variants.stingerV.file } : null };
+    if (!usable(r)) { missing.push(s.clip); continue; }
+    const side = {};
+    for (const [cv, [key, word]] of Object.entries(CANVAS)) {
+      side[cv] = null;
+      if (cv === 'v' && s.v !== 'crop') continue;
+      const v = r.variants?.[key] ?? null;
+      const f = v ? checkedFile(man.dir, v, { sha }) : null;
+      if (!f) out.notes.push(`The ${theme} ${word} stinger is not made on this PC, so the ${word} canvas keeps its own transition.`);
+      else if (!passed(v)) out.notes.push(`The ${theme} ${word} stinger did not pass its check (the cut is not fully covered, or it flashes too much), so the ${word} canvas keeps its own transition.`);
+      else side[cv] = { file: f, name: v.file, sha256: v.sha256 ?? null, pointMs: v.pointMs };
+    }
+    if (!side.h && !side.v) continue;
+    out.stinger = { clip: s.clip, pointMs: (side.h ?? side.v).pointMs, h: side.h, v: side.v };
     break; // the first usable one plays (a pack lists them best first)
   }
   if (b.stingers.length && !out.stinger) out.notes.push(`No ${theme} stinger is ready on this PC, so the canvas keeps its own transition.`);

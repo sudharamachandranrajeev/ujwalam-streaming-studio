@@ -379,6 +379,24 @@
     return wrap;
   }
 
+  // The element keeps its own plate until the clip has a frame to show: the pack classes (which take the plate away for
+  // a backplate) are added on loadeddata only, and a clip that fails to load is removed with them (the shared plate
+  // stays). Never blank.
+  function bindPackLoad(node, video, role) {
+    var classes = ['has-pack-clip', 'pack-' + role];
+    var failed = false;
+    function shown() { if (!failed) classes.forEach(function (c) { node.classList.add(c); }); }
+    function failedLoad() {
+      failed = true;
+      classes.forEach(function (c) { node.classList.remove(c); });
+      var wrap = video.parentNode;
+      if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    if (typeof video.addEventListener !== 'function') return;
+    video.addEventListener('error', failedLoad, { once: true });
+    if (video.readyState >= 2) shown(); else video.addEventListener('loadeddata', shown, { once: true });
+  }
+
   // Builds the DOM for one element (not yet shown). clip: the pack clip for its kind (or none).
   function build(doc, el, clip, win) {
     var node = doc.createElement('div');
@@ -399,8 +417,8 @@
     if (gimg) box.appendChild(gimg);
     if (clip) {
       var pc = packClipNode(doc, clip);
-      node.classList.add('has-pack-clip', 'pack-' + clip.role);
       box.appendChild(pc);
+      bindPackLoad(node, pc.firstChild, clip.role);
       if (win && typeof win.requestAnimationFrame === 'function') node.ujwPack = packPlayer(pc.firstChild, clip, win);
     }
     if (el.kind === 'text-label') {
@@ -669,6 +687,6 @@
 
   root.UjwElements = {
     RANGES: RANGES, ENUMS: ENUMS, KINDS: KINDS, POLL_MS: POLL_MS, cleanStyle: cleanStyle, cleanElement: cleanElement,
-    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, cleanPackClip: cleanPackClip, packClipsOf: packClipsOf, packPlayer: packPlayer, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
+    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, cleanPackClip: cleanPackClip, packClipsOf: packClipsOf, packPlayer: packPlayer, bindPackLoad: bindPackLoad, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
   };
 })(typeof window !== 'undefined' ? window : globalThis);

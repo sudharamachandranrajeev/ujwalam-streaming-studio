@@ -146,6 +146,7 @@ import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { createAutoTheme } from './auto-theme.mjs';
 import { createPackStinger } from './theme-pack-stinger.mjs'; // D523 TP3 clips
+import { pickTransition } from './transition-pick.mjs';
 import { createOverlayPreviewRoutes } from './overlay-preview-routes.mjs';
 import { createWordSlamRoutes } from './word-slam-routes.mjs';
 import { createLuckyDrawRoutes } from './lucky-draw-routes.mjs';
@@ -1692,14 +1693,12 @@ export function createStudioServer(opts) {
     // the canvas's transition, as before.
     const mv = await moveLayers.want();
     for (const [hid, cur] of Object.entries(hs.transitions)) {
-      let t = want[hid.toLowerCase()];
-      if (tr1 && hid.toLowerCase() === 'v' && t?.mirror === true) t = want.h;
-      if (mv && !refused(hid, mv)) t = mv;
+      let own = want[hid.toLowerCase()];
+      if (tr1 && hid.toLowerCase() === 'v' && own?.mirror === true) own = want.h;
       // D523 TP3 clips (flag theme-pack-clips): the live theme pack's stinger replaces the canvas's transition and Move
       // while that pack is on air; the random mix and a scene's own transition still win. None ready: as before.
       let pk = null;
       if (on && packStinger) { try { pk = packStinger.want(hid.toLowerCase()); } catch { pk = null; } }
-      if (pk && !refused(hid, pk)) t = pk;
       const sid = activeOf(hid);
       // D517 L1: "Random from the ones ticked" (Settings > Transition looks): the pick plays instead of the canvas's own
       // and Move's (the user chose the mix). A pick the engine refuses plays a 500 ms fade at once and is left out of the
@@ -1709,8 +1708,9 @@ export function createStudioServer(opts) {
         try { rnd = trLooks.want(hid.toLowerCase(), sid, !!target && Object.hasOwn(target, hid.toLowerCase())); }
         catch (e) { if (!trLooksWarned) { trLooksWarned = true; log(`[studio] transition looks: the random pick failed, the canvas's own transition plays: ${e?.message ?? e}`); } }
       }
-      if (rnd) t = rnd;
-      if (sid && Object.hasOwn(sceneTr, sid)) t = sceneTr[sid]; // the scene's own transition wins over the canvas's
+      // the order (transition-pick.mjs): own < Move < pack stinger < random pick < the scene's own transition
+      const t = pickTransition({ own, move: mv && !refused(hid, mv) ? mv : null, pack: pk && !refused(hid, pk) ? pk : null, random: rnd,
+        scene: sid && Object.hasOwn(sceneTr, sid) ? sceneTr[sid] : undefined });
       const fromRnd = !!rnd && t === rnd;
       let p = { type: 'cut', durationMs: 0 };
       if (t?.type === 'fade' && Number.isInteger(t.durationMs)) {
@@ -2272,6 +2272,7 @@ export function createStudioServer(opts) {
   // Theme packs TP4 (D523): the stream theme picker, Keep this theme, Shuffle now and the automatic theme (auto-theme.mjs),
   // fed on the status tick after automatic scenes; the game is the profile's first game (as profileGameName)
   const autoTheme = createAutoTheme({ flags, dataDir: opts.dataDir, json, log, autoScenes,
+    packNotes: () => packStinger?.notes() ?? [], // D523 TP3 clips (packStinger is made below; read on each GET only)
     gameId: () => { try { const prof = opts.profileFile && existsSync(opts.profileFile) ? JSON.parse(readFileSync(opts.profileFile, 'utf8')) : null; return Object.keys(prof?.games ?? {}).find((k) => /^[a-z0-9-]{1,32}$/.test(k)) ?? null; } catch { return null; } },
     ...(opts.autoTheme ?? {}) });
   // Settings previews while the studio runs (D527): overlay page addresses for the browser, from the looks' own pages

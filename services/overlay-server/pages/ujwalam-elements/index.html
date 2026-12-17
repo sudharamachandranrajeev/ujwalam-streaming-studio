@@ -218,6 +218,8 @@
   .pack-clip.role-backplate { position: absolute; inset: 0; width: auto; height: auto; z-index: -1; }
   .el.pack-backplate .box, .el.pack-backplate .item { background: none !important; border-color: transparent !important; box-shadow: none; }
   .el.pack-backplate .corner { display: none; }
+  /* until the clip has a frame (loadeddata) the element keeps its own plate and the clip stays hidden */
+  .el:not(.has-pack-clip) .pack-clip { visibility: hidden; }
 
   .sep { display: inline-block; }
   .sep-dot .sep { width: .3em; height: .3em; border-radius: 50%; background: var(--ink); }

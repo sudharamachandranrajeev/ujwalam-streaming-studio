@@ -4,7 +4,7 @@
   "category": "theme-brand",
   "family": "ambient",
   "name": "Theme pack ambient loops",
-  "description": "D523 TP3 clips: the live theme pack's ambient loops (data/theme-packs/<theme>.json names them; the alpha versions are made on this PC by tools/theme-pack-convert.mjs --prepare and never committed), covering the canvas on the ambient page (overlays/ujwalam-ambient?scene=<scene template id>), only in the scenes the pack lists in ambientScenes; a scene with the game or a shared screen never gets them. Follows the live overlay theme; a colour-only theme or flag theme-pack-clips off shows nothing. A theme change cross-fades over fadeMs. Loops measured under the flash limit (--check).",
+  "description": "D523 TP3 clips: the live theme pack's ambient loops (data/theme-packs/<theme>.json names them; the alpha versions are made on this PC by tools/theme-pack-convert.mjs --prepare and never committed), covering the canvas on the ambient page (overlays/ujwalam-ambient?scene=<scene template id>), only in the scenes the pack lists in ambientScenes; a scene with the game or a shared screen never gets them. Follows the live overlay theme; a colour-only theme or flag theme-pack-clips off shows nothing. A theme change cross-fades: in over fadeMs (at most 550 ms), out over at most 350 ms; the page takes it as ?fadeMs=. Loops measured under the flash limit (--check).",
   "params": {
     "schema": {
       "type": "object",
@@ -12,11 +12,11 @@
       "required": ["follow"],
       "properties": {
         "follow": { "enum": ["live-theme"] },
-        "fadeMs": { "type": "integer", "minimum": 600, "maximum": 3000 }
+        "fadeMs": { "type": "integer", "minimum": 100, "maximum": 550 }
       }
     },
-    "defaults": { "follow": "live-theme", "fadeMs": 1200 },
-    "safeRanges": { "fadeMs": [800, 2000] }
+    "defaults": { "follow": "live-theme", "fadeMs": 550 },
+    "safeRanges": { "fadeMs": [300, 550] }
   },
   "canvases": ["H", "V"],
   "themeTokens": [],

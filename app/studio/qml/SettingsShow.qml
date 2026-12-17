@@ -222,6 +222,12 @@ Column {
             text: "Theme pack clips"
             hint: "With a pack theme on stream, elements also play the pack's animated plates, scene switches use the pack's stinger and the Ambient page shows its background motion. Needs the pack clips made on this PC; anything missing keeps the shared look."
         }
+        Quiet { // what of the live pack falls back to the shared look, and why (ui/api/theme packNotes; none while off)
+            objectName: "themePackNotes"
+            visible: show.theme !== null && (show.theme.packNotes || []).length > 0
+            textFormat: Text.PlainText
+            text: show.theme ? (show.theme.packNotes || []).join("\n") : ""
+        }
         PickBox {
             objectName: "streamThemePick"
             width: Math.min(parent.width, 480)

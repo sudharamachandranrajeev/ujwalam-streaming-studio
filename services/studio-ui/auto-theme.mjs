@@ -169,6 +169,11 @@ export function createAutoTheme(opts) {
     await busy;
   }
 
+  // D523 TP3 clips: the plain notes of the live pack's clips (what falls back to the shared look and why), shown under the
+  // Theme pack clips switch; [] while the switch is off or the theme has no pack
+  function packNotes() {
+    try { const n = opts.packNotes?.(); return Array.isArray(n) ? n.filter((x) => typeof x === 'string').slice(0, 12) : []; } catch { return []; }
+  }
   function view(fresh = false) {
     const list = allThemes(fresh);
     const r = role();
@@ -182,6 +187,7 @@ export function createAutoTheme(opts) {
       on: flagOn(AUTO_THEME_FLAG), flag: AUTO_THEME_FLAG, current: st.theme, source: st.source, locked: st.locked, at: st.at, role: r,
       themes: list.filter((t) => !t.flag || f[t.flag] === true).map((t) => ({ id: t.id, name: t.name, dark: t.dark, kind: t.kind, accent: t.accent, eligible: ok.has(t.id), suited: suited.has(t.id) })),
       config: cfg ? { version: cfg.version, status: cfg.status, minGapMinutes: cfg.minGapMinutes } : null, log: log.slice(-60), error: cfgError,
+      packNotes: packNotes(),
     };
   }
 

@@ -14,6 +14,7 @@ import { readThemeLive } from '../overlay-server/overlay-themes.mjs';
 import { PACK_CLIPS_FLAG, createPackState, packRootFor } from '../themes/theme-pack-assets.mjs';
 
 export const STINGER_SUBDIR = 'theme-packs';
+export const RETRY_MS = 30_000; // a stinger copy that failed is tried again after this long
 
 /** The copy of a made stinger inside <looksDir>/theme-packs/<theme>/ (same size: kept). -> rel path or null. */
 export function placeStinger(looksDir, theme, src, name) {
@@ -41,15 +42,17 @@ export function placeStinger(looksDir, theme, src, name) {
  */
 export function createPackStinger({ flags, dataDir, looksDir, packRoot = packRootFor({ dataDir }), bindingsDir, now = Date.now, log = () => {} } = {}) {
   const state = createPackState({ theme: () => readThemeLive(dataDir).theme, on: () => flags?.isOn(PACK_CLIPS_FLAG) === true, packRoot, now, ...(bindingsDir ? { bindingsDir } : {}) });
-  const placed = new Map(); // src|name -> rel (null: failed, not tried again for this file)
+  // made file (path, name and its hash: a new prepare run makes a new key) -> { rel, at }; a failed copy (rel null) is
+  // tried again after RETRY_MS, a good one is kept
+  const placed = new Map();
   function rel(theme, f) {
-    const key = `${f.file}|${f.name}`;
-    if (!placed.has(key)) {
-      const r = placeStinger(looksDir, theme, f.file, f.name);
-      if (!r) log(`[studio] theme pack stinger: could not copy ${f.name}; the canvas keeps its own transition`);
-      placed.set(key, r);
-    }
-    return placed.get(key);
+    const key = `${f.file}|${f.name}|${f.sha256 ?? ''}`;
+    const had = placed.get(key);
+    if (had && (had.rel || now() - had.at < RETRY_MS)) return had.rel;
+    const r = placeStinger(looksDir, theme, f.file, f.name);
+    if (!r) log(`[studio] theme pack stinger: could not copy ${f.name}; the canvas keeps its own transition`);
+    placed.set(key, { rel: r, at: now() });
+    return r;
   }
   return {
     want(canvas) {
@@ -60,7 +63,7 @@ export function createPackStinger({ flags, dataDir, looksDir, packRoot = packRoo
       const f = canvas === 'v' ? s.v : canvas === 'h' ? s.h : null;
       if (!f) return null;
       const rp = rel(r.theme, f);
-      return rp ? { type: 'stinger', durationMs: 0, file: { base: 'userluts', rel: rp }, pointMs: s.pointMs, audio: false } : null;
+      return rp ? { type: 'stinger', durationMs: 0, file: { base: 'userluts', rel: rp }, pointMs: f.pointMs ?? s.pointMs, audio: false } : null;
     },
     notes() { try { return state.current()?.notes ?? []; } catch { return []; } },
   };

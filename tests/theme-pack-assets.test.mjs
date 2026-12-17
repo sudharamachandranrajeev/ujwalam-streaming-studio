@@ -6,14 +6,17 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { BINDINGS_DIR, ELEMENT_KINDS, ENTER_MAX_MS, EXIT_MAX_MS, SCENE_TEMPLATES_DIR, bindingProblems, createPackState, listBindings, loadBinding,
   packRootFor, resolvePack, sceneShowsPicture, trimOf } from '../services/themes/theme-pack-assets.mjs';
 import { THEME_PACK_CLIP_PATH, THEME_PACK_JSON_PATH, createStaticServer } from '../services/overlay-server/static.mjs';
-import { createPackStinger, placeStinger } from '../services/studio-ui/theme-pack-stinger.mjs';
+import { RETRY_MS, createPackStinger, placeStinger } from '../services/studio-ui/theme-pack-stinger.mjs';
+import { createAutoTheme } from '../services/studio-ui/auto-theme.mjs';
+import { pickTransition } from '../services/studio-ui/transition-pick.mjs';
+import { loadAutoThemeConfig } from '../services/overlay-server/overlay-themes.mjs';
 import { alphaStats, marksOf, opaqueSpan, stingerArgs, alphaArgs } from '../tools/theme-pack-convert.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -32,7 +35,9 @@ function fakePack(root, theme, { clips, drop = [], badSha = [] }) {
     if (c.box) r.box = c.box;
     r.variants = {};
     if (r.blend === 'screen') r.variants.alpha = rec(`${c.id}.alpha.webm`);
-    if (c.stinger) { r.variants.stingerH = { ...rec(`${c.id}.stinger-h.webm`), pointMs: c.stinger }; if (c.v !== false) r.variants.stingerV = { ...rec(`${c.id}.stinger-v.webm`), pointMs: c.stinger }; }
+    // a made stinger as the converter writes it: the measured cut point, whether it is fully covered there, its flash check
+    const sv = (file, o = {}) => { const x = { ...rec(file), pointMs: c.stinger, opaqueAtPoint: true, flash: { pass: true }, ...o }; if (o.pointMs === null) delete x.pointMs; return x; };
+    if (c.stinger) { r.variants.stingerH = sv(`${c.id}.stinger-h.webm`, c.h); if (c.v !== false) r.variants.stingerV = sv(`${c.id}.stinger-v.webm`, c.vOver); }
     return r;
   });
   writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ theme, version: 1, clips: out }));
@@ -91,7 +96,11 @@ describe('trims', () => {
     assert.deepEqual([short.enterRate, short.exitRate], [1, 1], 'short parts play at their own speed');
     const none = trimOf({ durationMs: 3000 });
     assert.ok(none.holdMs >= none.startMs && none.exitFromMs >= none.holdMs && none.endMs <= 3000, 'no marks: still ordered');
-    assert.ok(trimOf({ durationMs: 60000, visibleMs: { first: 0, last: 60000 }, marks: { fullFromMs: 59000, fullToMs: 59000 } }).enterRate <= 16, 'rate capped');
+    // a part too long even at the top rate starts later (entrance) or ends sooner (exit): never over the limit on screen
+    const long = trimOf({ durationMs: 60000, visibleMs: { first: 0, last: 60000 }, marks: { fullFromMs: 30000, fullToMs: 31000 } });
+    assert.deepEqual([long.enterRate, long.startMs, long.exitRate, long.endMs], [16, 30000 - ENTER_MAX_MS * 16, 16, 31000 + EXIT_MAX_MS * 16]);
+    assert.ok((long.holdMs - long.startMs) / long.enterRate <= ENTER_MAX_MS && long.enterMs <= ENTER_MAX_MS);
+    assert.ok((long.endMs - long.exitFromMs) / long.exitRate <= EXIT_MAX_MS && long.exitMs <= EXIT_MAX_MS);
   });
 });
 
@@ -166,6 +175,31 @@ describe('resolvePack', () => {
       // a colour-only theme: nothing to say
       assert.deepEqual(resolvePack('ember-dark', { packRoot: root, bindingsDir: bdir }).notes, []);
       assert.equal(resolvePack('../x', { packRoot: root, bindingsDir: bdir }).theme, null);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a stinger the converter did not pass is never used: per canvas, with a plain note; the list pointMs is never a stand-in', () => {
+    const root = tmp();
+    try {
+      const bdir = path.join(root, 'bind');
+      binding(bdir, 'demo-pack'); // the list says pointMs 600; the made files say 610
+      const sting = (over) => [CLIPS[0], CLIPS[1], { id: 'sting', blend: 'screen', stinger: 610, ...over }, CLIPS[3]];
+      // landscape cut not under the covered frames, portrait fine
+      fakePack(root, 'demo-pack', { clips: sting({ h: { opaqueAtPoint: false } }) });
+      let r = resolvePack('demo-pack', { packRoot: root, bindingsDir: bdir });
+      assert.equal(r.stinger.h, null);
+      assert.equal(r.stinger.v.pointMs, 610);
+      assert.equal(r.stinger.pointMs, 610, 'never the list value');
+      assert.ok(r.notes.some((n) => /landscape stinger did not pass its check/.test(n)), r.notes.join(' | '));
+      // the converter took the cut point away (not under the full clip) and portrait flashes too much: no stinger at all
+      fakePack(root, 'demo-pack', { clips: sting({ h: { pointMs: null }, vOver: { flash: { pass: false } } }) });
+      r = resolvePack('demo-pack', { packRoot: root, bindingsDir: bdir });
+      assert.equal(r.stinger, null);
+      assert.ok(r.notes.some((n) => /portrait stinger did not pass/.test(n)));
+      assert.ok(r.notes.some((n) => /No demo-pack stinger is ready/.test(n)));
+      // no flash record at all counts as not passed
+      fakePack(root, 'demo-pack', { clips: sting({ h: { flash: undefined }, vOver: { opaqueAtPoint: undefined } }) });
+      assert.equal(resolvePack('demo-pack', { packRoot: root, bindingsDir: bdir }).stinger, null);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -280,6 +314,51 @@ describe('pages', () => {
     assert.equal(amb.parseScene(''), null);
   });
 
+  test('ambient page: fades inside the overlay limits (in at most 550 ms, out at most 350 ms) from the preset value', () => {
+    const fade = (q) => JSON.parse(JSON.stringify(amb.parseFade(q)));
+    assert.deepEqual(fade(''), { inMs: 550, outMs: 350 });
+    assert.deepEqual(fade('?fadeMs=1200'), { inMs: 550, outMs: 350 }, 'an old long value is held to the limits');
+    assert.deepEqual(fade('?fadeMs=300'), { inMs: 300, outMs: 300 });
+    assert.deepEqual(fade('?fadeMs=5'), { inMs: 100, outMs: 100 });
+    assert.deepEqual(fade('?fadeMs=abc'), { inMs: 550, outMs: 350 });
+    // the page sets each set's fade: in on arrival, out on the way out, and removes the old set after the out fade
+    const node = () => { const n = { style: { setProperty() {} }, childNodes: [], classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); } },
+      setAttribute() {}, appendChild(c) { n.childNodes.push(c); c.parentNode = n; }, removeChild(c) { n.childNodes = n.childNodes.filter((x) => x !== c); } }; return n; };
+    const stage = node();
+    const timers = [];
+    const a = amb.createAmbient(stage, { createElement: node }, { setTimeout: (f, ms) => timers.push(ms) }, 'brb', amb.parseFade('?fadeMs=400'));
+    const u = '/_ujwalam/theme-pack-clip/demo-pack/a.alpha.webm';
+    a.apply({ on: true, ambientScenes: ['brb'], ambient: [{ url: u, opacity: 0.2 }] });
+    const first = stage.childNodes[0];
+    assert.equal(first.style.transitionDuration, '400ms');
+    a.apply({ on: true, ambientScenes: ['brb'], ambient: [] });
+    assert.equal(first.style.transitionDuration, '350ms');
+    assert.deepEqual(timers, [450]);
+    const reg = JSON.parse(readFileSync('registry/functions/theme-pack-ambient.json', 'utf8')).params;
+    assert.ok(reg.schema.properties.fadeMs.maximum <= 550 && reg.defaults.fadeMs <= 550 && reg.safeRanges.fadeMs[1] <= 550);
+  });
+
+  test('element page: the element keeps its own plate until the clip has a frame; a clip that fails is removed', () => {
+    const mk = () => { const set = new Set(); return { classList: { add: (c) => set.add(c), remove: (c) => set.delete(c), has: (c) => set.has(c) } }; };
+    const video = (ready = 0) => { const on = {}; return { readyState: ready, on, addEventListener(ev, f) { on[ev] = f; } }; };
+    let node = mk(); let v = video();
+    const wrap = { parentNode: { removeChild(c) { this.gone = c; } } };
+    v.parentNode = wrap;
+    el.bindPackLoad(node, v, 'backplate');
+    assert.equal(node.classList.has('pack-backplate'), false, 'not yet loaded: the shared plate stays');
+    v.on.loadeddata();
+    assert.deepEqual([node.classList.has('has-pack-clip'), node.classList.has('pack-backplate')], [true, true]);
+    v.on.error();
+    assert.deepEqual([node.classList.has('has-pack-clip'), node.classList.has('pack-backplate')], [false, false]);
+    assert.equal(wrap.parentNode.gone, wrap, 'the failed clip is taken out');
+    node = mk(); v = video();
+    el.bindPackLoad(node, v, 'accent');
+    v.on.error(); v.on.loadeddata();
+    assert.equal(node.classList.has('pack-accent'), false, 'a late loadeddata after an error adds nothing');
+    node = mk(); el.bindPackLoad(node, video(4), 'backplate');
+    assert.equal(node.classList.has('pack-backplate'), true, 'already loaded: at once');
+  });
+
   test('alert box: a dark plate token takes the light ink; a light or unreadable one keeps the plate ink', () => {
     const al = load('services/overlay-server/pages/ujwalam-alert-box/alerts.js', 'UjwAlerts');
     assert.equal(al.plateIsDark('#1b2029'), true, 'a theme pack plate');
@@ -314,6 +393,110 @@ describe('pack stinger for the studio', () => {
       assert.deepEqual(logs, []);
       assert.equal(placeStinger('relative', 'demo-pack', 'x', 'a.webm'), null);
       assert.equal(placeStinger(path.join(dataDir, 'looks'), 'demo-pack', path.join(root, 'none.webm'), 'none.webm'), null, 'a missing source is not placed');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('precedence on H and V: pack beats Move, random beats pack, the scene transition beats random; off on the same instance: none', () => {
+    const root = tmp();
+    try {
+      const bdir = path.join(root, 'bind');
+      binding(bdir, 'demo-pack');
+      fakePack(root, 'demo-pack', { clips: CLIPS });
+      const dataDir = path.join(root, 'data');
+      mkdirSync(path.join(dataDir, 'live'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'live', 'overlay-theme.json'), JSON.stringify({ theme: 'demo-pack', source: 'manual', at: 1, rev: 1 }));
+      let on = true;
+      let t = 0;
+      const ps = createPackStinger({ flags: { isOn: () => on }, dataDir, looksDir: path.join(dataDir, 'looks'), packRoot: root, bindingsDir: bdir, now: () => t });
+      const own = { type: 'fade', durationMs: 300 };
+      const move = { type: 'move', durationMs: 500 };
+      const random = { type: 'slide', durationMs: 400 };
+      const scene = { type: 'cut', durationMs: 0 };
+      for (const cv of ['h', 'v']) {
+        const pack = ps.want(cv);
+        assert.equal(pack.type, 'stinger', cv);
+        assert.equal(pack.file.rel, `theme-packs/demo-pack/sting.stinger-${cv}.webm`);
+        assert.equal(pickTransition({ own }), own);
+        assert.equal(pickTransition({ own, move }), move);
+        assert.equal(pickTransition({ own, move, pack }), pack, `${cv}: pack beats Move`);
+        assert.equal(pickTransition({ own, move, pack, random }), random, `${cv}: random beats pack`);
+        assert.equal(pickTransition({ own, move, pack, random, scene }), scene, `${cv}: the scene's own beats random`);
+        assert.equal(pickTransition({ own, move, pack: null }), move, `${cv}: no pack (or refused): Move as before`);
+      }
+      on = false;
+      t = 10_000; // past the pack state's cache: the switch is read again
+      assert.equal(ps.want('h'), null, 'switch off on the same instance: no pack stinger');
+      assert.equal(ps.want('v'), null);
+      assert.deepEqual(ps.notes(), []);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('the plain notes reach Settings > Show through GET ui/api/theme (packNotes); none while the switch is off', async () => {
+    const root = tmp();
+    try {
+      const bdir = path.join(root, 'bind');
+      binding(bdir, 'demo-pack');
+      fakePack(root, 'demo-pack', { clips: [CLIPS[0], CLIPS[1], { id: 'sting', blend: 'screen', stinger: 610, v: false }, CLIPS[3]] });
+      const dataDir = path.join(root, 'data');
+      mkdirSync(path.join(dataDir, 'live'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'live', 'overlay-theme.json'), JSON.stringify({ theme: 'demo-pack', source: 'manual', at: 1, rev: 1 }));
+      let on = true;
+      const flags = { isOn: (id) => id === 'theme-pack-clips' && on };
+      const ps = createPackStinger({ flags, dataDir, looksDir: path.join(dataDir, 'looks'), packRoot: root, bindingsDir: bdir, now: () => 0 });
+      const at = createAutoTheme({ flags, dataDir, cfg: loadAutoThemeConfig(), now: () => 0, json: (res, code, body) => { res.code = code; res.body = body; },
+        themes: () => ({ list: [] }), packNotes: () => ps.notes() });
+      const get = async () => { const res = {}; assert.equal(await at.handle('GET', '/ui/api/theme', null, res), true); return res; };
+      let res = await get();
+      assert.equal(res.code, 200);
+      assert.ok(res.body.packNotes.some((n) => /portrait stinger is not made on this PC/.test(n)), JSON.stringify(res.body.packNotes));
+      on = false;
+      const off = createPackStinger({ flags, dataDir, looksDir: path.join(dataDir, 'looks'), packRoot: root, bindingsDir: bdir, now: () => 0 });
+      const at2 = createAutoTheme({ flags, dataDir, cfg: loadAutoThemeConfig(), now: () => 0, json: (r2, code, body) => { r2.code = code; r2.body = body; },
+        themes: () => ({ list: [] }), packNotes: () => off.notes() });
+      res = {}; await at2.handle('GET', '/ui/api/theme', null, res);
+      assert.deepEqual(res.body.packNotes, []);
+      const broken = createAutoTheme({ flags, dataDir, cfg: loadAutoThemeConfig(), now: () => 0, json: (r3, code, body) => { r3.code = code; r3.body = body; },
+        themes: () => ({ list: [] }), packNotes: () => { throw new Error('x'); } });
+      res = {}; await broken.handle('GET', '/ui/api/theme', null, res);
+      assert.deepEqual(res.body.packNotes, [], 'a failing source shows no notes, never an error');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a failed copy is tried again after the retry time; a newly made file (new hash) is copied again', () => {
+    const root = tmp();
+    try {
+      const bdir = path.join(root, 'bind');
+      binding(bdir, 'demo-pack');
+      fakePack(root, 'demo-pack', { clips: CLIPS });
+      const dataDir = path.join(root, 'data');
+      mkdirSync(path.join(dataDir, 'live'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'live', 'overlay-theme.json'), JSON.stringify({ theme: 'demo-pack', source: 'manual', at: 1, rev: 1 }));
+      const looks = path.join(dataDir, 'looks');
+      mkdirSync(looks, { recursive: true });
+      writeFileSync(path.join(looks, 'theme-packs'), 'a file in the way'); // the copy cannot make its folder
+      let t = 0;
+      const logs = [];
+      const ps = createPackStinger({ flags: { isOn: () => true }, dataDir, looksDir: looks, packRoot: root, bindingsDir: bdir, now: () => t, log: (m) => logs.push(m) });
+      assert.equal(ps.want('h'), null);
+      assert.equal(logs.length, 1);
+      rmSync(path.join(looks, 'theme-packs'));
+      t = RETRY_MS - 1;
+      assert.equal(ps.want('h'), null, 'not tried again inside the retry time');
+      assert.equal(logs.length, 1);
+      t = RETRY_MS;
+      assert.equal(ps.want('h').file.rel, 'theme-packs/demo-pack/sting.stinger-h.webm', 'tried again and copied');
+      const dst = path.join(looks, 'theme-packs', 'demo-pack', 'sting.stinger-h.webm');
+      assert.equal(readFileSync(dst, 'utf8'), 'sting.stinger-h.webm');
+      // a new prepare run: same name and size, new bytes and hash; the copy on disk is made older than the new file
+      const src = path.join(root, 'demo-pack', 'sting.stinger-h.webm');
+      writeFileSync(src, 'STING.stinger-h.webm');
+      const man = JSON.parse(readFileSync(path.join(root, 'demo-pack', 'manifest.json'), 'utf8'));
+      man.clips.find((c) => c.id === 'sting').variants.stingerH.sha256 = sha('STING.stinger-h.webm');
+      writeFileSync(path.join(root, 'demo-pack', 'manifest.json'), JSON.stringify(man));
+      utimesSync(dst, new Date(1000), new Date(1000));
+      t = RETRY_MS + 10_000; // past the pack state's own cache
+      assert.ok(ps.want('h'));
+      assert.equal(readFileSync(dst, 'utf8'), 'STING.stinger-h.webm', 'the new file was copied');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

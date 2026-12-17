@@ -4,7 +4,7 @@
   "function": "theme-pack-ambient",
   "functionVersion": "^0.1.0",
   "name": "Ambient: live theme pack",
-  "params": { "follow": "live-theme", "fadeMs": 1200 },
+  "params": { "follow": "live-theme", "fadeMs": 550 },
   "themeOverrides": {},
   "family": "ambient",
   "tags": { "motion": "drift", "intensity": "low", "mood": "calm", "colourUse": "multi", "flashes": "none" },

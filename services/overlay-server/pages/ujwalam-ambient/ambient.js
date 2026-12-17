@@ -8,7 +8,10 @@
   'use strict';
   var PACK_PATH = '/_ujwalam/theme-pack.json';
   var POLL_MS = 2000;
-  var FADE_MS = 1200; // a theme change cross-fades slowly (never a flash)
+  // a theme change cross-fades (never a flash), inside the overlay limits: entrance under 600 ms, exit under 400 ms
+  var FADE_IN_MAX = 550;
+  var FADE_OUT_MAX = 350;
+  var FADE_MIN = 100;
   var MAX_LOOPS = 3;
   var URL_RE = /^\/_ujwalam\/theme-pack-clip\/[a-z0-9-]{1,40}\/[a-z0-9][a-z0-9._-]{0,90}\.webm$/;
 
@@ -18,6 +21,15 @@
   function parseScene(search) {
     var s = String(new URLSearchParams(search || '').get('scene') || '').toLowerCase();
     return s.length <= 40 && SCENE_RE.test(s) ? s : null;
+  }
+
+  /** The fades from the page address (?fadeMs=, the preset's value): { inMs, outMs }, each clamped to its limit. Pure. */
+  function parseFade(search) {
+    var raw = new URLSearchParams(search || '').get('fadeMs');
+    var n = raw === null || raw === '' ? NaN : Number(raw);
+    var ms = isFinite(n) ? Math.round(n) : FADE_IN_MAX;
+    var clampTo = function (max) { return Math.min(max, Math.max(FADE_MIN, ms)); };
+    return { inMs: clampTo(FADE_IN_MAX), outMs: clampTo(FADE_OUT_MAX) };
   }
 
   /** The loops a pack document asks for in this scene: [{ url, opacity }] (checked, at most 3). Pure. */
@@ -49,7 +61,8 @@
   }
 
   /** Keeps the stage in step with the pack: a new set fades in over the old one, the old one fades out and goes. */
-  function createAmbient(stage, doc, win, scene) {
+  function createAmbient(stage, doc, win, scene, fade) {
+    var f = fade && isFinite(fade.inMs) && isFinite(fade.outMs) ? fade : parseFade('');
     var key = '[]';
     var layer = null;
     function apply(json) {
@@ -60,12 +73,14 @@
       var old = layer;
       layer = null;
       if (old) {
+        old.style.transitionDuration = f.outMs + 'ms';
         old.classList.remove('is-in');
-        win.setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, FADE_MS + 100);
+        win.setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, f.outMs + 100);
       }
       if (!loops.length) return true;
       var l = doc.createElement('div');
       l.className = 'set';
+      l.style.transitionDuration = f.inMs + 'ms';
       loops.forEach(function (x) {
         var v = loopNode(doc, x);
         l.appendChild(v);
@@ -81,8 +96,8 @@
     return { apply: apply, count: function () { return layer ? layer.childNodes.length : 0; } };
   }
 
-  function run(stage, doc, win, scene) {
-    var a = createAmbient(stage, doc, win, scene);
+  function run(stage, doc, win, scene, fade) {
+    var a = createAmbient(stage, doc, win, scene, fade);
     function tick() {
       win.fetch(PACK_PATH, { cache: 'no-store' })
         .then(function (res) { return res.ok ? res.json() : null; })
@@ -93,5 +108,5 @@
     return { ambient: a, timer: win.setInterval(tick, POLL_MS) };
   }
 
-  root.UjwAmbient = { PACK_PATH: PACK_PATH, POLL_MS: POLL_MS, FADE_MS: FADE_MS, parseScene: parseScene, loopsOf: loopsOf, createAmbient: createAmbient, run: run };
+  root.UjwAmbient = { PACK_PATH: PACK_PATH, POLL_MS: POLL_MS, FADE_IN_MAX: FADE_IN_MAX, FADE_OUT_MAX: FADE_OUT_MAX, parseScene: parseScene, parseFade: parseFade, loopsOf: loopsOf, createAmbient: createAmbient, run: run };
 })(typeof window !== 'undefined' ? window : globalThis);
