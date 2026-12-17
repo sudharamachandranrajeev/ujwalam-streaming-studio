@@ -172,7 +172,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent; Check: PostOk
 Filename: "{win}\notepad.exe"; Parameters: """{app}\install.log"""; Description: "Open the install log"; Flags: postinstall nowait skipifsilent unchecked; Check: InstallLogExists
 Filename: "{win}\notepad.exe"; Parameters: """{app}\program\{#ChangelogName}"""; Description: "Show what changed"; Flags: postinstall nowait skipifsilent unchecked; Check: ChangelogExists
-Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
+; Every entry here is postinstall: entries without it run before CurStepChanged(ssPostInstall) sets PostRc, so a Check
+; that reads PostRc would always see -1. Programs that must start after a silent install start from CurStepChanged.
 
 [UninstallDelete]
 ; The program folder is removed by DeleteTreeNoLinks at the end of the uninstall (links never followed, review LOW 7).
@@ -1509,21 +1510,47 @@ end;
 // 2026-12-17: the posting monitor is started from CurStepChanged(ssPostInstall), right after the after-install step
 // sets PostRc. It was a [Run] entry without postinstall, whose Check saw PostRc still at -1, so the 1.0.26 update never
 // started it (its Setup log has no Run entry for it; the tray only came back at the next sign-in).
-procedure StartPostingMonitor(App: String);
+// Starts a program of this install as the user who started Setup, without waiting. ExecAsOriginalUser can raise in
+// rare cases (the first Setup process died): logged, never a runtime error after a good install. -> True when started.
+function StartOwnProgram(Exe, Params, WorkDir, What: String): Boolean;
 var
   Rc: Integer;
+begin
+  Result := False;
+  if not FileExists(Exe) then
+  begin
+    Log(What + ' is not started: ' + Exe + ' is missing');
+    Exit;
+  end;
+  try
+    Result := ExecAsOriginalUser(Exe, Params, WorkDir, SW_SHOWNORMAL, ewNoWait, Rc);
+    if Result then
+      Log(What + ' is started')
+    else
+      Log(What + ' could not be started: ' + SysErrorMessage(Rc));
+  except
+    Log(What + ' could not be started: ' + GetExceptionMessage);
+    Result := False;
+  end;
+end;
+
+// Review M3: Ujwalam is started by Setup only when the after-install step ended well and no data move is half done
+// (its journal is gone); else the studio would make files where the import still has to put the old ones.
+function PostOk: Boolean;
+begin
+  Result := (PostRc = 0) and (not FileExists(ExpandConstant('{app}\') + Journal));
+  if not Result then
+    Log('Ujwalam is not started: the last step did not finish (exit ' + IntToStr(PostRc) + ') or a data move is half done');
+end;
+
+procedure StartPostingMonitor(App: String);
 begin
   if (not PostingOn) or (PostRc <> 0) or FileExists(App + '\' + Journal) then
   begin
     Log('the posting monitor is not started now (it starts at the next sign-in when it is on)');
     Exit;
   end;
-  if not FileExists(App + '\' + PostingExe) then
-    Exit;
-  if ExecAsOriginalUser(App + '\' + PostingExe, '', App, SW_SHOWNORMAL, ewNoWait, Rc) then
-    Log('the posting monitor is started')
-  else
-    Log('the posting monitor could not be started (it starts at the next sign-in): ' + SysErrorMessage(Rc));
+  StartOwnProgram(App + '\' + PostingExe, '', App, 'the posting monitor');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -1640,6 +1667,10 @@ begin
   if (not WizardSilent) and (not WizardIsTaskSelected('desktopicon')) then
     DeleteFile(ExpandConstant('{autodesktop}\Ujwalam.lnk'));
   StartPostingMonitor(App);
+  // 2026-12-17 review: /STARTAFTER was a [Run] entry without postinstall too, so its Check saw PostRc at -1 and the
+  // studio's "Update available" button never got the studio back (since 1.0.5). Started here, after PostRc is set.
+  if WizardSilent and HasParam('/STARTAFTER') and PostOk then
+    StartOwnProgram(App + '\ujwalam-start.exe', '--live --allow-devices', App, 'Ujwalam');
   if Rc <> 0 then
     SuppressibleMsgBox('Ujwalam was installed, but the last step did not finish (code ' + IntToStr(Rc) + '). Details are in ' + App + '\install.log. Run this Setup again to finish it.' + #13#10#13#10 + 'Each item of your data is in the old folder, the new one, or both: nothing was lost.', mbError, MB_OK, IDOK);
 end;
@@ -1671,17 +1702,11 @@ end;
 // does not go ahead (the user clicked Cancel, Ujwalam could not be closed, an error), the monitor is started again,
 // as this user (Setup never runs elevated), from the program that is there now.
 procedure RestartPostingMonitor;
-var
-  Rc: Integer;
 begin
   if (not PostingClosed) or (not PostingOn) or FilesDone or (PostingApp = '') then
     Exit;
-  if not FileExists(PostingApp + '\' + PostingExe) then
-    Exit;
-  if Exec(PostingApp + '\' + PostingExe, '', PostingApp, SW_SHOWNORMAL, ewNoWait, Rc) then
-    Log('install did not finish: the posting monitor is started again')
-  else
-    Log('install did not finish, and the posting monitor could not be started again (it starts at the next sign-in): ' + SysErrorMessage(Rc));
+  Log('install did not finish: the posting monitor is started again (else at the next sign-in)');
+  StartOwnProgram(PostingApp + '\' + PostingExe, '', PostingApp, 'the posting monitor');
 end;
 
 procedure DeinitializeSetup;
@@ -1690,19 +1715,6 @@ begin
   RestartPostingMonitor;
 end;
 
-// Review M3: Ujwalam is started by Setup only when the after-install step ended well and no data move is half done
-// (its journal is gone); else the studio would make files where the import still has to put the old ones.
-function PostOk: Boolean;
-begin
-  Result := (PostRc = 0) and (not FileExists(ExpandConstant('{app}\') + Journal));
-  if not Result then
-    Log('Ujwalam is not started: the last step did not finish (exit ' + IntToStr(PostRc) + ') or a data move is half done');
-end;
-
-function StartAfterSilent: Boolean;
-begin
-  Result := WizardSilent and HasParam('/STARTAFTER') and PostOk;
-end;
 
 function InstallLogExists: Boolean;
 begin

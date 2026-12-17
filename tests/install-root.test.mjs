@@ -491,10 +491,10 @@ test('installer script (D483): customised wizard, data brought over by group, op
   has('if (CurPageID = InstallsPage.ID) and (not WizardSilent) then');
   // Review M3: Setup starts Ujwalam only after a good after-install step with no half-done move.
   const run = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[UninstallDelete]')).split(/\r?\n/).filter((l) => l.startsWith('Filename: "{app}\\ujwalam-start.exe"'));
-  assert.equal(run.length, 2);
-  assert.ok(/Check: PostOk$/.test(run[0]) && /Check: StartAfterSilent$/.test(run[1]), run.join('\n'));
+  assert.equal(run.length, 1);
+  assert.ok(/Flags: postinstall nowait skipifsilent; Check: PostOk$/.test(run[0]), run.join('\n'));
   has("Result := (PostRc = 0) and (not FileExists(ExpandConstant('{app}\\') + Journal));");
-  has("Result := WizardSilent and HasParam('/STARTAFTER') and PostOk;");
+  has("if WizardSilent and HasParam('/STARTAFTER') and PostOk then");
   // Review LOW b: a silent run finishes a half-done move only with /RESUME. LOW a: a silent import is space-checked.
   has("ResumeWanted := FileExists(App + '\\' + Journal) and HasParam('/RESUME')");
   assert.match(iss, /if WizardSilent and ImportWanted then\s+Result := SilentSpaceProblem\(App\);/);
@@ -618,6 +618,22 @@ test('installer script (D481): one folder, updated in place; only its own names 
   assert.ok(!run.includes('{#PostingExe}'), 'no [Run] entry for the posting monitor');
   assert.match(iss, /procedure CurStepChanged[\s\S]*?PostRc := Rc;[\s\S]*?StartPostingMonitor\(App\);[\s\S]*?\nend;/);
   assert.match(iss, /procedure StartPostingMonitor\(App: String\);[\s\S]*?if \(not PostingOn\) or \(PostRc <> 0\) or FileExists\(App \+ '\\' \+ Journal\) then/);
+  // ExecAsOriginalUser can raise: every start is wrapped, so a good install never ends in a runtime error. The restart
+  // after a cancelled install uses it too (same user as Setup started with).
+  assert.match(iss, /function StartOwnProgram\([\s\S]*?try\s+Result := ExecAsOriginalUser\([\s\S]*?except\s+Log\(/);
+  assert.equal((iss.match(/ExecAsOriginalUser\(/g) || []).length, 1, 'only StartOwnProgram calls ExecAsOriginalUser');
+  assert.match(iss, /procedure RestartPostingMonitor;[\s\S]*?StartOwnProgram\(PostingApp \+ '\\' \+ PostingExe/);
+  // General rule: a [Run] entry without postinstall runs before ssPostInstall, so its Check must not read PostRc.
+  const runLines = run.split(/\r?\n/).filter((l) => l.startsWith('Filename:'));
+  const funcBody = (name) => (iss.match(new RegExp(`function ${name}:[^;]*;[\\s\\S]*?\\nend;`)) || [''])[0];
+  for (const l of runLines) {
+    if (/Flags:[^;]*\bpostinstall\b/.test(l)) continue;
+    const check = (l.match(/Check: (\w+)/) || [])[1];
+    if (check) assert.ok(!/PostRc|PostOk/.test(funcBody(check)), `[Run] entry without postinstall reads PostRc: ${l}`);
+  }
+  // Silent /STARTAFTER starts the studio from CurStepChanged, after PostRc is set.
+  assert.match(iss, /procedure CurStepChanged[\s\S]*?PostRc := Rc;[\s\S]*?if WizardSilent and HasParam\('\/STARTAFTER'\) and PostOk then\s+StartOwnProgram\(App \+ '\\ujwalam-start\.exe', '--live --allow-devices'/);
+  assert.ok(iss.indexOf('function PostOk:') < iss.indexOf('procedure CurStepChanged'), 'PostOk is declared before use');
   // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
   const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
   assert.ok(!/filesandordirs|\*/.test(ud), ud);

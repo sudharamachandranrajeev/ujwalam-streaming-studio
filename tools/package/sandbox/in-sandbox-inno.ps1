@@ -121,14 +121,16 @@ function Close-Ujwalam([string]$root) {
   return $left
 }
 
-# Waits for a launcher log newer than $since in <data>\core\logs that says the UI is up and the host started.
+# Waits for a launcher log made at or after $since in <data>\core\logs that says the UI is up and the host started.
+# Made, not written to (2026-12-17 review): the old studio writes to its own log while it shuts down, and that log
+# already holds both lines, so a write time let a studio that never came back count as started again.
 function Wait-Ui([string]$data, [datetime]$since) {
   Note "   waiting for the UI ($data)"
   $logs = Join-Path $data 'core\logs'
   $deadline = (Get-Date).AddSeconds($StartTimeoutS)
   $ui = $false; $hostLine = $null; $name = $null
   while ((Get-Date) -lt $deadline) {
-    $l = Get-ChildItem $logs -Filter 'launcher-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $l = Get-ChildItem $logs -Filter 'launcher-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -ge $since } | Sort-Object CreationTime -Descending | Select-Object -First 1
     if ($l) {
       $name = $l.Name
       $text = Get-Content -LiteralPath $l.FullName -Raw -ErrorAction SilentlyContinue
@@ -525,6 +527,7 @@ if ($bOk) {
         oldProcessesClosed = ($oldStillThere.Count -eq 0)
         simServerEnded = $simGone
         startedAgain = ($w1.ui -and $w1.host)
+        studioStartedBySetup = ($logText -match 'Ujwalam is started') -and ($logText -notmatch 'Ujwalam is not started')
       }
       $c = Add-Checks $c (One-Folder $RootB)
       @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); answer = $answer; leftAfterClose = $left; launcherLogAfter = $w1.log; setupLog = [bool]$log }
@@ -556,6 +559,7 @@ if ($bOk) {
         staleFileGone = -not (Test-Path -LiteralPath "$RootB\program\stale-marker.txt")
         oldProcessesClosed = ($oldStillThere.Count -eq 0)
         startedAgain = ($w1.ui -and $w1.host)
+        studioStartedBySetup = ((Read-Text "$Out\c-setup.log") -match 'Ujwalam is started') -and ((Read-Text "$Out\c-setup.log") -notmatch 'Ujwalam is not started')
         earlierInstallFound = ((Read-Text "$Out\c-setup.log") -match [regex]::Escape("earlier install found: $RootB (ours"))
       }
       $c = Add-Checks $c (One-Folder $RootB)
