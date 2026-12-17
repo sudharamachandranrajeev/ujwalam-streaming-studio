@@ -528,6 +528,7 @@ if ($bOk) {
         simServerEnded = $simGone
         startedAgain = ($w1.ui -and $w1.host)
         studioStartedBySetup = ($logText -match 'Ujwalam is started') -and ($logText -notmatch 'Ujwalam is not started')
+        postingStartedBySetup = ($logText -match 'the posting monitor is started')
       }
       $c = Add-Checks $c (One-Folder $RootB)
       @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); answer = $answer; leftAfterClose = $left; launcherLogAfter = $w1.log; setupLog = [bool]$log }
@@ -560,6 +561,7 @@ if ($bOk) {
         oldProcessesClosed = ($oldStillThere.Count -eq 0)
         startedAgain = ($w1.ui -and $w1.host)
         studioStartedBySetup = ((Read-Text "$Out\c-setup.log") -match 'Ujwalam is started') -and ((Read-Text "$Out\c-setup.log") -notmatch 'Ujwalam is not started')
+        postingStartedBySetup = ((Read-Text "$Out\c-setup.log") -match 'the posting monitor is started')
         earlierInstallFound = ((Read-Text "$Out\c-setup.log") -match [regex]::Escape("earlier install found: $RootB (ours"))
       }
       $c = Add-Checks $c (One-Folder $RootB)

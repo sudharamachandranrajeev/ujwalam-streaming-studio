@@ -625,11 +625,14 @@ test('installer script (D481): one folder, updated in place; only its own names 
   assert.match(iss, /procedure RestartPostingMonitor;[\s\S]*?StartOwnProgram\(PostingApp \+ '\\' \+ PostingExe/);
   // General rule: a [Run] entry without postinstall runs before ssPostInstall, so its Check must not read PostRc.
   const runLines = run.split(/\r?\n/).filter((l) => l.startsWith('Filename:'));
-  const funcBody = (name) => (iss.match(new RegExp(`function ${name}:[^;]*;[\\s\\S]*?\\nend;`)) || [''])[0];
+  const funcBody = (name) => (iss.match(new RegExp(`function ${name}\\b[^;]*;[\\s\\S]*?\\nend;`)) || [''])[0];
   for (const l of runLines) {
     if (/Flags:[^;]*\bpostinstall\b/.test(l)) continue;
     const check = (l.match(/Check: (\w+)/) || [])[1];
-    if (check) assert.ok(!/PostRc|PostOk/.test(funcBody(check)), `[Run] entry without postinstall reads PostRc: ${l}`);
+    if (!check) continue;
+    const body = funcBody(check);
+    assert.ok(body, `Check function ${check} found`);
+    assert.ok(!/PostRc|PostOk/.test(body), `[Run] entry without postinstall reads PostRc: ${l}`);
   }
   // Silent /STARTAFTER starts the studio from CurStepChanged, after PostRc is set.
   assert.match(iss, /procedure CurStepChanged[\s\S]*?PostRc := Rc;[\s\S]*?if WizardSilent and HasParam\('\/STARTAFTER'\) and PostOk then\s+StartOwnProgram\(App \+ '\\ujwalam-start\.exe', '--live --allow-devices'/);
