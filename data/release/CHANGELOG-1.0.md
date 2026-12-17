@@ -2,6 +2,13 @@
 
 The changes in release 1.0.
 
+## 1.0.27 — 2026-12-17
+
+### Faster navigation, lower idle load, and clearer error feedback
+
+- **Faster Settings opening:** Settings pages now load their data only when you open that page instead of firing 15 requests all at once, eliminating the lag spike when opening Settings.
+- **Lower idle CPU, disk, and GPU load:** audio meter polling, preview placement checks, and output panel refreshes pause automatically when you switch away from Streaming or minimize the window; button shimmer animations pause when the window is inactive; server status snapshots reuse cached settings and upload-queue files.
+- **Clearer errors & tooltips:** Settings now reports failed feature-switch or overlay-preview loads instead of silently hiding them; the Growth Dashboard keeps hover tooltips and focus steady across 5-second refreshes; Settings > Show explains the 5-minute manual scene-click pause in plain words.
 ## 1.0.26 — 2026-12-16
 
 ### Background posting tray, local dashboard, and growth charts

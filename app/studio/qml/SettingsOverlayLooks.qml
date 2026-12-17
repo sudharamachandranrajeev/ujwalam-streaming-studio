@@ -87,7 +87,12 @@ Column {
     }
     function cards() { return styles.concat(alerts).concat(imported) }
     function setPreview(id, p) { const m = Object.assign({}, previews); m[id] = p; previews = m }
-    function askPreview(id) { Api.post(api + "/preview", { page: pageId, id: id }, (ok, b) => { if (ok) setPreview(id, b) }) }
+    function askPreview(id) {
+        Api.post(api + "/preview", { page: pageId, id: id }, (ok, b, err) => {
+            if (ok) setPreview(id, b);
+            else setPreview(id, { state: "error", note: errText(b, err) });
+        });
+    }
     readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
     function hasFrames(id) { const p = previews[id]; return !!p && Array.isArray(p.frames) && p.frames.length > 0 }
     function seedPreviews() {

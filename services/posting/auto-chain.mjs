@@ -540,7 +540,7 @@ export function createUploadQueue(file, now = () => Date.now()) {
   return {
     file,
     items: () => Object.values(read().items),
-    get: (id) => read().items[id] ?? null,
+    get: (id) => { const m = read().items; return Object.hasOwn(m, id) ? m[id] : null; },
     note: () => read().note ?? null,
     setNote(note) { const j = read(); j.note = note ? { ...note, at: new Date(now()).toISOString() } : null; write(j); },
     /** Last channel schedule read (post-schedule): { channelLast, count, scanned, truncated, readAt }. Used by the preview. */
@@ -565,13 +565,13 @@ export function createUploadQueue(file, now = () => Date.now()) {
       write(j); return true;
     },
     patch(id, fields) {
-      const j = read(); const it = j.items[id]; if (!it) return null;
+      const j = read(); const it = Object.hasOwn(j.items, id) ? j.items[id] : null; if (!it) return null;
       Object.assign(it, fields, { updatedAt: new Date(now()).toISOString() });
       write(j); return it;
     },
     /** "Retry now" (D301): a failed or waiting item is queued again at once with a fresh attempt count. Returns the item or null. */
     retryNow(id) {
-      const j = read(); const it = j.items[id];
+      const j = read(); const it = Object.hasOwn(j.items, id) ? j.items[id] : null;
       if (!it || (it.state !== 'failed' && it.state !== 'queued')) return null;
       Object.assign(it, { state: 'queued', attempts: 0, nextAt: null, reason: null, updatedAt: new Date(now()).toISOString() });
       write(j); return it;

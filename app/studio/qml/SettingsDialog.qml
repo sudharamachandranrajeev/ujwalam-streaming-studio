@@ -190,8 +190,9 @@ Dialog {
         postPg.reset();
         chatPg.reset();
         connPg.reset();
-        Api.get("ui/api/flags", (fok, fb) => {
+        Api.get("ui/api/flags", (fok, fb, ferr) => {
             if (fok && Array.isArray(fb.flags)) store.takeFlags(fb.flags);
+            else if (!fok) store.say("Feature switches could not be refreshed: " + ferr);
             Api.get("ui/api/settings", (ok, b, err) => {
                 busy = false;
                 if (!ok) return store.say("Settings not available: " + err);

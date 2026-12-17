@@ -143,7 +143,7 @@ Column {
         FeatureSwitch {
             box: show.box; fid: "auto-scenes"
             text: "Switch scenes by themselves while live"
-            hint: "Ujwalam follows your stream and your game and puts the scene with the right role on air, with its transition. A scene you click wins: switching then waits " + show.pauseMinutes + " minutes. It never switches while a camera pop, a SITREP card or a kill chain is on screen."
+            hint: "Ujwalam follows your stream and your game and puts the right scene on air with its transition. If you click a scene yourself, automatic switching pauses for " + show.pauseMinutes + " minutes so your choice stays on screen (click Resume to turn it back on sooner). It never switches while a camera pop, a SITREP card or a kill chain is on screen."
         }
         FeatureSwitch {
             box: show.box; fid: "auto-scenes-starting"

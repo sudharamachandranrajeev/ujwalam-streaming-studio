@@ -91,7 +91,7 @@ export function createInstagramQueue(file, now = () => Date.now()) {
   return {
     file,
     items: () => Object.values(read().items),
-    get: (id) => read().items[id] ?? null,
+    get: (id) => { const m = read().items; return Object.hasOwn(m, id) ? m[id] : null; },
     lastPostedAt: () => read().lastPostedAt ?? null,
     /** The account's own daily limit total, from the last successful limit read: { total, at } or null. */
     live: () => read().live ?? null,
@@ -104,7 +104,7 @@ export function createInstagramQueue(file, now = () => Date.now()) {
       write(j); return true;
     },
     patch(id, fields) {
-      const j = read(); const it = j.items[id]; if (!it) return null;
+      const j = read(); const it = Object.hasOwn(j.items, id) ? j.items[id] : null; if (!it) return null;
       Object.assign(it, fields, { updatedAt: iso(now()) });
       if (fields.state === 'done' && fields.postedAt) j.lastPostedAt = fields.postedAt;
       write(j); return it;

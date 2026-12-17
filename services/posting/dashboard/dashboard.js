@@ -173,7 +173,8 @@
   function renderAnalytics(a, g) {
     lastAnalytics = a;
     if (g !== undefined) lastGrowth = g;
-    var sig = JSON.stringify([a, lastGrowth, growthDays]);
+    var stableG = lastGrowth ? Object.assign({}, lastGrowth, { generatedAt: null }) : null;
+    var sig = JSON.stringify([a, stableG, growthDays]);
     if (sig === lastAnalyticsSig) return;
     lastAnalyticsSig = sig;
     var v = document.getElementById('view-analytics'); clear(v);
