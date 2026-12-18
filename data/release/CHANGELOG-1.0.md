@@ -2,6 +2,14 @@
 
 The changes in release 1.0.
 
+## 1.0.28 — 2026-12-18
+
+### Posting tray auto-start, theme pack clips & stingers, and Studio polish
+
+- **Posting tray & silent updates restart automatically:** Setup now starts `ujwalam-posting.exe` (and brings Studio back after an in-app silent update) right after the post-install step finishes, so updates never leave the background posting tray stopped.
+- **Theme pack overlay clips, ambient loops & stingers (opt-in flag `theme-pack-clips`):** adds theme pack clip bindings for Solar Obsidian and Geiger Bunker, non-game scene ambient loops, pack stinger scene transitions, and improved alert-box contrast and line breaks on dark plates.
+- **Cleaner Studio logs & steadier local API:** raises the local UI server keep-alive timeout above Qt's connection pool timeout to prevent random `HTTP 400` meter polls, guards closed replies in `ApiClient`, skips rebuilding the hidden `taskPanel` on every poll with a 160 px minimum height to stop geometry log spam, and forwards `probeBusy` through `LazyDialog`.
+
 ## 1.0.27 — 2026-12-17
 
 ### Faster navigation, lower idle load, and clearer error feedback

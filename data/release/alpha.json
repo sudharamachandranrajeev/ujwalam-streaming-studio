@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 84,
+  "current": 85,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -12,6 +12,7 @@
     "note": "The vendored runtime folder is named for 32.1.2 and the host build links against the obs-studio checkout at that tag; the runtime binaries were not rebuilt from source here."
   },
   "builds": [
+    { "n": 85, "date": "2026-12-18", "version": "1.0.28", "changelog": "CHANGELOG-1.0.md", "title": "Posting tray auto-start after updates, theme pack overlay clips & stingers (flag), Studio stability polish" },
     { "n": 84, "date": "2026-12-17", "version": "1.0.27", "changelog": "CHANGELOG-1.0.md", "title": "Faster Settings & tab navigation, lower idle CPU/GPU load, clearer error messages and Show tips" },
     { "n": 83, "date": "2026-12-16", "version": "1.0.26", "changelog": "CHANGELOG-1.0.md", "title": "Background posting tray, local posting dashboard, multi-platform analytics and growth charts" },
     { "n": 82, "date": "2026-12-16", "version": "1.0.25", "changelog": "CHANGELOG-1.0.md", "title": "Automatic game-mode titles, chat box on stream, faster BeatDrop, clearer Looks menus, stability fixes" },
