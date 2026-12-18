@@ -84,7 +84,7 @@ describe('data source', () => {
 
   test('watch: a save through a temp file and a rename applies without any reader', async () => {
     const f = path.join(tmp(), 'x.json'); const applied = [];
-    writeFileSync(f, '{"n":1}');
+    writeFileSync(f, '{"n":1}'); old(f);
     const s = createDataSource({ kind: 'k', file: f, parse: numParse, settleMs: 0 });
     s.onApply((v) => applied.push(v));
     const stop = s.watch({ debounceMs: 50, pollMs: 400 });
