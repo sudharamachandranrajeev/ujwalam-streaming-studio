@@ -18,6 +18,10 @@ import { createAutoTheme } from '../services/studio-ui/auto-theme.mjs';
 import { pickTransition } from '../services/studio-ui/transition-pick.mjs';
 import { loadAutoThemeConfig } from '../services/overlay-server/overlay-themes.mjs';
 import { alphaStats, marksOf, opaqueSpan, stingerArgs, alphaArgs } from '../tools/theme-pack-convert.mjs';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { createFlags } from '../services/flags/index.mjs';
+import { createStudioServer, TRANSITIONS_FLAG } from '../services/studio-ui/server.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'ujw-tp-'));
@@ -314,7 +318,7 @@ describe('pages', () => {
     assert.equal(amb.parseScene(''), null);
   });
 
-  test('ambient page: fades inside the overlay limits (in at most 550 ms, out at most 350 ms) from the preset value', () => {
+  test('ambient page: fades inside the overlay limits (in at most 550 ms, out at most 350 ms) from the page address', () => {
     const fade = (q) => JSON.parse(JSON.stringify(amb.parseFade(q)));
     assert.deepEqual(fade(''), { inMs: 550, outMs: 350 });
     assert.deepEqual(fade('?fadeMs=1200'), { inMs: 550, outMs: 350 }, 'an old long value is held to the limits');
@@ -336,6 +340,25 @@ describe('pages', () => {
     assert.deepEqual(timers, [450]);
     const reg = JSON.parse(readFileSync('registry/functions/theme-pack-ambient.json', 'utf8')).params;
     assert.ok(reg.schema.properties.fadeMs.maximum <= 550 && reg.defaults.fadeMs <= 550 && reg.safeRanges.fadeMs[1] <= 550);
+  });
+
+  test('ambient page: a fade handed to createAmbient is held to the same limits', () => {
+    const node = () => { const n = { style: { setProperty() {} }, childNodes: [], classList: { add() {}, remove() {} },
+      setAttribute() {}, appendChild(c) { n.childNodes.push(c); c.parentNode = n; }, removeChild(c) { n.childNodes = n.childNodes.filter((x) => x !== c); } }; return n; };
+    const run = (fade) => {
+      const stage = node();
+      const timers = [];
+      const a = amb.createAmbient(stage, { createElement: node }, { setTimeout: (f, ms) => timers.push(ms) }, 'brb', fade);
+      a.apply({ on: true, ambientScenes: ['brb'], ambient: [{ url: '/_ujwalam/theme-pack-clip/demo-pack/a.alpha.webm', opacity: 0.2 }] });
+      const first = stage.childNodes[0];
+      const inMs = first.style.transitionDuration;
+      a.apply({ on: true, ambientScenes: ['brb'], ambient: [] });
+      return [inMs, first.style.transitionDuration, timers];
+    };
+    assert.deepEqual(run({ inMs: 2000, outMs: 900 }), ['550ms', '350ms', [450]], 'too long: held to 550 / 350');
+    assert.deepEqual(run({ inMs: 5, outMs: -40 }), ['100ms', '100ms', [200]], 'too short: held to 100');
+    assert.deepEqual(run({ inMs: 300.4, outMs: 200 }), ['300ms', '200ms', [300]], 'inside the limits: kept (whole ms)');
+    assert.deepEqual(run({ inMs: NaN, outMs: 200 }), ['550ms', '350ms', [450]], 'not a number: the default');
   });
 
   test('element page: the element keeps its own plate until the clip has a frame; a clip that fails is removed', () => {
@@ -498,6 +521,101 @@ describe('pack stinger for the studio', () => {
       assert.ok(ps.want('h'));
       assert.equal(readFileSync(dst, 'utf8'), 'STING.stinger-h.webm', 'the new file was copied');
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a copy on disk with the same size, not older, but other content is copied again when the hash is known', () => {
+    const root = tmp();
+    try {
+      const looks = path.join(root, 'looks');
+      const src = path.join(root, 'made.webm');
+      writeFileSync(src, 'NEW-BYTES');
+      utimesSync(src, new Date(1000), new Date(1000)); // the made file is older than the copy below
+      const dst = path.join(looks, 'theme-packs', 'demo-pack', 'made.webm');
+      mkdirSync(path.dirname(dst), { recursive: true });
+      writeFileSync(dst, 'OLD-BYTES'); // same size, newer, other content
+      assert.equal(placeStinger(looks, 'demo-pack', src, 'made.webm'), 'theme-packs/demo-pack/made.webm');
+      assert.equal(readFileSync(dst, 'utf8'), 'OLD-BYTES', 'no hash: size and age alone keep the copy');
+      assert.equal(placeStinger(looks, 'demo-pack', src, 'made.webm', sha('NEW-BYTES')), 'theme-packs/demo-pack/made.webm');
+      assert.equal(readFileSync(dst, 'utf8'), 'NEW-BYTES', 'with the hash: the copy that does not match is copied again');
+      writeFileSync(src, 'XXX-BYTES'); // the source changes, but the copy still matches the hash it is asked for
+      utimesSync(src, new Date(1000), new Date(1000));
+      assert.equal(placeStinger(looks, 'demo-pack', src, 'made.webm', sha('NEW-BYTES')), 'theme-packs/demo-pack/made.webm');
+      assert.equal(readFileSync(dst, 'utf8'), 'NEW-BYTES', 'the copy matches its hash: kept');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  // transitionSync in the studio server with a fake host, driven by order only: the server's first status read (made at
+  // listen) and then one scene click, each awaited; the timed status poll is set far beyond the test, so it never runs.
+  test('studio server: Move and the pack both on, the host refuses the pack stinger: the next switch asks for Move', async () => {
+    const root = tmp();
+    const KEY = 'k'.repeat(48);
+    const req = (port, { method = 'GET', url, headers = {}, body }) => new Promise((resolve, reject) => {
+      const h = { host: `127.0.0.1:${port}`, ...headers };
+      if (body !== undefined) h['content-length'] = Buffer.byteLength(body);
+      const r = http.request({ host: '127.0.0.1', port, method, path: url, headers: h }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      });
+      r.on('error', reject);
+      r.end(body);
+    });
+    let srv = null;
+    try {
+      const bdir = path.join(root, 'bind');
+      binding(bdir, 'demo-pack');
+      fakePack(root, 'demo-pack', { clips: CLIPS });
+      const dataDir = path.join(root, 'data');
+      mkdirSync(path.join(dataDir, 'live'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'live', 'overlay-theme.json'), JSON.stringify({ theme: 'demo-pack', source: 'manual', at: 1, rev: 1 }));
+      const tr = { H: { type: 'cut', durationMs: 0, available: true }, V: { type: 'cut', durationMs: 0, available: true } };
+      const calls = [];
+      let firstRoundDone;
+      const firstRound = new Promise((r) => { firstRoundDone = r; });
+      const host = {
+        describe: () => ({ kind: 'host', available: true }),
+        call: async (m, p) => {
+          if (m === 'host.status') return { live: false, recording: false, transitions: structuredClone(tr) };
+          if (m === 'transitions.types') return { types: [{ type: 'cut', fields: [], available: true }, { type: 'move', fields: ['durationMs'], settings: [], available: true }] };
+          if (m === 'transitions.set') {
+            calls.push({ canvas: p.canvas, type: p.type });
+            if (p.type === 'stinger') {
+              if (p.canvas === 'V') firstRoundDone();
+              throw new Error('refused'); // the host cannot play the pack stinger
+            }
+            const { canvas, ...rest } = p;
+            tr[canvas] = { ...rest, available: true };
+            return tr;
+          }
+          return {};
+        },
+      };
+      const flags = createFlags({ dataDir });
+      flags.set(TRANSITIONS_FLAG, true);
+      flags.set('move-layers', true);
+      flags.set('theme-pack-clips', true);
+      const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
+      const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
+      srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, dataDir, watchData: false, voiceSync: false,
+        transitions: { h: { type: 'fade', durationMs: 500 }, v: { type: 'fade', durationMs: 500 } },
+        packStinger: { packRoot: root, bindingsDir: bdir }, limits: { statusPollMs: 3_600_000 } });
+      const { port } = await srv.listen();
+      // round 1, the status read at listen: the pack stinger beats Move on both canvases and the host refuses both
+      await firstRound;
+      assert.deepEqual(calls, [{ canvas: 'H', type: 'stinger' }, { canvas: 'V', type: 'stinger' }]);
+      // round 2, a scene click: the refused pack is skipped and Move plays (not the canvas's own fade)
+      const login = await req(port, { url: `/login?k=${KEY}` });
+      const cookie = login.headers['set-cookie'][0].split(';')[0];
+      const csrf = JSON.parse((await req(port, { url: '/ui/api/session', headers: { cookie } })).text).csrf;
+      const r = await req(port, { method: 'POST', url: '/ui/api/host', body: JSON.stringify({ method: 'scenes.activate', params: { scene: 'main' } }),
+        headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(calls.slice(2), [{ canvas: 'H', type: 'move' }, { canvas: 'V', type: 'move' }]);
+      assert.deepEqual([tr.H.type, tr.V.type], ['move', 'move']);
+    } finally {
+      if (srv) await srv.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

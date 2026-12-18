@@ -22,7 +22,7 @@ Status: built and tested headless; behind the flag `theme-pack-clips` (OFF by de
 The pack media stay local in the pack folder (`paths.theme_packs` in the local profile, else `<data root>/theme-packs`).
 Nothing from that folder is committed.
 
-## How the cut point (pointMs) is measured
+## How the cut point (pointMs) is checked
 
 1. A stinger window (`inMs`..`outMs`) is picked by eye from contact sheets at 8 frames a second: the span where the
    clip covers the whole frame. The windows are written in each binding's `stingerWindows`.
@@ -162,21 +162,33 @@ First round, what the pictures showed and what was changed:
 ## Review fixes (fresh reviewer, 2026-12-17)
 
 - A stinger plays on a canvas only when the converter passed it there: `opaqueAtPoint === true`, `flash.pass === true`
-  and a measured `pointMs` on that canvas's made file. Otherwise that canvas keeps its own transition and a plain note
-  says why. The list's own `pointMs` is never used in place of the measured one.
-- Ambient fades follow the overlay limits: in at most 550 ms, out at most 350 ms. The page takes the preset's fade as
-  `?fadeMs=` and holds it to those limits; the registry range is now 100-550 (default 550, safe 300-550).
+  and a `pointMs` on that canvas's made-file entry. That `pointMs` is the binding's cut point as the converter checked
+  it on the made file (the converter does not pick its own point; it leaves `pointMs` out when the frame there is not
+  fully covered). Otherwise that canvas keeps its own transition and a plain note says why; an entry without
+  `pointMs` never falls back to the binding's value.
+- Ambient fades follow the overlay limits: in at most 550 ms, out at most 350 ms. The page holds any fade to those
+  limits, both a `?fadeMs=` in its address and a fade handed to `createAmbient`. The registry range is now 100-550
+  (default 550, safe 300-550). Open: nothing builds `?fadeMs=` from the preset yet, so the preset's `fadeMs` does not
+  reach the page; the page runs its default (550 in, 350 out).
 - The plain notes (what falls back to the shared look and why) show in Settings > Show under the "Theme pack clips"
   switch, from `packNotes` in `GET ui/api/theme`. None while the switch is off.
 - The studio's stinger copy is keyed by the made file's hash, so a new prepare run is copied again; a failed copy is
-  tried again after 30 s.
+  tried again after 30 s. A copy already on disk is kept only when its own sha256 matches the made file's (the hash is
+  cached by size and change time); a same-size copy with other content is copied again.
 - An element keeps its own plate until its clip has a frame (`loadeddata`); a clip that fails to load is removed and
   the shared plate stays.
 - A clip part too long even at 16x speed is shortened (the entrance starts later, the exit ends sooner), so the time
   on screen stays inside 550 / 350 ms.
 - The transition order is one pure function (`services/studio-ui/transition-pick.mjs`): own < Move < pack stinger <
   random pick < the scene's own. Tested with the real pack stinger on H and V, and the switch off on the same instance.
-  The studio server's polling loop around it is covered by the existing transition tests, not by a new one.
+  One studio-server test drives `transitionSync` with a fake host, by order only (the status read at listen, then one
+  scene click; the timed poll never runs): with Move and the pack both on, the host refuses the pack stinger on H and V,
+  and the next switch asks for Move on both, not the canvas's own fade.
+
+Second review round (same day): `node --test tests/theme-pack-assets.test.mjs`: 25 tests, 25 pass. Touched area, 13
+files (theme-pack-assets, theme-pack-convert, feature-settings, overlay-themes, studio-qml-elements,
+studio-qml-stream-theme, studio-ui-auto-theme, theme-engine, studio-ui-transitions(-d394), move-layers,
+looks-transitions, transitions-stingers): 132 tests, 132 pass, 0 fail. `npm run validate:registry`: OK.
 
 Noted, not changed:
 
@@ -198,4 +210,6 @@ Noted, not changed:
   loop clip passed `theme-pack-convert --check` (64 of 64 clips under 3 flashes per second).
 - No scene template adds the ambient page yet: it is added by hand as a browser layer with `?scene=<template id>`,
   and shows nothing without one.
+- The preset's `fadeMs` does not reach the ambient page: nothing builds `?fadeMs=` from it yet, so the page runs its
+  default fades (550 ms in, 350 ms out).
 - Sounds: the swap path is data only (`sounds` is empty in both bindings); no audio was made.

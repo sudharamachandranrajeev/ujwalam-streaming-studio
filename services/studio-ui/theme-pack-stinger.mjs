@@ -11,20 +11,27 @@
 import { copyFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { readThemeLive } from '../overlay-server/overlay-themes.mjs';
-import { PACK_CLIPS_FLAG, createPackState, packRootFor } from '../themes/theme-pack-assets.mjs';
+import { PACK_CLIPS_FLAG, createPackState, fileSha, packRootFor } from '../themes/theme-pack-assets.mjs';
 
 export const STINGER_SUBDIR = 'theme-packs';
 export const RETRY_MS = 30_000; // a stinger copy that failed is tried again after this long
 
-/** The copy of a made stinger inside <looksDir>/theme-packs/<theme>/ (same size: kept). -> rel path or null. */
-export function placeStinger(looksDir, theme, src, name) {
+/**
+ * The copy of a made stinger inside <looksDir>/theme-packs/<theme>/ -> rel path or null. With sha256 (the made file's
+ * hash from the pack list) a copy is kept only when its own hash matches (hash cached by size and mtime); without it, a
+ * copy of the same size that is not older than the made file is kept.
+ */
+export function placeStinger(looksDir, theme, src, name, sha256 = null) {
   if (typeof looksDir !== 'string' || !path.isAbsolute(looksDir) || !/^[a-z0-9-]{1,40}$/.test(theme) || !/^[a-z0-9][a-z0-9._-]{0,90}\.webm$/.test(name)) return null;
   const dir = path.join(looksDir, STINGER_SUBDIR, theme);
   const dst = path.join(dir, name);
   try {
     const s = statSync(src);
     let same = false;
-    try { const d = statSync(dst); same = d.isFile() && d.size === s.size && d.mtimeMs >= s.mtimeMs; } catch { /* not copied yet */ }
+    try {
+      const d = statSync(dst);
+      same = d.isFile() && d.size === s.size && (typeof sha256 === 'string' ? fileSha(dst) === sha256 : d.mtimeMs >= s.mtimeMs);
+    } catch { /* not copied yet */ }
     if (!same) {
       mkdirSync(dir, { recursive: true });
       const tmp = `${dst}.part`;
@@ -49,7 +56,7 @@ export function createPackStinger({ flags, dataDir, looksDir, packRoot = packRoo
     const key = `${f.file}|${f.name}|${f.sha256 ?? ''}`;
     const had = placed.get(key);
     if (had && (had.rel || now() - had.at < RETRY_MS)) return had.rel;
-    const r = placeStinger(looksDir, theme, f.file, f.name);
+    const r = placeStinger(looksDir, theme, f.file, f.name, f.sha256 ?? null);
     if (!r) log(`[studio] theme pack stinger: could not copy ${f.name}; the canvas keeps its own transition`);
     placed.set(key, { rel: r, at: now() });
     return r;

@@ -133,7 +133,7 @@ export function listBindings(dir = BINDINGS_DIR) {
 
 // sha256 of a file, cached by size and change time (a pack is checked once, not on every request)
 const SHA_CACHE = new Map();
-function fileSha(file) {
+export function fileSha(file) {
   const st = statSync(file);
   const key = `${file}|${st.size}|${st.mtimeMs}`;
   const hit = SHA_CACHE.get(file);
@@ -236,8 +236,10 @@ export function resolvePack(theme, { packRoot = null, bindingsDir = BINDINGS_DIR
     out.elements[kind] = { clip: e.clip, url: clipUrl(theme, v.file), role: e.role, box: boxOf(r), opacity: e.opacity ?? 1, ...trimOf(r, e) };
   }
   // A made stinger plays on a canvas only when the converter passed it there: its cut point is under the fully covered
-  // frames (opaqueAtPoint) and it is under the flash limit. The cut point is the one measured on the made file; the
-  // list's own pointMs is never used in its place.
+  // frames (opaqueAtPoint) and it is under the flash limit. The cut point is the pointMs the converter wrote into that
+  // made file's entry: the binding's point, as the converter checked it on that file (it does not pick its own point,
+  // and it leaves pointMs out when the frame there is not fully covered). An entry without it never falls back to the
+  // binding's value.
   const passed = (v) => v && v.opaqueAtPoint === true && v.flash?.pass === true && isMs(v.pointMs);
   const CANVAS = { h: ['stingerH', 'landscape'], v: ['stingerV', 'portrait'] };
   for (const s of b.stingers) {

@@ -28,9 +28,11 @@
     var raw = new URLSearchParams(search || '').get('fadeMs');
     var n = raw === null || raw === '' ? NaN : Number(raw);
     var ms = isFinite(n) ? Math.round(n) : FADE_IN_MAX;
-    var clampTo = function (max) { return Math.min(max, Math.max(FADE_MIN, ms)); };
-    return { inMs: clampTo(FADE_IN_MAX), outMs: clampTo(FADE_OUT_MAX) };
+    return { inMs: clampTo(ms, FADE_IN_MAX), outMs: clampTo(ms, FADE_OUT_MAX) };
   }
+
+  /** A fade in ms held between FADE_MIN and max. Pure. */
+  function clampTo(ms, max) { return Math.min(max, Math.max(FADE_MIN, Math.round(ms))); }
 
   /** The loops a pack document asks for in this scene: [{ url, opacity }] (checked, at most 3). Pure. */
   function loopsOf(json, scene) {
@@ -62,7 +64,10 @@
 
   /** Keeps the stage in step with the pack: a new set fades in over the old one, the old one fades out and goes. */
   function createAmbient(stage, doc, win, scene, fade) {
-    var f = fade && isFinite(fade.inMs) && isFinite(fade.outMs) ? fade : parseFade('');
+    // a fade handed in by the caller is held to the same limits as one from the page address
+    var f = fade && isFinite(fade.inMs) && isFinite(fade.outMs)
+      ? { inMs: clampTo(fade.inMs, FADE_IN_MAX), outMs: clampTo(fade.outMs, FADE_OUT_MAX) }
+      : parseFade('');
     var key = '[]';
     var layer = null;
     function apply(json) {

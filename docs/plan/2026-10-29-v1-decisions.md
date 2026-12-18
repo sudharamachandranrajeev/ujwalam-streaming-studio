@@ -5618,9 +5618,12 @@ User decisions in chat, 2026-12-08.
     game the loops looked like dirt on the lens. Alert box: a dark plate token switches the card text to `--ink`, and a
     chip with its name, and a short closing phrase, never break apart.
   - **Review fixes (2026-12-17):** a stinger plays on a canvas only when the converter passed it there (cut fully
-    covered, flash pass, measured cut point; never the list's own pointMs); ambient fades in at most 550 ms and out at
-    most 350 ms (`?fadeMs=`, registry 100-550); the fallback notes show under the Theme pack clips switch
-    (`packNotes` in `GET ui/api/theme`); the stinger copy is keyed by file hash and a failed copy is retried after 30 s;
+    covered, flash pass, and the binding's cut point as the converter checked it on that made file; no fallback to the
+    binding's value); ambient fades in at most 550 ms and out at most 350 ms (the page clamps `?fadeMs=` and a fade
+    handed to `createAmbient`; registry 100-550; nothing builds `?fadeMs=` from the preset yet, so the page runs its
+    default); the fallback notes show under the Theme pack clips switch (`packNotes` in `GET ui/api/theme`); the
+    stinger copy is keyed by file hash, kept only when the copy's own sha256 matches, and a failed copy is retried
+    after 30 s;
     an element keeps its own plate until the clip has a frame; a clip part too long at 16x is shortened; the transition
     order is one pure function (`transition-pick.mjs`).
   - **Flag:** `theme-pack-clips`, OFF by default, Settings > Show (STREAM THEME card), switchable while live.
@@ -5628,7 +5631,8 @@ User decisions in chat, 2026-12-08.
   live; the alert, spotlight, poll, banner, MVP crown, speaking waveform and mic-muted pages do not draw their bound
   clips yet (served in `theme-pack.json` only); the ambient page is not in the fx test list, so its flash rate is not
   measured on rendered frames (each loop clip passed `--check`); no scene template adds the ambient page yet: it is
-  added by hand as a browser layer with `?scene=<template id>`, and shows nothing without one.
+  added by hand as a browser layer with `?scene=<template id>`, and shows nothing without one; the preset's `fadeMs`
+  does not reach the ambient page (nothing builds `?fadeMs=` yet), so the page runs its default fades.
 
 ## D526 CODM lucky draw with free stream points (user 2026-12-13)
 

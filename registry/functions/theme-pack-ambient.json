@@ -4,7 +4,7 @@
   "category": "theme-brand",
   "family": "ambient",
   "name": "Theme pack ambient loops",
-  "description": "D523 TP3 clips: the live theme pack's ambient loops (data/theme-packs/<theme>.json names them; the alpha versions are made on this PC by tools/theme-pack-convert.mjs --prepare and never committed), covering the canvas on the ambient page (overlays/ujwalam-ambient?scene=<scene template id>), only in the scenes the pack lists in ambientScenes; a scene with the game or a shared screen never gets them. Follows the live overlay theme; a colour-only theme or flag theme-pack-clips off shows nothing. A theme change cross-fades: in over fadeMs (at most 550 ms), out over at most 350 ms; the page takes it as ?fadeMs=. Loops measured under the flash limit (--check).",
+  "description": "D523 TP3 clips: the live theme pack's ambient loops (data/theme-packs/<theme>.json names them; the alpha versions are made on this PC by tools/theme-pack-convert.mjs --prepare and never committed), covering the canvas on the ambient page (overlays/ujwalam-ambient?scene=<scene template id>), only in the scenes the pack lists in ambientScenes; a scene with the game or a shared screen never gets them. Follows the live overlay theme; a colour-only theme or flag theme-pack-clips off shows nothing. A theme change cross-fades: in over fadeMs (at most 550 ms), out over at most 350 ms; the page clamps a ?fadeMs= in its address to those limits (nothing builds that address from this value yet, so the page runs its default). Loops measured under the flash limit (--check).",
   "params": {
     "schema": {
       "type": "object",
