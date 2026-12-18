@@ -3828,7 +3828,10 @@ export function createStudioServer(opts) {
   }
 
   const server = http.createServer({ maxHeaderSize: limits.maxHeaderBytes }, (req, res) => { onRequest(req, res); });
-  server.headersTimeout = 5_000;
+  // Longer than Qt QNetworkAccessManager's idle keep-alive pool so loopback sockets are not closed mid-reuse
+  // (which triggered clientError HTTP 400 on mixer.levels polls). close() calls closeAllConnections().
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 70_000;
   server.requestTimeout = 10_000;
   server.on('clientError', (_e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else sock.destroy(); });
 

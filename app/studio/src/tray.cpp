@@ -137,7 +137,7 @@ void TrayKeeper::update(const QJsonArray &tasks)
 	}
 }
 
-void TrayKeeper::rebuild()
+void TrayKeeper::rebuild(bool force)
 {
 	if (menu_) {
 		menu_->clear();
@@ -150,7 +150,7 @@ void TrayKeeper::rebuild()
 		connect(menu_->addAction(QStringLiteral("Open Ujwalam")), &QAction::triggered, this, &TrayKeeper::openRequested);
 		connect(menu_->addAction(QStringLiteral("Stop all and quit")), &QAction::triggered, this, &TrayKeeper::stopAllRequested);
 	}
-	if (!list_ || !rows_)
+	if (!list_ || !rows_ || (!force && !list_->isVisible()))
 		return;
 	while (QLayoutItem *it = rows_->takeAt(0)) {
 		if (it->widget())
@@ -178,7 +178,9 @@ void TrayKeeper::rebuild()
 	}
 	if (tasks_.isEmpty())
 		rows_->addWidget(new QLabel(QStringLiteral("Nothing is running."), list_));
-	list_->adjustSize();
+	const int targetH = std::max({160, list_->minimumHeight(), list_->sizeHint().height()});
+	if (list_->height() != targetH)
+		list_->resize(list_->width(), targetH);
 }
 
 void TrayKeeper::showList()
@@ -196,6 +198,7 @@ void TrayKeeper::showList()
 		list_->setAttribute(Qt::WA_ShowWithoutActivating, true);
 		list_->setObjectName(QStringLiteral("taskPanel"));
 		list_->setFixedWidth(360);
+		list_->setMinimumHeight(160); // above Windows' frameless tool-window floor (~151 px) to avoid setGeometry warnings
 		auto *v = new QVBoxLayout(list_);
 		v->setContentsMargins(12, 10, 12, 12);
 		v->setSpacing(8);
@@ -224,8 +227,7 @@ void TrayKeeper::showList()
 		list_->hide();
 		return;
 	}
-	rebuild();
-	list_->adjustSize();
+	rebuild(true);
 	if (QScreen *s = QGuiApplication::screenAt(QCursor::pos()) ? QGuiApplication::screenAt(QCursor::pos()) : QGuiApplication::primaryScreen()) {
 		const QRect a = s->availableGeometry();
 		list_->move(a.right() - list_->width() - 12, a.bottom() - list_->height() - 12);

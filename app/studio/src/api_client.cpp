@@ -32,7 +32,7 @@ void ApiClient::finish(QNetworkReply *r, Done done)
 	QObject::connect(r, &QNetworkReply::finished, this, [r, done]() {
 		r->deleteLater();
 		const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-		const QByteArray data = r->readAll();
+		const QByteArray data = r->isOpen() ? r->readAll() : QByteArray();
 		QJsonObject body;
 		const QJsonDocument doc = QJsonDocument::fromJson(data);
 		if (doc.isObject())

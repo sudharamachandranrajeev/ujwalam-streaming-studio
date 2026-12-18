@@ -45,7 +45,7 @@ signals:
 	void allFinished(int countdown); // every task done or failed: the studio may end (countdown: see stillFinished)
 
 private:
-	void rebuild();
+	void rebuild(bool force = false);
 	QIcon icon_;
 	QSystemTrayIcon *tray_ = nullptr;
 	QMenu *menu_ = nullptr;

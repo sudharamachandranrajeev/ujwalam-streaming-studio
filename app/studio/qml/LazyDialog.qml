@@ -16,6 +16,7 @@ Loader {
     readonly property bool made: status === Loader.Ready
     readonly property bool opened: item ? item.opened === true : false
     readonly property bool ready: item ? item.ready === true : false
+    readonly property bool probeBusy: item ? item.probeBusy === true : false
 
     function show(a) { return get().show(a) }
     function ask(a, b, c) { return get().ask(a, b, c) }
