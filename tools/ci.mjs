@@ -153,11 +153,27 @@ export const GPU_STEPS = ['bench', 'test-host', 'test-capture'];
 export const HEAVY_STEPS = [...GPU_STEPS, 'test'];
 // Fails closed (D539 review 2026-12-15): with SilentlyContinue a cancelled CIM query (WMI busy under load) printed
 // nothing and exited 0, which read as "not running". -ErrorAction Stop: any error exits 1, read as "could not check".
-export const INSTALLED_PS = 'try { Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}" -f $_.ProcessId,$_.Name,$_.ExecutablePath } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }';
-/** "pid|name|exe" lines -> [{ pid, name }] of the processes under one of roots (pure). */
+export const INSTALLED_PS = 'try { Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}|{3}" -f $_.ProcessId,$_.Name,$_.ExecutablePath,($_.CommandLine -replace "[\\r\\n]+"," ") } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }';
+// The background posting tray (D540 M1) runs 24/7 while the studio is closed and never uses the GPU or libobs; do not
+// mistake it or its monitor child for an open studio/host.
+function isPostingTrayProcess(name, cmdline) {
+  const n = String(name ?? '').toLowerCase();
+  if (n === 'ujwalam-posting.exe') return true;
+  if (n === 'node.exe' && /[\\/]services[\\/]posting[\\/]monitor\.mjs\b/i.test(String(cmdline ?? ''))) return true;
+  return false;
+}
+/** "pid|name|exe[|cmdline]" lines -> [{ pid, name }] of the studio/host processes under one of roots (pure). */
 export function processesUnder(text, roots) {
-  return String(text ?? '').split(/\r?\n/).filter(Boolean).map((l) => l.split('|'))
-    .filter(([, , exe]) => rootOf(exe, roots) !== null).map(([pid, name]) => ({ pid: Number(pid), name }));
+  return String(text ?? '').split(/\r?\n/).filter(Boolean).map((l) => {
+    const a = l.indexOf('|'); const b = a >= 0 ? l.indexOf('|', a + 1) : -1;
+    if (a < 0 || b < 0) return null;
+    const c = l.indexOf('|', b + 1);
+    const pid = l.slice(0, a); const name = l.slice(a + 1, b);
+    const exe = c >= 0 ? l.slice(b + 1, c) : l.slice(b + 1);
+    const cmd = c >= 0 ? l.slice(c + 1) : '';
+    return { pid, name, exe, cmd };
+  }).filter((p) => p && rootOf(p.exe, roots) !== null && !isPostingTrayProcess(p.name, p.cmd))
+    .map(({ pid, name }) => ({ pid: Number(pid), name }));
 }
 export function installedUjwalamProcesses(roots = installRoots()) {
   if (process.platform !== 'win32') return [];

@@ -387,11 +387,64 @@ void showMenu()
 	DestroyMenu(m);
 }
 
+bool isDashboardUrl(const std::string &u)
+{
+	const std::string pre = "http://127.0.0.1:";
+	if (u.rfind(pre, 0) != 0)
+		return false;
+	size_t i = pre.size();
+	unsigned long port = 0;
+	size_t digits = 0;
+	while (i < u.size() && u[i] >= '0' && u[i] <= '9') {
+		if (digits == 0 && u[i] == '0')
+			return false;
+		port = port * 10 + static_cast<unsigned long>(u[i] - '0');
+		i++;
+		digits++;
+		if (digits > 5)
+			return false;
+	}
+	if (digits == 0 || port == 0 || port > 65535)
+		return false;
+	const std::string mid = "/open?c=";
+	if (u.compare(i, mid.size(), mid) != 0)
+		return false;
+	i += mid.size();
+	const size_t n = u.size() - i;
+	if (n < 32 || n > 64)
+		return false;
+	for (; i < u.size(); i++) {
+		const char c = u[i];
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+			return false;
+	}
+	return true;
+}
+
 void onLine(const std::string &line)
 {
 	if (line.rfind("state paused=", 0) == 0 && line.size() >= 14) {
 		g.paused = line[13] == '1';
 		setTip(wide(line.size() > 15 ? line.substr(15) : std::string()));
+	} else if (line.rfind("open-url ", 0) == 0) {
+		const std::string url = line.substr(9);
+		if (!isDashboardUrl(url)) {
+			say("ignored a bad dashboard link");
+			return;
+		}
+		if (g.headless)
+			return; // tests: never open a browser window
+		const std::wstring wurl = wide(url);
+		SHELLEXECUTEINFOW sei{};
+		sei.cbSize = sizeof(sei);
+		sei.fMask = SEE_MASK_FLAG_NO_UI; // never pop up a Windows modal error/Open-with dialog; fall back to studio
+		sei.lpVerb = L"open";
+		sei.lpFile = wurl.c_str();
+		sei.nShow = SW_SHOWNORMAL;
+		if (!ShellExecuteExW(&sei) || reinterpret_cast<INT_PTR>(sei.hInstApp) <= 32) {
+			say("dashboard link could not be opened in the browser (error " + std::to_string(GetLastError()) + ")");
+			send("open-studio");
+		}
 	} else if (line.rfind("notice ", 0) == 0) {
 		notice(wide(line.substr(7)));
 	} else if (line.rfind("exit ", 0) == 0) {

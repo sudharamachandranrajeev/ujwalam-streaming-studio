@@ -20,7 +20,7 @@ import { reconcileTask, UPLOAD_STALE_NOTE } from '../services/studio-ui/tasks.mj
 import { CODE_MIN_LIFE_MS, CODE_REFRESH_MS, CODE_TTL_MS, SESSION_MS, DASH_NAME, MAX_CONNECTIONS, POLL_MS, cookieName, createDashboard, dashboardFile, etaOf, readDashboardLink, uploadTasks } from '../services/posting/dashboard.mjs';
 import { OWNER_NAME } from '../services/posting/monitor-owner.mjs';
 import { IG_QUEUE_NAME, createInstagramQueue } from '../services/posting/instagram-queue.mjs';
-import { createPostingMonitor, openDashboardOr, openInBrowser } from '../services/posting/monitor.mjs';
+import { createPostingMonitor, openDashboardOr, openInBrowser, trayUrlOpener } from '../services/posting/monitor.mjs';
 import { createFlags } from '../services/flags/index.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
@@ -498,6 +498,38 @@ describe('D540 M2 dashboard: the tray and the studio', () => {
     assert.equal(fn(), 'notice'); assert.deepEqual(seen, ['link', 'open L', 'studio']);
   });
 
+  test('tray open-studio fallback runs openFallback and sends its notice', async () => {
+    const dataDir = mk();
+    const notices = [];
+    const m = createPostingMonitor({ dataDir, makeChain: () => ({ tick: async () => null, afterRun: async () => null, stopTasks() {} }), nowMs: () => NOW, mono: () => 0,
+      timers: { setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {} }, tray: (l) => notices.push(l), openStudio: () => null, openFallback: () => 'Ujwalam is already open.', pidAlive: () => true, startCheck: () => 'same' });
+    assert.equal(m.start().started, true);
+    assert.equal(m.control('open-studio'), true);
+    assert.ok(notices.includes('notice Ujwalam is already open.'));
+    await m.stop('done');
+  });
+  test('trayUrlOpener emits open-url only for canonical loopback dashboard links', () => {
+    const sent = [];
+    const openViaTray = trayUrlOpener((l) => sent.push(l));
+    const good = 'http://127.0.0.1:49684/open?c=' + 'a'.repeat(48);
+    const fn = openDashboardOr({ isUp: () => true, link: () => good, open: openViaTray, studio: () => 'studio-fallback' });
+    assert.equal(fn(), null);
+    assert.deepEqual(sent, [`open-url ${good}`]);
+    for (const badUrl of [
+      null,
+      'https://example.com/',
+      'http://127.0.0.1:0/open?c=' + 'a'.repeat(32),
+      'http://127.0.0.1:00080/open?c=' + 'a'.repeat(32),
+      'http://127.0.0.1:65536/open?c=' + 'a'.repeat(32),
+      'http://127.0.0.1:5000/open?c=' + 'a'.repeat(32) + '&x=1',
+      'http://127.0.0.1:5000/open?c=' + 'a'.repeat(32) + '#frag',
+      'http://127.0.0.1:5000/open?c=' + 'g'.repeat(32),
+    ]) {
+      const bad = openDashboardOr({ isUp: () => true, link: () => badUrl, open: openViaTray, studio: () => 'studio-fallback' });
+      assert.equal(bad(), 'studio-fallback', `rejected ${String(badUrl)}`);
+    }
+    assert.equal(sent.length, 1);
+  });
   test('the monitor\'s view and live check for the dashboard; the tray\'s open goes through openStudio', () => {
     const dataDir = mk();
     const notices = [];

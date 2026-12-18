@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEAVY_STEPS, INSTALLED_PS, LAPTOP_ONLY, QUICK, gpuGuard, studioOpenedStop, STEPS, isCloud, notRunLine, planSteps, runSteps, selectSteps, stoppedLines, summaryLines } from '../tools/ci.mjs';
+import { HEAVY_STEPS, INSTALLED_PS, LAPTOP_ONLY, QUICK, gpuGuard, processesUnder, studioOpenedStop, STEPS, isCloud, notRunLine, planSteps, runSteps, selectSteps, stoppedLines, summaryLines } from '../tools/ci.mjs';
 import { checkPush, hasPass, recordPass, worktreeTree } from '../tools/ci-stamp.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -332,6 +332,24 @@ test('a run stops before the next main step when the installed studio starts dur
   for (const heavy of HEAVY_STEPS) assert.match(studioOpenedStop(() => null, {})({ name: heavy }), /could not check/, `a failed check stops the run before ${heavy}`);
   assert.equal(studioOpenedStop(() => null, {})({ name: 'lint' }), null, 'no check before a light step');
   assert.equal(studioOpenedStop(() => [{ pid: 9, name: 'x' }], { UJWALAM_CI_ALLOW_GPU: '1' })({ name: 'test' }), null, 'the user override');
+});
+
+test('processesUnder ignores the 24/7 background posting tray and its monitor child, but catches studio/host', () => {
+  const root = 'C:\\AI\\Claude\\_data\\Ujwalam\\install';
+  const text = [
+    `101|ujwalam-posting.exe|${root}\\ujwalam-posting.exe|"${root}\\ujwalam-posting.exe"`,
+    `102|node.exe|${root}\\build\\node\\node.exe|"${root}\\build\\node\\node.exe" "${root}\\build\\services\\posting\\monitor.mjs" --tag a|b`,
+    `103|ujwalam-host.exe|${root}\\build\\host\\ujwalam-host.exe|"${root}\\build\\host\\ujwalam-host.exe"`,
+    `104|node.exe|${root}\\build\\node\\node.exe|"${root}\\build\\node\\node.exe" "${root}\\build\\tools\\launcher.mjs" --x a|b`,
+    `105|ujwalam-studio.exe|${root}\\build\\studio\\ujwalam-studio.exe`,
+    `106|ujwalam-start.exe|${root}\\ujwalam-start.exe|"${root}\\ujwalam-start.exe"`,
+  ].join('\n');
+  assert.deepEqual(processesUnder(text, [root]), [
+    { pid: 103, name: 'ujwalam-host.exe' },
+    { pid: 104, name: 'node.exe' },
+    { pid: 105, name: 'ujwalam-studio.exe' },
+    { pid: 106, name: 'ujwalam-start.exe' },
+  ]);
 });
 
 test('the installed-app query fails closed: errors stop it with exit 1, never an empty "not running" list', () => {

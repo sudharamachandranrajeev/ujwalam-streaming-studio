@@ -81,11 +81,12 @@ async function recordFrame(name, seconds = 2) {
   await new Promise((res) => setTimeout(res, seconds * 1000));
   await c.call('record.stop', {});
   let st;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     st = await c.call('outputs.status');
     if (st.sinks.every((s) => s.state === 'stopped')) break;
     await new Promise((res) => setTimeout(res, 100));
   }
+  assert.ok(st.sinks.every((s) => s.state === 'stopped'), `outputs did not stop in 20 s: ${JSON.stringify(st.sinks)}`);
   await c.call('outputs.clear');
   return st.sinks.find((s) => s.id === 'fh').path;
 }

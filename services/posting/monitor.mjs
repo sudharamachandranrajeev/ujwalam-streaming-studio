@@ -52,7 +52,7 @@ const NOT_A_PASS = new Set(['throttled', 'busy']);
  * -> { start(), tick(), control(cmd), stop(reason), done (Promise of the stop reason), state() }
  */
 export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mono = () => performance.now(), timers = globalThis, log = () => {}, tray = () => {}, isOn = () => true,
-  openStudio = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, isCheckout }) {
+  openStudio = null, openFallback = null, pidAlive = pidAliveOs, startCheck = defaultStartCheck(), token = `${process.pid}-${randomUUID()}`, pid = process.pid, start = MY_START, isCheckout }) {
   let chain = null; let timer = null; let paused = false; let startedAt = null; let stopped = false; let shown = ''; let tip = '';
   let beatMono = -Infinity; let beatWall = -Infinity; // the last good heartbeat
   let scan = null; let scanSaid = ''; // the tray's latest process scan: { at (mono), wall (ms), list | null }; its last log line
@@ -199,6 +199,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
       }
       if (cmd === 'quit') { stop('quit'); return true; }
       if (cmd === 'open') { const r = openStudio ? openStudio() : 'Open Ujwalam from the Start menu.'; if (r) tray(`notice ${r}`); return true; }
+      if (cmd === 'open-studio') { const r = openFallback ? openFallback() : (openStudio ? openStudio() : 'Open Ujwalam from the Start menu.'); if (r) tray(`notice ${r}`); return true; }
       return false;
     },
     stop,
@@ -249,9 +250,28 @@ export function openDashboardOr({ isUp, link, studio, open = openInBrowser, log 
   return () => { try { if (isUp() && open(link(), { onError: failed })) return null; } catch { /* the studio instead */ } return studio(); };
 }
 
+const DASHBOARD_URL_RE = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/open\?c=[a-f0-9]{32,64}$/;
+function isDashboardUrl(url) {
+  if (typeof url !== 'string') return false;
+  const m = DASHBOARD_URL_RE.exec(url);
+  if (!m) return false;
+  const port = Number(m[1]);
+  return port >= 1 && port <= 65535;
+}
+
+/** Under the tray (ujwalam-posting.exe), hand the validated loopback link to the tray so it opens via Win32
+ *  ShellExecuteExW directly (explorer.exe with windowsHide/CREATE_NO_WINDOW silently fails on http:// URLs on Windows). */
+export function trayUrlOpener(say) {
+  return (url) => {
+    if (!isDashboardUrl(url)) return false;
+    say(`open-url ${url}`);
+    return true;
+  };
+}
+
 /** "Open dashboard": the dashboard's one-time link in the default browser (no console window). -> true when started. */
 export function openInBrowser(url, { spawnImpl = spawn, onError = () => {}, systemRoot = process.env.SystemRoot } = {}) {
-  if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/open\?c=[a-f0-9]{32,64}$/.test(url)) return false;
+  if (!isDashboardUrl(url)) return false;
   // explorer.exe hands an http URL to the default browser (no rundll32: a LOLBin that security tools flag); by its
   // absolute path, so no explorer.exe in the working folder or PATH is run
   const root = typeof systemRoot === 'string' && /^[A-Za-z]:\\[^"<>|?*]+$/.test(systemRoot) ? systemRoot : 'C:\\Windows';
@@ -336,7 +356,8 @@ export async function main(argv = process.argv.slice(2)) {
   const monitor = createPostingMonitor({
     dataDir, log, isOn, tray: say,
     makeChain: () => createPostChain({ dataDir, flags, log, aiText: true, instagram: true, passGuard: passGuard(dataDir), ...(profile ? { profileFile: profile } : {}) }),
-    openStudio: openDashboardOr({ isUp: () => dashUp, link: () => dash.link(), studio, log, notify: (r) => say(`notice ${r}`) }),
+    openStudio: openDashboardOr({ isUp: () => dashUp, link: () => dash.link(), studio, open: a.tray ? trayUrlOpener(say) : openInBrowser, log, notify: (r) => say(`notice ${r}`) }),
+    openFallback: studio,
   });
   const r = monitor.start();
   if (!r.started) { say(`exit ${r.reason}`); return 0; }
