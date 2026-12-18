@@ -3833,7 +3833,8 @@ export function createStudioServer(opts) {
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 70_000;
   server.requestTimeout = 10_000;
-  server.on('clientError', (_e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else sock.destroy(); });
+  server.maxConnections = 64;
+  server.on('clientError', (e, sock) => { if (e?.code === 'ECONNRESET' || !sock.writable) sock.destroy(); else sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); });
 
   return {
     server,
